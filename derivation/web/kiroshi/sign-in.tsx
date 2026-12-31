@@ -141,7 +141,7 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
       <a href={pending.authorizationUrl} target="_blank" rel="noopener noreferrer" className="underline">Open the page again</a>
       {typing ? null : (
         <button type="button" className="underline" data-kiroshi-signin-enter-code="" onClick={() => setTypingFor(pending.attemptId)}>
-          T3 Code did not notice? Enter a code
+          Signed in, but still waiting here? Enter the code from the browser
         </button>
       )}
     </>

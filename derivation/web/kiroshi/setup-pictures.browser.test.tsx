@@ -139,16 +139,14 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES)("records first sign-in, setup an
     const signIn = async (prefix = "") => {
       await button("Sign in").click();
       await take(prefix + "pending");
-      await button(/Enter a code/u).click();
+      await button(/Enter the code from the browser/u).click();
       await page.getByRole("textbox", { name: "Code from the browser" }).fill(CODE);
       await take(prefix + "code");
       await userEvent.keyboard("{Enter}");
     };
     await signIn();
-    await expect.element(heading("Continue as Ben Ortiz?")).toBeVisible();
-    await take("account");
-    await button("Continue").click();
     await expect.element(heading("Set up Git Identity")).toBeVisible();
+    expect(page.getByText("Fill this in.").elements()).toHaveLength(0);
     await take("setup");
     const key = page.getByRole("textbox", { name: "SSH public key" });
     await key.fill("-----BEGIN OPENSSH PRIVATE KEY-----");

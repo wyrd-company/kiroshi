@@ -1355,7 +1355,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     const result = answer?.ok ? answer.body : null;
     if (result?.status === "signed_in" && typeof result.session === "string") {
       const user = result.user as KiroshiUser;
-      if (user.userId === memory.account) {
+      if (!memory.account || user.userId === memory.account) {
         await activate(result.session, user, authGeneration);
         return;
       }

@@ -193,9 +193,16 @@ export function KiroshiSetup() {
 /** Covers a thread in its own window while the main one is covered. It stands before the thread, so that it hears keys first. */
 export function KiroshiPopoutCover({ view }: { view: Window }) {
   useLayoutEffect(() => guardKeys(view), [view]);
+  const { status } = useKiroshiActivationState();
   if (!useSyncExternalStore(subscribeCover, isCovered)) return null;
+  const step = status === "signed-out" || status === "signing-in" ? "signin" : status === "signed-in" || status === "reconnecting" ? "setup" : "checking";
+  const title = {
+    signin: "Sign in to Kiroshi in the main window",
+    setup: "Finish setting up Kiroshi in the main window",
+    checking: "Checking Kiroshi in the main window",
+  }[step];
   return (
-    <Screen view={view} step="popout" title="Kiroshi's setup is open in the main window" text="Your work continues here while you finish there.">
+    <Screen view={view} step={`popout:${step}`} title={title} text="This thread keeps running and is here when you have finished.">
       <div className="px-3 sm:px-4">
         <Button onClick={() => void window.desktopBridge?.revealWindow()}>Show main window</Button>
       </div>

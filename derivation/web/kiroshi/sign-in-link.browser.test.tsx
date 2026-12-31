@@ -20,7 +20,7 @@ vi.mock(import("../../confirmDialog"), async (original) => ({ ...(await original
 
 import { DesktopWebLinkCoordinator } from "../../components/desktop/DesktopWebLinkCoordinator";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
-import { getKiroshiActivation } from "./activation.ts";
+import { getKiroshiActivation, kiroshiMemoryKey } from "./activation.ts";
 
 const CONTROLLER = "http://127.0.0.1:3780";
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
@@ -37,7 +37,7 @@ it("takes the next link while the answer to a cancelled sign-in is still on its 
     stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/kiroshi-config.json"))
-        return json({ kind: "kiroshi-service-configuration", version: 1, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws" });
+        return json({ kind: "kiroshi-service-configuration", version: 1, signInRequired: true, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws" });
       if (url.endsWith("/auth/sign-in")) return json({ attemptId: `attempt-${(started += 1)}`, authorizationUrl: "https://id.example.com/", secret: "the-secret" });
       if (!String(init?.body).includes("returnValue")) return json({ status: "pending" });
       presented.push(url.split("/").at(-1)!);
@@ -54,6 +54,7 @@ it("takes the next link while the answer to a cancelled sign-in is still on its 
   );
   const activation = getKiroshiActivation();
   stack.defer(() => (activation.close(), localStorage.clear()));
+  localStorage.setItem(kiroshiMemoryKey(CONTROLLER), JSON.stringify({ account: "ana" }));
   await activation.start();
   stack.use(
     await render(

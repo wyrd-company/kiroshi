@@ -137,7 +137,13 @@ it("covers a window in the middle of work, keeps its keys from the app, and give
   await uncovered();
 });
 
-it("signs a person in on the screen, asks whose account it is, and goes on with the setup", async () => {
+async function lastSignedInAsAna() {
+  await startOver((world) => (world.required = {}));
+  await activation.signOut();
+}
+
+it("asks before switching from Ana to Bea and goes on with the setup", async () => {
+  await lastSignedInAsAna();
   await startOver((world) => {
     world.required = { [ID]: asksForKey };
     Object.assign(world.user, { userId: "bea", name: "Bea Lin", email: "bea@example.com" });
@@ -155,7 +161,7 @@ it("signs a person in on the screen, asks whose account it is, and goes on with 
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   stops.defer(() => open.mockRestore());
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("button", { name: /Enter a code/u }).click();
+  await page.getByRole("button", { name: /Enter the code from the browser/u }).click();
   await page.getByRole("textbox", { name: "Code from the browser" }).fill("ZZZZ-ZZZZ");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect.element(page.getByText(/That is not the code on the page/u)).toBeVisible();
@@ -247,6 +253,7 @@ const SILENCES: Record<string, (signal?: AbortSignal | null) => Response | Promi
 };
 
 it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what was typed on every step: %s", async (kind, silence) => {
+  await lastSignedInAsAna();
   const userId = `eva-${Object.keys(SILENCES).indexOf(kind)}`;
   await startOver((world) => {
     Object.assign(world, { required: { [ID]: asksForKey }, signInRequired: true });
@@ -285,7 +292,7 @@ it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what 
   await back();
 
   await signIn.click();
-  await page.getByRole("button", { name: /Enter a code/u }).click();
+  await page.getByRole("button", { name: /Enter the code from the browser/u }).click();
   const code = page.getByRole("textbox", { name: "Code from the browser" });
   await code.fill(CODE);
   silent("kiroshi-config.json", "attempt");
@@ -592,7 +599,8 @@ it("covers a thread in its own window with the main one, and gives it back", asy
     expect(found?.matches(":modal")).toBe(true);
     return found!;
   });
-  expect(cover.querySelector("h1")!.textContent).toBe("Kiroshi's setup is open in the main window");
+  expect(cover.querySelector("h1")!.textContent).toBe("Finish setting up Kiroshi in the main window");
+  expect(cover.textContent).toContain("This thread keeps running and is here when you have finished.");
   expect(popout.document.activeElement).toBe(cover.querySelector("h1"));
   press(popout.document.body);
   // The stock shortcuts of a thread's own window, with the focus on the button of its cover.
@@ -619,5 +627,18 @@ it("covers a thread in its own window with the main one, and gives it back", asy
   const late = document.body.appendChild(document.createElement("iframe"));
   stops.defer(() => late.remove());
   await using _late = await render(createPortal(<KiroshiPopoutCover view={late.contentWindow!} />, late.contentDocument!.body));
-  expect(late.contentDocument!.querySelector("dialog")!.matches(":modal")).toBe(true);
+  const lateCover = late.contentDocument!.querySelector("dialog")!;
+  expect(lateCover.matches(":modal")).toBe(true);
+  controller.world.signInRequired = true;
+  await activation.readConfiguration();
+  await activation.signOut();
+  await expect.element(heading("Kiroshi")).toBeVisible();
+  for (const doc of [popout.document, late.contentDocument!]) {
+    const title = doc.querySelector("dialog:modal h1")!;
+    expect(title.textContent).toBe("Sign in to Kiroshi in the main window");
+    // A frame can lose focus to the other window. The thread underneath must never receive it.
+    doc.querySelector("textarea")?.focus();
+    expect(doc.activeElement === doc.body || title.closest("dialog")!.contains(doc.activeElement)).toBe(true);
+  }
+  expect(lateCover.matches(":modal")).toBe(true);
 });

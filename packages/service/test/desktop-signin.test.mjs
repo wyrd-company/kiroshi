@@ -98,7 +98,7 @@ async function signIn(window, user) {
 
 const sessionStatus = async (service, session) => (await service.api("auth/session", { session })).status;
 
-test("the link signs the window in, and the first account is used only after the person agrees", async (t) => {
+test("the first and returning accounts sign in directly, and a different account waits for confirmation", async (t) => {
   const service = await startController(t);
   const desktop = installDesktop(t);
   const window = await desktop.open(service);
@@ -112,12 +112,6 @@ test("the link signs the window in, and the first account is used only after the
 
   const { attemptId, returnValue } = await browse(window.opened[0]);
   assert.equal(await window.activation.finishSignIn(attemptId, returnValue), true);
-  assert.deepEqual([window.state().status, window.state().accountToConfirm.name, window.state().accountToConfirm.email], ["signed-out", ALICE.name, ALICE.email]);
-  assert.deepEqual(desktop.kept(service), {}, "nothing is stored before the person agrees");
-  await new Promise((done) => setTimeout(done, 60));
-  assert.ok(window.requests.every(({ authorization }) => authorization === undefined), "and no request carries the session");
-
-  await window.activation.confirmAccount(true);
   assert.deepEqual([window.state().status, window.state().user.name, window.state().accountToConfirm], ["signed-in", ALICE.name, null]);
   const { session, account } = desktop.kept(service);
   assert.deepEqual([await sessionStatus(service, session), account], [200, window.state().user.userId]);
@@ -130,12 +124,21 @@ test("the link signs the window in, and the first account is used only after the
 
   // Another account is, and "That's not me" ends its session.
   await window.activation.signOut();
+  const first = window.requests.length;
   await signIn(window, BEN);
-  assert.equal(window.state().accountToConfirm.name, BEN.name);
+  assert.deepEqual([window.state().status, window.state().accountToConfirm.name, window.state().accountToConfirm.email], ["signed-out", BEN.name, BEN.email]);
+  assert.deepEqual(desktop.kept(service), { account }, "the new account is not stored before the person agrees");
+  await new Promise((done) => setTimeout(done, 60));
+  assert.ok(window.requests.slice(first).every(({ authorization }) => authorization === undefined), "and no request carries the session");
   const before = service.events.filter(({ event }) => event === "signed-out").length;
   await window.activation.confirmAccount(false);
   assert.deepEqual([window.state().status, window.state().accountToConfirm, desktop.kept(service)], ["signed-out", null, { account }]);
   assert.equal(service.events.filter(({ event }) => event === "signed-out").length, before + 1, "the session ended at the Controller");
+
+  await signIn(window, BEN);
+  await window.activation.confirmAccount(true);
+  assert.deepEqual([window.state().status, window.state().user.name, window.state().accountToConfirm], ["signed-in", BEN.name, null]);
+  assert.equal(desktop.kept(service).account, window.state().user.userId);
 });
 
 test("a link that belongs to no pending sign-in sends nothing and changes nothing", async (t) => {
@@ -166,7 +169,6 @@ test("a link that belongs to no pending sign-in sends nothing and changes nothin
   // The pending one still finishes, and its link works once.
   const mine = await browse(window.opened[1], ALICE);
   assert.equal(await window.activation.finishSignIn(mine.attemptId, mine.returnValue), true);
-  await window.activation.confirmAccount(true);
   assert.equal(window.state().status, "signed-in");
   await refuses(mine);
 });
@@ -186,9 +188,7 @@ test("the code from the browser signs the window in, and five wrong ones end the
   await new Promise((done) => setTimeout(done, 60));
   assert.match(window.state().lastError, /Tries left: 4/u, "the message stays while the window waits");
   await window.activation.enterSignInCode(` ${typedCode.toLowerCase().replace("-", " ")} `);
-  assert.equal(window.state().accountToConfirm.name, ALICE.name);
-  await window.activation.confirmAccount(true);
-  assert.equal(window.state().status, "signed-in");
+  assert.deepEqual([window.state().status, window.state().user.name, window.state().accountToConfirm], ["signed-in", ALICE.name, null]);
 
   await window.activation.signOut();
   await window.activation.beginSignIn();
@@ -233,7 +233,7 @@ test("a cancelled sign-in whose answer is slow does not hold up the next one, fo
     assert.equal(values.length, 2, "pressing the link again sends nothing while its value is on the way");
     values[1]();
     await finished;
-    assert.equal(window.state().accountToConfirm?.name, BEN.name, `${name}: the new sign-in finishes`);
+    assert.deepEqual([window.state().user?.name, window.state().accountToConfirm], [BEN.name, null], `${name}: the new sign-in finishes`);
   }
 });
 
@@ -268,8 +268,8 @@ test("a sign-in that does not finish says why and offers to start again", async 
   assert.deepEqual([window.state().status, /cannot be reached/u.test(window.state().lastError)], ["signing-in", true]);
   offline = false;
   await window.activation.finishSignIn(attemptId, returnValue);
-  assert.equal(window.state().accountToConfirm.name, ALICE.name);
-  await window.activation.confirmAccount(false);
+  assert.equal(window.state().user.name, ALICE.name);
+  await window.activation.signOut();
 
   offline = true;
   await window.activation.beginSignIn();
@@ -307,7 +307,6 @@ test("a provider that goes away after a sign-in is noticed before the browser is
   const service = await startController(t);
   const window = await installDesktop(t).open(service);
   await signIn(window);
-  await window.activation.confirmAccount(true);
   await window.activation.signOut();
 
   provider.state.outage = "down";
@@ -335,7 +334,6 @@ test("the session and a pending sign-in outlive the window, for their own Contro
   window.close();
   window = await desktop.open(service, { started: false });
   assert.equal(await window.activation.finishSignIn(attemptId, returnValue), true);
-  await window.activation.confirmAccount(true);
   const { session } = desktop.kept(service);
   window.close();
 
@@ -372,7 +370,6 @@ test("a session that ends stops the plugins, says so and reads the signed config
     },
   });
   await signIn(window);
-  await window.activation.confirmAccount(true);
   await waitFor(() => window.state().eventsConnected, { label: "the event connection" });
 
   configuration = { signInRequired: true };
@@ -461,7 +458,6 @@ test("a Controller that hangs is one that does not answer, and a late failure do
   // The same for a person who is signed in: what they wait for gives up, and the window says so at once and
   // comes back by itself.
   await signIn(window);
-  await activation.confirmAccount(true);
   await waitFor(() => state().eventsConnected, { label: "the event connection" });
   for (const path of ["/configuration", "/frontend/activation"]) hanging.add(path);
   const asked = Date.now();
@@ -485,7 +481,6 @@ test("only the Controller itself starts, ends or refuses a session, and no gatew
   const desktop = installDesktop(t);
   let window = await desktop.open(service);
   await signIn(window);
-  await window.activation.confirmAccount(true);
   const { session } = desktop.kept(service);
   window.close();
   const says = (status, type, body) => () => new Response(body, { status, headers: { "Content-Type": type } });
@@ -551,7 +546,6 @@ test("a window that started without the Controller takes it up when it answers, 
   const desktop = installDesktop(t);
   let window = await desktop.open(service);
   await signIn(window);
-  await window.activation.confirmAccount(true);
   window.close();
 
   let instead = () => Promise.reject(new TypeError("offline"));

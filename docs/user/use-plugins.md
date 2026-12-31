@@ -26,7 +26,7 @@ When your team uses an identity provider, Kiroshi asks you to sign in before you
 
 Choose **Sign in**. Your browser opens your identity provider. After you sign in there, the browser asks whether to open T3 Code. Agree, and the window you left is signed in, on the same thread and with your unsent message.
 
-The first time on a computer, and when the account changes, T3 Code asks whether to continue as that person. Choose **That's not me** when it is somebody else's.
+If you sign in with a different account from the last one on this computer, T3 Code asks whether to continue as that person. Choose **That's not me** when it is somebody else's.
 
 You stay signed in for 30 days, or for as long as your service owner chose, also when you close Desktop. After sign-in, [required setup](#when-the-setup-comes-before-everything-else) comes before T3 Code. **Sign out** in **Settings → Plugins** ends the session and removes your plugins from the window.
 
@@ -34,7 +34,7 @@ You stay signed in for 30 days, or for as long as your service owner chose, also
 
 The page in the browser also shows a code of eight characters. Use it when the browser is on another computer, or when nothing happens in T3 Code. On a computer without T3 Code, Safari first says that the address is invalid. Choose **OK**, and the code is on the page.
 
-1. In the window where you started, choose **T3 Code did not notice? Enter a code** under **Finish in your browser**.
+1. In the window where you started, choose **Signed in, but still waiting here? Enter the code from the browser** under **Finish in your browser**.
 2. Type the code from the browser and choose **Sign in**.
 
 Type the code only in a T3 Code window where you started signing in yourself. If somebody asks you for it, close the page: whoever has the code can sign in as you.
@@ -89,12 +89,13 @@ Required setup comes before T3 Code. A screen then covers the window until you h
 2. Fill in the settings and choose **Continue**, as [above](#set-up-a-plugin-that-your-team-requires). With several required plugins, the next one follows.
 3. The screen goes away, and you are where you were.
 
-A thread in its own window is covered as well and says that the setup is open in the main window. It comes back by itself.
+A thread in its own window is covered as well and tells you whether to sign in or finish setup in the main window. It comes back by itself.
 
 | When you cannot finish | What to do |
 | --- | --- |
 | Kiroshi does not answer, or your plugins could not be loaded | Try again when the Controller is available. If you need to work without Kiroshi, choose **Use the standard T3 Code** in Desktop |
 | Your identity provider cannot be reached, or something else is in the way | Choose **Use the standard T3 Code** in Desktop. If the button fails, choose **View → Restore Bundled Frontend** in the menu. T3 Code opens without Kiroshi. To return, choose **View → Use Custom Frontend…** and enter the address of your team's Kiroshi |
+| The plugin refuses a setting your team controls | Ask a service owner to correct the setting named on the screen |
 | It is somebody else's account | Choose **That's not me** at the account question or **Not** followed by the name on the setup screen. Sign in as yourself |
 | You are a service owner and want to change this | Open the plugin’s **People** page in the [Controller](manage-plugins-and-policies.md#require-a-plugin-and-check-who-has-finished) |
 
