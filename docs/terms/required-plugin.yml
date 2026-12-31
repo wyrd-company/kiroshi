@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Required plugin
 description: >-
-  A [plugin](plugin.yml) that a service owner turns on for every [user](user.yml) and that no user can turn off. The owner chooses which of its settings each user must fill in.
+  A [plugin](plugin.yml) that an owner turns on for every [user](user.yml). Nobody can switch it off. Each person finishes the setup the plugin asks for before entering Kiroshi.

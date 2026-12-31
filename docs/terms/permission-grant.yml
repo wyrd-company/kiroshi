@@ -1,4 +1,4 @@
 $schema: https://refinery.systems/ontology/term
 title: Permission grant
 description: >-
-  A user's authorization for a plugin to request particular data or actions through Kiroshi's API, MCP server and host operations. A grant cannot restrict code that accesses the desktop bridge or its own process privileges directly.
+  A record from Kiroshi 0.6 of access that a person approved for a plugin. Kiroshi 0.7.0 ignores it. [Adding the plugin](../decisions/adding-a-plugin-is-the-consent.yml) accepts its declared uses for the team.

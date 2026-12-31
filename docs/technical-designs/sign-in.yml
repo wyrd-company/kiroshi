@@ -4,6 +4,7 @@ relationships:
     - plugin-host
     - plugin-settings
     - release-routine
+    - sign-in-and-required-setup-come-first
     - return-sign-in-through-a-link
   assumes:
     - desktop-can-reach-the-service
@@ -19,6 +20,8 @@ background:
 proposed-design:
   high-level-overview: >-
     One exchange serves every client. A client starts an attempt and keeps a secret. The browser signs in at the identity provider and returns to the Controller, which gives the browser a one-time value for that attempt. The Controller gives the session to the client that presents the attempt, its secret and the value together. The value reaches Desktop through a link the operating system opens, reaches the Controller's own page in the same tab, and can be typed as a short code when the browser is on another computer. The [decision](../decisions/return-sign-in-through-a-link.yml) records why the value travels from the browser to the client.
+  entry: >-
+    Every Controller with an identity provider sets `signInRequired` in its signed configuration. On selection, startup without a session and session end, Kiroshi covers T3 Code through sign-in and [required setup](plugin-settings.yml). Account confirmation completes before any plugin sees the new [sign-in context](frontend-extension-runtime.yml). A Controller without an identity provider has no sign-in step. Restoring the bundled frontend is always available in Desktop.
   starting: >-
     A client starts with `POST /api/auth/sign-in` and `{ client: "desktop" }` or `{ client: "page" }`. The Controller records the client on the attempt and answers with `attemptId`, a random 32-byte `secret`, `authorizationUrl` and `expiresAt`, or `unavailable` with the reason `identity_provider_unreachable`. The secret never appears in an address. Desktop keeps the attempt in `localStorage` under the Controller's origin, where every window of the app finds it, and opens the provider in the system browser. A new attempt replaces the pending one, so each Controller has at most one pending attempt in a Desktop. The Controller's page keeps the attempt and the address the person asked for in its tab's `sessionStorage`, and sends its own tab to the provider.
   callback: >-
@@ -34,7 +37,7 @@ proposed-design:
   account-confirmation: >-
     Desktop remembers, per Controller, the account it last used. When a sign-in finishes with another account, or with the first one, Desktop shows the account's name and email and asks whether to continue as that person. Until the person agrees it keeps the session in memory only, sends no other request with it and stores nothing. "That's not me" ends the session. `Settings → Plugins` always shows the account in use.
   sessions: >-
-    A session belongs to one client and ends at a fixed time after sign-in. A Desktop session lasts for `session-ttl`, 30 days by default, and Desktop keeps it in `localStorage`, so it outlives a restart of the app. When a session ends, Desktop reads the signed configuration again, because it says whether people have to sign in before everything else. A session of the Controller's page lasts for 12 hours, or for `session-ttl` when that is shorter, and the page keeps it in the tab's `sessionStorage`, where another program that later answers on the same loopback address cannot read it after the tab closes. A service owner can end every session of a person on the Controller's **People** page, with `POST /api/people/<userId>/sign-out`. It ends the person's Kiroshi sessions and thread sessions at once, and their running work as `interrupted`. An account that is removed at the identity provider keeps its Kiroshi sessions until they end or an owner ends them.
+    A session belongs to one client and ends at a fixed time after sign-in. A Desktop session lasts for `session-ttl`, 30 days by default, and Desktop keeps it in `localStorage`, so it outlives a restart of the app. When a session ends, Desktop reads the signed configuration again, because it says whether people have to sign in before everything else. A session of the Controller's page lasts for 12 hours, or for `session-ttl` when that is shorter, and the page keeps it in the tab's `sessionStorage`, where another program that later answers on the same loopback address cannot read it after the tab closes. A service owner can end every session of a person on the Controller's **People** page, with `POST /api/people/<userId>/sign-out`. It ends the person's Kiroshi sessions and interrupts work using them. Calls by coding agents remain with their threads. An account that is removed at the identity provider keeps its Kiroshi sessions until they end or an owner ends them.
   limits: >-
     An attempt lives for 5 minutes, and its values for 2 minutes after the callback. Starts and pending attempts are limited per client address and in total, and a start beyond a limit is answered `unavailable` with the reason `too_many_sign_ins` and a `Retry-After` header. Attempts and their values live in memory only, so a restart of the Controller ends the sign-ins in progress and nothing about them reaches disk.
   failures: |-
@@ -47,7 +50,7 @@ proposed-design:
     | The link opens nothing | The page shows the code, and Desktop has a box for it |
     | The attempt expired or was replaced | The client says so and offers to start again |
     | A link arrives with no attempt pending | Desktop says that no sign-in is waiting there |
-    | The session ends | Plugins stop, and the line in the sidebar offers to sign in again |
+    | The session ends | The sign-in screen covers T3 Code and the frontend ends the plugin sign-in context |
 design-challenges:
   a-link-from-someone-else: >-
     A person can start a sign-in and send the provider's address to someone who is already signed in there. The sender holds the attempt's secret, and the value appears only in the other person's browser, so the sender receives nothing unless that person hands over the typed code. In the other direction, a link or a code from someone else's attempt matches no pending attempt. A person who hands out the address of their own attempt, and then opens the link that comes back, is asked whether to continue as the other person before anything uses that account.
