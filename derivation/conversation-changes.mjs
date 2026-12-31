@@ -17,7 +17,7 @@ export const conversationChanges = [
   edit("group-menu-import", "sidebar/SidebarThreadGroup", 'import { ThreadGroupIcon } from "../ProjectFavicon";\n',
     'import { GroupMenuItems } from "~/kiroshi/host/ConversationMenus";\n', "Load the group entries."),
   edit("group-menu", "sidebar/SidebarThreadGroup", "            <T>Ungroup threads</T>\n          </MenuItem>\n",
-    "          {menuOpen ? <GroupMenuItems groupId={group.id} /> : null}\n",
+    "          {menuOpen ? <GroupMenuItems groupId={group.id} close={() => setMenuOpen(false)} /> : null}\n",
     "Ask for group actions once on opening the group menu.", "group-menu"),
   edit("cite-import", "chat/AssistantCitationCommentEditor", 'import { ComposerDictationLevel } from "./ComposerSpeechButton";\n',
     'import { CiteButtons } from "~/kiroshi/host/CiteButtons";\n', "Load the buttons for the citation comment."),

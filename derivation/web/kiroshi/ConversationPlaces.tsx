@@ -31,7 +31,7 @@ export function ConversationScope({ environmentId, threadId, projectId, isServer
 export function usePlaces<P extends ExtensionPointId>(point: P) {
   const all = useKiroshiRegistry().contributions(point);
   const { hiddenContributions } = useKiroshiActivationState();
-  return all.filter((item) => !hiddenContributions.includes(item.qualifiedId));
+  return useMemo(() => all.filter((item) => !item.startsHidden && !hiddenContributions.includes(item.qualifiedId)), [all, hiddenContributions]);
 }
 
 // A mount can start empty and change its mind, including inside a shadow root.
@@ -46,6 +46,7 @@ function Inline({ children, bottom = false }: { children: ReactNode; bottom?: bo
     const changes = new MutationObserver(update);
     changes.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
     update();
+    setFilled(node.getBoundingClientRect().height > 0);
     const stop = observeResize(node, ([entry]) => setFilled(entry!.contentRect.height > 0));
     return () => { stop(); changes.disconnect(); };
   }, []);

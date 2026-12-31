@@ -25,6 +25,8 @@ function sameRegistration(
       current.startsHidden !== previous.startsHidden) return false;
   if (current.point === "right-panel-tab" && previous.point === "right-panel-tab" &&
       current.letter !== previous.letter) return false;
+  if (current.point === "composer-below" && previous.point === "composer-below" && current.side !== previous.side) return false;
+  if ("items" in current && "items" in previous) return current.items === previous.items;
   if (current.point === "thread-field" && previous.point === "thread-field") {
     return current.observe === previous.observe && current.valueType === previous.valueType &&
       current.singular === previous.singular && current.plural === previous.plural &&

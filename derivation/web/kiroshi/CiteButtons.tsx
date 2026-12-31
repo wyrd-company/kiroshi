@@ -66,7 +66,7 @@ function CiteButton({ button, scope, textarea, update }: Comment & {
       <SharedTooltipTrigger label={button.title} render={
         <PopoverTrigger render={<Button ref={trigger} type="button" variant="ghost" size="icon-xs" aria-label={button.title} />} />
       }>
-        <span aria-hidden className="size-4 bg-(--control-icon-color,currentColor) mask-contain mask-center mask-no-repeat sm:size-3.5"
+        <span aria-hidden className="size-4 bg-current text-[var(--control-icon-color)] mask-contain mask-center mask-no-repeat sm:size-3.5"
           style={{ maskImage: iconMask(button.icon!) }} />
       </SharedTooltipTrigger>
       <PopoverPopup {...composerFloatingLayerProps} aria-label={button.title} side="top" align="start" padding="compact"

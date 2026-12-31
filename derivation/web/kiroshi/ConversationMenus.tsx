@@ -1,11 +1,13 @@
 import type { ContextMenuItem, ContextMenuSource, LocalApi } from "@t3tools/contracts/ipc";
 import { useRouter } from "@tanstack/react-router";
 import { useLayoutEffect, useState } from "react";
-import { MenuCheckboxItem, MenuItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger } from "../../components/ui/menu";
+import { MenuSeparator } from "../../components/ui/menu";
 import { readThreadShells } from "../../state/entities";
 import { createComposerButtonScope, createThreadRef, type ContributionHost, type MenuAction, type MenuItem as Entry, type MenuPoint, type RegisteredMenu, type ScopeByPoint } from "../frontend-extensions/index.ts";
 import { useContributionHostFactory } from "./activation-react.ts";
-import { iconMask } from "./composer-buttons.ts";
+import { MenuEntries } from "./view-parts.tsx";
+import { getKiroshiRegistry } from "./registry-store.ts";
+import { getKiroshiActivation } from "./activation.ts";
 import { usePlaces } from "./ConversationPlaces.tsx";
 import { viewNavigation } from "./ThreadContributions.tsx";
 
@@ -20,6 +22,9 @@ function entriesFor<P extends MenuPoint>(menu: RegisteredMenu<P>, scope: ScopeBy
     const run = item.run;
     return { ...item, async run() {
       if (signal.aborted || running) return;
+      const activation = getKiroshiActivation();
+      if (activation.isContributionHidden(menu.qualifiedId) || activation.suspensionReason(menu.pluginId) ||
+          getKiroshiRegistry().find(menu.point, menu.pluginId, menu.id) !== menu) return;
       running = true;
       try {
         await run.call(item);
@@ -119,20 +124,7 @@ export function useThreadMenu() {
   };
 }
 
-function label(item: Entry) {
-  return <>
-    {item.icon ? <span aria-hidden className="-mx-0.5 size-4.5 shrink-0 bg-muted-foreground mask-contain mask-center mask-no-repeat opacity-80 sm:size-4" style={{ maskImage: iconMask(item.icon) }} /> : null}
-    <span className="truncate">{item.title}</span>
-  </>;
-}
-
-function groupAction(item: MenuAction, index: number) {
-  return item.checked === undefined
-    ? <MenuItem key={index} onClick={() => void item.run()}>{label(item)}</MenuItem>
-    : <MenuCheckboxItem key={index} closeOnClick checked={item.checked} onClick={() => void item.run()}>{label(item)}</MenuCheckboxItem>;
-}
-
-export function GroupMenuItems({ groupId }: { groupId: string }) {
+export function GroupMenuItems({ groupId, close }: { groupId: string; close: () => void }) {
   const menus = usePlaces("group-menu");
   const host = useMenuHost();
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -145,15 +137,10 @@ export function GroupMenuItems({ groupId }: { groupId: string }) {
     const opened = menus.map((item) => entriesFor(item, scope, host(item.pluginId)));
     setEntries(opened.flatMap((item) => item.entries));
     return () => { for (const item of opened) item.dismiss(); };
-  }, [groupId]);
-  if (!entries.length) return null;
+  }, [groupId, menus]);
+  if (!menus.length || !entries.length) return null;
   return <>
     <MenuSeparator />
-    {entries.map((entry, index) => entry.items ? (
-      <MenuSub key={index}>
-        <MenuSubTrigger>{label(entry)}</MenuSubTrigger>
-        <MenuSubPopup>{entry.items.map(groupAction)}</MenuSubPopup>
-      </MenuSub>
-    ) : groupAction(entry, index))}
+    <MenuEntries items={entries} close={close} />
   </>;
 }

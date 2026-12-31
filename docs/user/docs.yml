@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://wyrd.foo/schemas/docs/v1.json
 schemaVersion: 1
 assets:
+  - assets/citation-comment.png
   - assets/controller-add-list.png
   - assets/controller-add-plugin.gif
   - assets/controller-add-plugin.png
@@ -21,7 +22,6 @@ assets:
   - assets/controller-update-unfit.png
   - assets/controller-updates.png
   - assets/demo.gif
-  - assets/citation-comment.png
   - assets/details-widget.png
   - assets/message-check.png
   - assets/panel-surfaces.png

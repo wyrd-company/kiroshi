@@ -121,6 +121,15 @@ function primaryControl(target: HTMLElement) {
   return target.querySelector<HTMLElement>(":scope[data-kiroshi-row] > button:first-child") ?? target;
 }
 
+export function MenuEntries({ items, close }: { items: readonly Entry[]; close: () => void }) {
+  return items.map((item, index) => item.items ? (
+    <MenuSub key={index}>
+      <MenuSubTrigger>{menuLabel(item)}</MenuSubTrigger>
+      <MenuSubPopup>{item.items.map((child, i) => menuAction(child, i, close))}</MenuSubPopup>
+    </MenuSub>
+  ) : menuAction(item, index, close));
+}
+
 function anchorName(anchor: HTMLElement) {
   return anchor.ariaLabel || anchor.textContent || anchor.title;
 }
@@ -191,12 +200,7 @@ export function useViewParts(point?: ViewPointId) {
         return show(anchor, (close, onChange) => (
           <Menu open modal={false} onOpenChange={onChange}>
             <MenuPopup aria-label={anchorName(anchor)} anchor={anchor} align="start" finalFocus={() => anchor}>
-              {items.map((item, index) => item.items ? (
-                <MenuSub key={index}>
-                  <MenuSubTrigger>{menuLabel(item)}</MenuSubTrigger>
-                  <MenuSubPopup>{item.items.map((child, i) => menuAction(child, i, close))}</MenuSubPopup>
-                </MenuSub>
-              ) : menuAction(item, index, close))}
+              <MenuEntries items={items} close={close} />
             </MenuPopup>
           </Menu>
         ));

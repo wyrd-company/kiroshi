@@ -219,7 +219,7 @@ export function ContributionView<P extends Point>({
     <>
       <div ref={container} tabIndex={-1} />
       {overlay}
-      {state.status === "mounting" && !quiet ? (
+      {state.status === "mounting" && (!quiet || contribution.point === "thread-details-widget" || contribution.point === "message-check") ? (
         <p role="status">Loading {contribution.title}…</p>
       ) : null}
       {unavailable && !quiet ? (

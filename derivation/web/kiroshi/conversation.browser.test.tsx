@@ -3,10 +3,12 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import "../../components/ChatView";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { persistClientSettingsPatch } from "../../hooks/useSettings";
 import { type FakeDriver } from "../../../test/fakeEnvironment";
 import type { FrontendPluginDefinition } from "../frontend-extensions/index.ts";
 import { openTeamApp } from "../sidebar/app.fixture.ts";
+import { getKiroshiActivation } from "./activation.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
 
 vi.mock("~/environments/primary/auth", { spy: true });
@@ -90,9 +92,17 @@ it("puts only applicable actions beside the stock buttons and removes empty moun
   expect(picked).toHaveBeenCalledWith("shipping", expect.objectContaining({ role: "user", text: "shipping: question 0" }));
   expect(picked).toHaveBeenCalledWith("shipping", expect.objectContaining({ role: "assistant", text: expect.stringContaining("Answer 0 for shipping") }));
   expect(picked).toHaveBeenCalledWith("open");
+  const activation = getKiroshiActivation();
+  activation.hideContribution("example.links/save");
+  await expect.element(button("Save answer")).not.toBeInTheDocument();
+  activation.showContribution("example.links/save");
+  await expect.element(button("Save answer")).toBeVisible();
+  setKiroshiDefinitions([{ source: "hidden", definition: { ...plugin, contributions: plugin.contributions.map((item) => ({ ...item, startsHidden: true })) } }]);
+  await expect.element(button("Bookmarks")).not.toBeInTheDocument();
+  await expect.element(button("Save question")).not.toBeInTheDocument();
   setKiroshiDefinitions([{ source: "empty", definition: { ...plugin, contributions: plugin.contributions.map((item) => ({ ...item, mount() {} })) } }]);
   await vi.waitFor(() => expect(document.querySelector("[data-kiroshi-filled]")).toBeNull());
-  const positions = () => [...document.querySelectorAll('button[aria-label="Copy message"], [data-panel-layout-controls], [data-slot="composer-host"]')].map(box);
+  const positions = () => [...document.querySelectorAll('button[aria-label="Copy message"], [data-panel-layout-controls], [data-slot="composer-host"]')].map((node) => ({ ...box(node), x: node.getBoundingClientRect().x }));
   const empty = positions();
   setKiroshiDefinitions([]);
   await vi.waitFor(() => expect(document.querySelector("[data-kiroshi-contribution]")).toBeNull());
@@ -100,7 +110,7 @@ it("puts only applicable actions beside the stock buttons and removes empty moun
 });
 
 async function cite() {
-  await page.getByText("Answer 0 for shipping.").tripleClick();
+  await page.getByRole("region", { name: "Conversation" }).getByText("Answer 0 for shipping.").tripleClick();
   await button("Cite selection in composer").click();
   return page.getByRole("textbox", { name: "Comment on selected text" });
 }
@@ -183,10 +193,22 @@ it("uses the clicked thread, and captures the threads of a group on opening", as
   expect(picked.mock.calls[1]![1].aborted).toBe(true);
 });
 
+function tooltip() {
+  const tip = document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const { color, backgroundColor, fontSize, lineHeight, borderRadius, padding } = getComputedStyle(tip);
+  return { color, backgroundColor, fontSize, lineHeight, borderRadius, padding, side: tip.dataset.side };
+}
+
+function iconStyle(node: Element) {
+  const { width, height, y, color } = box(node);
+  return { width, height, y, color, opacity: getComputedStyle(node).opacity };
+}
+
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const shots = [1120, 390].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));
 
 it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conversation at $width in $theme", { timeout: 120_000 }, async ({ width, theme }) => {
+  useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   const root = document.documentElement;
   using _theme = { [Symbol.dispose]() { root.classList.remove("dark"); } };
   root.classList.toggle("dark", theme === "dark");
@@ -212,20 +234,30 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
         ? (name === "Bookmarks" ? row.parentElement! : row).querySelector<HTMLElement>(`button[aria-label="${stock}"]`)!
         : button(stock).nth(name === "Save answer" ? 1 : 0).element();
       await page.elementLocator(target).hover();
-      await wait(320);
+      await wait(850);
       if (own) {
+        const stockTip = tooltip();
+        const stockGlyph = iconStyle(target.querySelector("svg")!);
         const hover = box(target);
         const idle = box(own);
         await page.elementLocator(own).hover();
-        await wait(700);
-        const gap = getComputedStyle(row!).columnGap;
+        await wait(850);
+        const header = name === "Bookmarks";
+        const parent = header ? row!.parentElement! : row!;
+        const buttons = [...parent.querySelectorAll("button")];
+        const before = header ? own : buttons[buttons.indexOf(own as HTMLButtonElement) - 1]!;
+        const after = header ? target : own;
+        const gap = after.getBoundingClientRect().left - before.getBoundingClientRect().right;
+        const stockGap = parseFloat(getComputedStyle(parent).columnGap);
         const glyph = own.querySelector("span")!;
-        const stockIcon = target.querySelector("svg")!;
+
         const tip = document.querySelector('[data-slot="tooltip-popup"]');
-        console.log("MEASURE", JSON.stringify({ prefix, title, idle, hover, own: box(own), other: box(target), gap, glyph: box(glyph), stockIcon: box(stockIcon), tip: tip?.textContent }));
+        console.log("MEASURE", JSON.stringify({ prefix, title, idle, hover, own: box(own), other: box(target), gap, stockGap, glyph: iconStyle(glyph), stockGlyph, tooltip: tooltip(), stockTip, tip: tip?.textContent }));
         expect(box(own)).toEqual(hover);
         expect(box(target)).toEqual(idle);
-        expect(box(glyph).width).toBe(box(stockIcon).width);
+        expect(iconStyle(glyph)).toEqual(stockGlyph);
+        expect(gap).toBe(stockGap);
+        expect(tooltip()).toEqual(stockTip);
         expect(tip?.textContent).toContain(name);
       }
       await snap(title);
@@ -238,7 +270,20 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
       const prompt = button("Quick prompts").element();
       const microphone = button("Start voice input").element();
       expect(box(prompt)).toEqual(box(microphone));
-      console.log("CITE", JSON.stringify({ prefix, prompt: box(prompt), microphone: box(microphone) }));
+      await page.elementLocator(microphone).hover();
+      await wait(850);
+      const stockTip = tooltip();
+      const hover = box(microphone);
+      const stockGlyph = iconStyle(microphone.querySelector("svg")!);
+      await page.elementLocator(prompt).hover();
+      await wait(850);
+      const glyph = iconStyle(prompt.querySelector("span")!);
+      expect(box(prompt.querySelector("span")!).backgroundColor).toBe(stockGlyph.color);
+      console.log("CITE", JSON.stringify({ prefix, prompt: box(prompt), microphone: box(microphone), hover, glyph, stockGlyph, tooltip: tooltip(), stockTip, popup: field.element().closest("[data-citation-comment-editor]")?.parentElement?.getBoundingClientRect() }));
+      expect(box(prompt)).toEqual(hover);
+      expect(glyph).toEqual(stockGlyph);
+      expect(tooltip()).toEqual(stockTip);
+      await snap("cite-hover");
       await button("Quick prompts").click();
       await snap("picker");
       await userEvent.keyboard("{Escape}");
@@ -263,5 +308,17 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
     await userEvent.keyboard("{Escape}");
     if (width < 600) await userEvent.keyboard("{Escape}");
     await wait(450);
+    if (enabled) {
+      const longName = "Alexandra García Fernández, storefront release coordinator";
+      setKiroshiDefinitions([{ source: "long", definition: { ...plugin, contributions: [
+        { point: "composer-below", side: "right", id: "long", title: "Identity", mount({ element }) { element.append(longName); } },
+        { point: "message-action", id: "failed", title: "Save link", mount({ host }) { host.reportError("Could not save a link."); } },
+      ] } }]);
+      await expect.element(page.getByText(longName)).toBeVisible();
+      await button("Copy message").last().hover();
+      await snap("long");
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      expect(document.querySelectorAll("[data-kiroshi-filled]")).toHaveLength(1);
+    }
   }
 });
