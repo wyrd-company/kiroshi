@@ -666,6 +666,23 @@ describe("plugin package schema and rules", () => {
     ]) assert.deepEqual(refused.ok ? [] : refused.issues.filter(({ field }) => field === "kiroshi.backend.check").length, 1);
   });
 
+  it("takes shared reads that name the plugin's own operations, from backend contract 1.6", () => {
+    const pkg = validPkg();
+    const { access: _access, ...kiroshi } = pkg.kiroshi as Record<string, unknown> & typeof pkg.kiroshi;
+    const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
+    const echo = { ...pkg.kiroshi.backend.operations[0], access: [] };
+    const reads = (sharedReads: unknown, backendContract = "1.6") => {
+      const manifest = { ...kiroshi, uses: [], backend: { ...pkg.kiroshi.backend, operations: [echo], backendContract, sharedReads } };
+      const result = validatePluginManifest({ ...pkg, kiroshi: manifest });
+      return [accepts(manifest), result.ok ? result.manifest.backend!.sharedReads : result.issues.map(({ field }) => field)];
+    };
+    assert.deepEqual(reads([echo.name]), [true, [echo.name]]);
+    assert.deepEqual(reads([echo.name, echo.name]), [false, ["kiroshi.backend.sharedReads"]]);
+    assert.deepEqual(reads(true), [false, ["kiroshi.backend.sharedReads"]]);
+    assert.deepEqual(reads(["example.notes/v1/other"]), [true, ["kiroshi.backend.sharedReads"]], "which operations there are is not for the schema");
+    assert.equal(reads([echo.name], "1.5")[0], false);
+  });
+
   it("refuses a candidate older than the pinned version before it checks anything else", () => {
     const candidate = validatePluginManifest({ ...validPkg({ version: "1.4.0" }), kiroshi: { ...validPkg().kiroshi, hostApi: "^9.0.0" } });
     assert.ok(candidate.ok);
