@@ -140,6 +140,8 @@ export function createWorkerHost({
     pluginId,
     runtime,
     modulePath,
+    toolSettings,
+    operationsRequired,
     operation,
     input,
     targetResolved,
@@ -459,6 +461,8 @@ export function createWorkerHost({
               ? {
                   type: mode,
                   ...(mode === "setup" && { input }),
+                  operationsRequired,
+                  toolSettings,
                   runtime,
                   modulePath,
                   maxMessageBytes: limits.maxMessageBytes,
@@ -467,6 +471,7 @@ export function createWorkerHost({
                 }
               : {
                   type: "invoke",
+                  toolSettings,
                   runtime,
                   modulePath,
                   operation: operation.name,
@@ -765,7 +770,7 @@ export function createWorkerHost({
      * Validates a backend declaration and loads/inspects the module inside a disposable worker
      * under the same memory, message, deadline and concurrency limits as invocations.
      */
-    async validateBackend({ pluginId, backend, packageDir, deadlineMs, deadlineAt, signal, userId = "__validation__" }) {
+    async validateBackend({ pluginId, backend, packageDir, toolSettings, deadlineMs, deadlineAt, signal, userId = "__validation__" }) {
       ensureRecovered();
       if (!backend || typeof backend !== "object") {
         return { ok: false, error: invalidInputError("malformed_request", "Backend declaration is missing.") };
@@ -789,6 +794,8 @@ export function createWorkerHost({
         pluginId: pluginId ?? "validation",
         runtime: backend.runtime,
         modulePath: resolved.path,
+        operationsRequired: backend.backendContract !== "1.6" || backend.operations?.length !== 0,
+        toolSettings,
         deadlineAt: effectiveDeadlineAt,
         signal,
       });
@@ -829,6 +836,7 @@ export function createWorkerHost({
       pluginId,
       runtime,
       modulePath,
+      toolSettings,
       packageDir,
       operation,
       input,
@@ -890,6 +898,7 @@ export function createWorkerHost({
         pluginId,
         runtime,
         modulePath: resolved.path,
+        toolSettings,
         operation,
         input,
         targetResolved,

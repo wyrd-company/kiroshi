@@ -10,12 +10,14 @@
 // 5. Runs exactly one validation or invocation under backend contract 1.0 (JavaScript or Wasm)
 //    and never leaks raw exceptions or stack traces to the owner.
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { Socket } from "node:net";
 import { Worker } from "node:worker_threads";
 
 import { createFrameReader, FrameError, writeFrame } from "./framing.mjs";
 import { classifyStepReply, createJsAdapter, JsContractError, loadJsBackend } from "./javascript.mjs";
 import { readProcessStartTime } from "./process-identity.mjs";
+import { readTools, runTool } from "./tools.mjs";
 import { createWasmAdapter, inspectWasmModule, WasmContractError } from "./wasm.mjs";
 
 const LIFELINE_FD = 3;
@@ -155,12 +157,22 @@ async function main() {
   if (command.type === "validate") {
     try {
       if (command.runtime === "javascript") {
-        const loaded = await loadJsBackend(command.modulePath);
-        if (!loaded.ok) {
-          await finish({ type: "validated", ok: false, reason: loaded.code, message: loaded.message });
-          return;
+        const details = { exports: [] };
+        if (command.operationsRequired === false) {
+          await import(pathToFileURL(command.modulePath).href);
+        } else {
+          const loaded = await loadJsBackend(command.modulePath);
+          if (!loaded.ok) {
+            await finish({ type: "validated", ok: false, reason: loaded.code, message: loaded.message });
+            return;
+          }
+          details.exports.push("invoke", "resume");
         }
-        await finish({ type: "validated", ok: true, runtime: "javascript", details: { exports: ["invoke", "resume"] } });
+        if (command.toolSettings !== undefined) {
+          const tools = await readTools(command.modulePath, command.toolSettings);
+          details.tools = [...tools.values()].map(({ declaration }) => declaration);
+        }
+        await finish({ type: "validated", ok: true, runtime: "javascript", details });
         return;
       }
       if (command.runtime === "wasm") {
@@ -190,6 +202,10 @@ async function main() {
     let runStep;
     try {
       if (command.runtime === "javascript") {
+        if (command.toolSettings !== undefined) {
+          await finish(await runTool(command, send, nextMessage));
+          return;
+        }
         const adapter = await createJsAdapter(command.modulePath, { maxMessageBytes });
         runStep = (stepName, payload) => adapter.step(stepName, payload);
       } else if (command.runtime === "wasm") {
