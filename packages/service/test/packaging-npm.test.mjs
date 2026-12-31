@@ -508,13 +508,6 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   });
   assert.equal(trustedPlugin.status, 201, JSON.stringify(trustedPlugin.body));
 
-  const granted = await apiCall(combinedOrigin, "plugins/example.memo/grants", {
-    method: "POST",
-    session: signedIn.session,
-    body: { access: ["state.read", "state.write"] },
-  });
-  assert.equal(granted.status, 200, JSON.stringify(granted.body));
-
   const baseRes = await apiCall(combinedOrigin, "configuration/base", {
     method: "POST",
     session: signedIn.session,

@@ -300,28 +300,9 @@ test("unified dispatcher verifies credentials, schemas, state isolation, configu
     assert.equal(badAuth.status, 401);
     assert.equal(badAuth.body.error.reason, "invalid");
 
-    // Enable plugin for Ana & Ben and grant required + optional access.
+    // Enable the plugin for both people.
     await setPersonalPluginEnabled(controller, anaSession, { "example.alpha": true });
     await setPersonalPluginEnabled(controller, benSession, { "example.alpha": true });
-
-    // Ben cannot grant access on Ana's behalf (substituted userId rejected).
-    const spoofGrant = await controller.api("plugins/example.alpha/grants", {
-      method: "POST",
-      session: benSession,
-      body: { userId: anaSignIn.done.body.user.userId, access: ["state.read"] },
-    });
-    assert.equal(spoofGrant.status, 403);
-
-    await controller.api("plugins/example.alpha/grants", {
-      method: "POST",
-      session: anaSession,
-      body: { access: ["state.read", "state.write", "thread.read", "connection.call:issues"] },
-    });
-    await controller.api("plugins/example.alpha/grants", {
-      method: "POST",
-      session: benSession,
-      body: { access: ["state.read"] },
-    });
 
     // Input schema validation rejects malformed input.
     const badSchema = await controller.v1("calls", {
@@ -415,7 +396,7 @@ test("unified dispatcher verifies credentials, schemas, state isolation, configu
     assert.equal(threadSpoof.body.result.hostError.code, "invalid_input");
     assert.equal(threadSpoof.body.result.hostError.reason, "target_conflict");
 
-    // Background job caller uses the exact same authorization checks (Ben lacks connection.call grant -> interrupted/denied).
+    // A personal job sees the same data.
     const jobOk = await controller.extensions.dispatcher.invokeJob({
       userId: anaSignIn.done.body.user.userId,
       operation: "example.alpha/v1/work",
@@ -478,35 +459,6 @@ test("revoking access during a pending host action interrupts immediately with n
       body: { name: "issues", url: "https://tracker.example/rpc", allowedActions: ["slow"], bearerToken: "secret-tok" },
     });
 
-    await controller.api("plugins/example.alpha/grants", {
-      method: "POST",
-      session: anaSession,
-      body: { access: ["state.read", "connection.call:issues", "plugin.invoke:example.beta"] },
-    });
-
-    // No privilege gain through nesting: Ana has NOT granted `state.read` on `example.beta` yet!
-    const noPrivGain = await controller.v1("calls", {
-      method: "POST",
-      session: anaSession,
-      body: {
-        callId: "c-no-priv-gain",
-        operation: "example.alpha/v1/work",
-        target: { kind: "controller" },
-        input: { mode: "nested_invoke", nestedTarget: { kind: "controller" }, nestedInput: { echo: "hi" } },
-      },
-    });
-    assert.equal(noPrivGain.status, 200);
-    assert.equal(noPrivGain.body.result.hostError.code, "denied");
-    assert.equal(noPrivGain.body.result.hostError.reason, "grant_missing");
-
-    // Grant `example.beta` access and prove shared deadline (nested call trying to extend deadline to 60s
-    // still times out under parent's 250ms deadline).
-    await controller.api("plugins/example.beta/grants", {
-      method: "POST",
-      session: anaSession,
-      body: { access: ["state.read", "connection.call:issues"] },
-    });
-
     const sharedDeadlineCall = await controller.v1("calls", {
       method: "POST",
       session: anaSession,
@@ -526,7 +478,7 @@ test("revoking access during a pending host action interrupts immediately with n
     assert.equal(sharedDeadlineCall.status, 504);
     assert.equal(sharedDeadlineCall.body.error.code, "timeout");
 
-    // Revoke `connection.call:issues` WHILE the host action is pending -> immediate interruption, no resume.
+    // Revoking trust interrupts a pending host operation.
     const slowStarted2 = new Promise((r) => {
       slowStartedResolve = r;
     });
@@ -542,10 +494,10 @@ test("revoking access during a pending host action interrupts immediately with n
       },
     });
     await slowStarted2;
-    const revRes = await controller.api("plugins/example.alpha/grants", {
-      method: "DELETE",
+    const revRes = await controller.api("plugins/example.alpha/revoke-trust", {
+      method: "POST",
       session: anaSession,
-      body: { access: ["connection.call:issues"] },
+      body: {},
     });
     assert.equal(revRes.status, 200);
     releaseSlowConn?.();
@@ -613,7 +565,7 @@ test("identical access decisions on Controller vs Agent (denied never dispatched
       { label: "agents active plugins synced" },
     );
 
-    // 1. Identical access decisions on Controller vs Agent BEFORE grants or enablement, and denied never dispatched!
+    // 1. Identical access decisions on Controller vs Agent before enablement, and denied never dispatched!
     const ctrlDisabled = await controller.v1("calls", {
       method: "POST",
       session: anaSession,
@@ -631,36 +583,9 @@ test("identical access decisions on Controller vs Agent (denied never dispatched
 
     await setPersonalPluginEnabled(controller, anaSession, { "example.alpha": true, "example.beta": true });
 
-    const ctrlNoGrant = await controller.v1("calls", {
-      method: "POST",
-      session: anaSession,
-      body: { callId: "c-ctrl-ng", operation: "example.alpha/v1/work", target: { kind: "controller" }, input: { mode: "ok" } },
-    });
-    const agentNoGrant = await controller.v1("calls", {
-      method: "POST",
-      session: anaSession,
-      body: { callId: "c-ag-ng", operation: "example.alpha/v1/work", target: { kind: "server", environmentId: "env-a" }, input: { mode: "ok" } },
-    });
-    assert.equal(ctrlNoGrant.status, 403);
-    assert.equal(agentNoGrant.status, 403);
-    assert.equal(ctrlNoGrant.body.error.reason, "grant_missing");
-    assert.equal(agentNoGrant.body.error.reason, "grant_missing");
-
     // Prove ZERO dispatch frames were ever sent to agentA for denied calls!
     const agentADispatchesBefore = agentA.transcripts().flatMap((t) => t.frames).filter((f) => f.message.type === "dispatch");
     assert.equal(agentADispatchesBefore.length, 0);
-
-    // Grant Ana access on both plugins.
-    await controller.api("plugins/example.alpha/grants", {
-      method: "POST",
-      session: anaSession,
-      body: { access: ["state.read", "plugin.invoke:example.beta"] },
-    });
-    await controller.api("plugins/example.beta/grants", {
-      method: "POST",
-      session: anaSession,
-      body: { access: ["state.read", "thread.read"] },
-    });
 
     // 2. Approve an MCP thread session for `example.alpha`'s `inspect-and-delegate` tool on `env-a` / `thread-a1`.
     const tsRes = await controller.api("thread-sessions", {
@@ -737,7 +662,6 @@ test("identical access decisions on Controller vs Agent (denied never dispatched
 
     // Verify all v1/* HTTP responses conform strictly to service-contract.api.schema.v1.json!
     assert.equal(isApiValue("CallResult", nestedCtrl.body), true);
-    assert.equal(isApiValue("ErrorResponse", ctrlNoGrant.body), true);
     assert.equal(isApiValue("OperationList", (await controller.v1("operations", { session: anaSession })).body), true);
     assert.equal(isApiValue("Availability", (await controller.v1("availability", { session: anaSession })).body), true);
     assert.equal(isApiValue("AssignmentView", (await controller.v1("assignment", { session: anaSession })).body), true);

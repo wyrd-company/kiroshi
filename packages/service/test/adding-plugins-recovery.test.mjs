@@ -54,7 +54,7 @@ test("a Controller stopped in the middle of adding, updating or removing a plugi
     if (isDone(outcome)) assert.deepEqual([outcome.repeated.status, outcome.repeated.body, outcome.once], [201, result, complete], `repeated, ${label}`);
     else assert.deepEqual([outcome.repeated.body.error.reason, outcome.once], ["unknown_version", before], `repeated, ${label}`);
   }
-  const PARTS = ["plugins.json", "grants.json", "configuration.json", "agents.json", "removal of adding.json"];
+  const PARTS = ["plugins.json", "configuration.json", "agents.json", "removal of adding.json"];
   assert.deepEqual(PARTS.filter((write) => !adding.some(({ stopped }) => stopped === write)), [], "it was stopped before each part");
 
   // Kiroshi 0.4.0 recorded the change itself and finished it when it started. Its record is still finished, from the parts it had written.

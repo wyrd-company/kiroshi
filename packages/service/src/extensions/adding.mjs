@@ -1,9 +1,9 @@
 // Adding a plugin and updating one, each in one request: the owner's trust in a staged release and its
-// pin, where it runs, the team settings that change with it and the owner's own permissions, as one
+// pin, where it runs, the team settings that change with it, as one
 // change. Removing one is one change as well: where it ran, what the team decided for it, and the plugin
 // itself.
 //
-// Each replaces up to four files. What each file held is written to `adding.json` before the first of
+// Each replaces up to three files. What each file held is written to `adding.json` before the first of
 // them, and nothing holds in memory before the last of them is written. So a save that fails changes
 // nothing: the files are put back, and the version that ran runs on. A Controller that stops in between
 // puts them back when it starts. The placement is written last. Its entry in the history says
@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { addPlugin, assessTrustChange, blockedTargets, hasHostOperationAccess, placeOptions, refusal, updateOffer, updatePlugin } from "@wyrd-company/kiroshi-service-contract";
+import { addPlugin, assessTrustChange, blockedTargets, placeOptions, refusal, updateOffer, updatePlugin } from "@wyrd-company/kiroshi-service-contract";
 
 import { releaseNotes } from "../plugins/changelog.mjs";
 import { apiErrorHttpStatus, PluginLifecycleError } from "../plugins/index.mjs";
@@ -80,18 +80,18 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     }
   }
 
-  function install({ plugin, grants, base, placement }) {
+  function install({ plugin, base, placement }) {
     const { kind, owner, result } = placement.entry;
-    commit(placement, plugins.recordPart(plugin), grants.length > 0 && plugins.grantsPart(owner.userId, result.pluginId, grants), base && configuration.basePart(base, plugin.releases[plugin.version].manifest));
+    commit(placement, plugins.recordPart(plugin), base && configuration.basePart(base, plugin.releases[plugin.version].manifest));
     log(kind === "plugin.add" ? "plugin-added" : "plugin-updated", { owner: owner.userId, pluginId: result.pluginId, version: result.version, revision: result.revision, baseRevision: result.baseRevision });
   }
 
-  /** Finishes an Add that Kiroshi 0.4.0 recorded and did not finish. It names no permissions, and approves each required one. */
+  /** Finishes an Add that Kiroshi 0.4.0 recorded and did not finish. */
   function recover() {
     const earlier = readRecord(file, null);
     if (earlier === null) return;
     if (agents.getControllerModel().revision >= earlier.placement.entry.revision) return deleteRecord(file);
-    install({ ...earlier, grants: earlier.plugin.releases[earlier.plugin.version].manifest.access.required });
+    install(earlier);
   }
 
   /** The records and the staged release that a request is decided on, as they are now. */
@@ -132,7 +132,6 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       ...outcome,
       staged,
       kind: "plugin.add",
-      grants: manifest.access.required,
       base: () => configuration.withPlugin(user, manifest, request.use, apiVersion),
       chosen: { places: request.places, use: request.use },
     };
@@ -153,7 +152,6 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       ...outcome,
       staged,
       kind: "plugin.update",
-      grants: assessTrustChange(installed.pinned.manifest, manifest).addedRequiredAccess,
       base: () => team.base,
       chosen: { from: installed.version, ...(request.places && { places: request.places }) },
     };
@@ -171,11 +169,10 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       refuse(refusal("invalid_package", [first.result.pluginId], error.message));
     }
     // Other changes went on in between. From here on nothing waits.
-    const { staged, result, state, kind, grants, base, chosen } = decide();
+    const { staged, result, state, kind, base, chosen } = decide();
     const { userId, name = null, email = null, subject } = user;
     install({
       plugin: plugins.trustedRecord(staged, user),
-      grants,
       base: base(),
       placement: {
         policies: state.policies,
@@ -231,12 +228,12 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       log("plugin-removed", { owner: user.userId, pluginId });
     },
 
-    /** What a staged newer version changes, for an owner to read before the update. `using` are the people who use the plugin now, with what each approved. */
-    reviewUpdate(user, stagedId, using) {
+    /** What a staged newer version changes, for an owner to read before the update. */
+    reviewUpdate(user, stagedId) {
       const { manifest, stageDir } = plugins.staged(stagedId);
-      const { pluginId, version, access } = manifest;
+      const { pluginId, version, uses } = manifest;
       const { version: installed, pinned } = plugins.getInstalledPlugin(pluginId);
-      const { nextRuntime, runtimeChanged, addedRequiredAccess: required, addedOptionalAccess: optional } = assessTrustChange(pinned.manifest, manifest);
+      const { nextRuntime, runtimeChanged, addedUses } = assessTrustChange(pinned.manifest, manifest);
       const changelog = join(stageDir, "CHANGELOG.md");
       const before = pinned.manifest.configuration?.settings ?? {};
       const own = Object.entries(manifest.configuration?.settings ?? {}).filter(([key, { own: isOwn }]) => isOwn && !before[key]?.own);
@@ -245,8 +242,8 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       return {
         installed,
         notes: existsSync(changelog) ? releaseNotes(readFileSync(changelog, "utf8"), installed, version) : [],
-        access: { required, optional, removed: [...pinned.manifest.access.required, ...pinned.manifest.access.optional].filter((name) => !access.required.includes(name) && !access.optional.includes(name)) },
-        peopleToAsk: using.filter(({ userId, grants }) => userId !== user.userId && required.some((name) => !hasHostOperationAccess(name, grants[pluginId] ?? []))).length,
+        access: { required: addedUses, optional: [], removed: pinned.manifest.uses.filter((name) => !uses.includes(name)) },
+        peopleToAsk: 0,
         settings: own.map(([key, { title }]) => ({ key, ...(title && { title }) })),
         ...(schema && { configuration: schema }),
         conflicts: configuration.untrustedConflicts(manifest),

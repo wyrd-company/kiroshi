@@ -169,10 +169,8 @@ before(async () => {
   const team = { id: "base", name: "Team", plugins: { [PLUGIN]: { enabled: false, settings: { defaultIdentity: "the-team" } } } };
   assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: base.latest.revision, summary: "Team settings", layer: team } })).status, 201);
 
-  // Enable and grant for member; leave disabled for disabledMember.
-  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: member, body: { access: ["config.read", "state.read", "state.write"] } })).status, 200);
+  // Enable for member only.
   assert.equal((await savePersonal(member, { [PLUGIN]: { enabled: true, settings: { defaultIdentity: "boblangley" } } })).status, 200);
-  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: disabledMember, body: { access: ["config.read", "state.read", "state.write"] } })).status, 200);
   assert.equal((await savePersonal(disabledMember, { [PLUGIN]: { enabled: false, settings: { defaultIdentity: "cam" } } })).status, 200);
 });
 

@@ -272,8 +272,6 @@ test("shared, per-user, and Agent-specific jobs run without duplication across o
 
     for (const session of [anaSession, benSession]) {
       await setPersonalPluginEnabled(controller, session, { "example.jobs": true, "example.wasmjobs": true });
-      assert.equal((await controller.api("plugins/example.jobs/grants", { method: "POST", session, body: { access: ["state.read", "state.write", "connection.call:job-hook"] } })).status, 200);
-      assert.equal((await controller.api("plugins/example.wasmjobs/grants", { method: "POST", session, body: { access: ["state.write"] } })).status, 200);
     }
 
     // 1. Non-owner Ben CANNOT enable a `shared` job (`403 denied not_owner`).
@@ -402,8 +400,8 @@ test("shared, per-user, and Agent-specific jobs run without duplication across o
     assert.equal(serverAAfterUnbind[3].state, "unavailable");
     assert.equal(serverAAfterUnbind[3].error.reason, "not_assigned");
 
-    // 6. Mid-job revocation isolation: Ben's slow job & Ana's slow job run concurrently; revoking Ben's
-    //    grant interrupts Ben immediately, discards late output, and lets Ana finish cleanly!
+    // Turning the plugin off for Ben interrupts his job while Ana keeps working.
+
     const benSlow = await controller.api("jobs", {
       method: "POST",
       session: benSession,
@@ -421,8 +419,8 @@ test("shared, per-user, and Agent-specific jobs run without duplication across o
     const tickPromise = controller.extensions.jobs.tick(nowMs);
     await waitFor(() => heldSlowCalls.has("ben-slow") && heldSlowCalls.has("ana-slow"), { label: "both slow jobs in flight" });
 
-    // Revoke Ben's `state.write` grant mid-job!
-    assert.equal((await controller.api("plugins/example.jobs/grants", { method: "DELETE", session: benSession, body: { access: ["state.write"] } })).status, 200);
+
+    await setPersonalPluginEnabled(controller, benSession, { "example.jobs": false, "example.wasmjobs": true });
     await waitFor(() => heldSlowCalls.get("ben-slow")?.aborted === true, { label: "ben slow job aborted immediately" });
 
     // Late resolution for Ben's hook MUST be discarded; Ana's hook completes cleanly!
@@ -442,7 +440,7 @@ test("shared, per-user, and Agent-specific jobs run without duplication across o
     assert.equal(afterState.users[benUserId]?.["example.jobs"]?.["ben-slow"], undefined);
     assert.equal(afterState.users[anaUserId]["example.jobs"]["ana-slow"], 99);
 
-    // Next tick: Ben is denied (`grant_missing`), Ana keeps running!
+    // Next tick: Ben is denied (`plugin_disabled`), Ana keeps running!
     heldSlowCalls.clear();
     nowMs += 5_000;
     const nextTickPromise = controller.extensions.jobs.tick(nowMs);
@@ -451,7 +449,7 @@ test("shared, per-user, and Agent-specific jobs run without duplication across o
     await nextTickPromise;
     const benRecs2 = await checkRecords(benSession, benSlow.body.instanceId);
     assert.equal(benRecs2[1].state, "denied");
-    assert.equal(benRecs2[1].error.reason, "grant_missing");
+    assert.equal(benRecs2[1].error.reason, "plugin_disabled");
   } finally {
     await agentA?.agent?.stop().catch(() => {});
     await replacementAgentA?.agent?.stop().catch(() => {});
@@ -513,7 +511,6 @@ test("durable job recovery handles pairing removal after due time (denied dispat
     }, { label: "example.jobs active on both agents" });
 
     await setPersonalPluginEnabled(controller, anaSession, { "example.jobs": true });
-    assert.equal((await controller.api("plugins/example.jobs/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "state.write", "connection.call:job-hook"] } })).status, 200);
 
     // Schedule `assigned-agents` job with first due time T1 = nowMs + 5_000, T2 = nowMs + 10_000, T3 = nowMs + 15_000.
     const t1 = nowMs + 5_000;

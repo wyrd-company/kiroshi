@@ -9,7 +9,7 @@
 // - unavailable dependency (`connection.call` failure without credential/stack leakage)
 // - cancellation (HTTP cancel, MCP abort, job disable)
 // - expiry (idle `unauthenticated`/`expired` and mid-flight `interrupted`/`access_revoked`)
-// - revocation (mid-flight `interrupted`/`access_revoked` and post-revoke `denied`/`grant_missing`)
+// - revocation (mid-flight `interrupted`/`access_revoked` and post-revoke `denied`/`plugin_disabled`)
 // - stuck worker (`timeout` with service remaining responsive)
 // - unassigned (`not_assigned`) before dispatch & `withdrawn` during execution without redirection
 // - rejected incompatible upgrade (`3.0.0`) and older version (`1.0.0`) keeping the working pin.
@@ -368,9 +368,8 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
     const { jsDir, wasmDir, badUpgradeDir } = createParityPackages(scratch);
     await installLocalPlugin(controller, anaSession, jsDir);
 
-    // Enable plugin & grant access for Ana.
+    // Enable the plugin for Ana.
     await setPersonalPluginEnabled(controller, anaSession, { "example.parity": true });
-    assert.equal((await controller.api("plugins/example.parity/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "connection.call:dep"] } })).status, 200);
 
     // Register Codex stdio adapter and approve thread session for `work` + `agent-work`.
     const regAdapter = await controller.api("adapters", { method: "POST", session: anaSession, body: { name: "codex-parity", environmentId: "env-a" } });
@@ -561,8 +560,8 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
       });
       assert.deepEqual(healthyAfterStuck.body.result, expectedOk);
 
-      // 6. Revocation (grant revoked -> `denied` `grant_missing` across HTTP, MCP, Codex, and Jobs; then re-granted)!
-      assert.equal((await controller.api("plugins/example.parity/grants", { method: "DELETE", session: anaSession, body: { access: ["connection.call:dep"] } })).status, 200);
+      // Turning the plugin off stops every personal caller.
+      await setPersonalPluginEnabled(controller, anaSession, { "example.parity": false });
       const revHttp = await controller.v1("calls", {
         method: "POST",
         session: anaSession,
@@ -575,7 +574,7 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
         params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "ok" } },
       });
       const revCodexList = await codex.handleMessage({ jsonrpc: "2.0", id: `rev-codex-list-${label}`, method: "tools/list" });
-      assert.deepEqual(revCodexList.result.tools, [], `${label}: Codex discovery stays filtered after grant revocation`);
+      assert.deepEqual(revCodexList.result.tools, [], `${label}: Codex discovery stays filtered after disabling the plugin`);
       const revCodexCall = await codex.handleMessage({
         jsonrpc: "2.0",
         id: `rev-codex-call-${label}`,
@@ -586,17 +585,17 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
       await controller.extensions.jobs.tick(nowMs);
       const revJobRec = (await controller.v1(`jobs/${encodeURIComponent(ctrlJob.body.instanceId)}/records`, { session: anaSession })).body.records.at(-1);
       assert.equal(revHttp.body.error.code, "denied");
-      assert.equal(revHttp.body.error.reason, "grant_missing");
+      assert.equal(revHttp.body.error.reason, "plugin_disabled");
       assert.equal(revMcp.body.result.structuredContent.error.code, "denied");
-      assert.equal(revMcp.body.result.structuredContent.error.reason, "grant_missing");
-      assert.equal(revCodexCall.result.isError, true, `${label}: Codex call fails after grant revocation`);
+      assert.equal(revMcp.body.result.structuredContent.error.reason, "plugin_disabled");
+      assert.equal(revCodexCall.result.isError, true, `${label}: Codex call fails after disabling the plugin`);
       assert.equal(revCodexCall.result.structuredContent.error.code, "denied", `${label}: Codex error code parity`);
-      assert.equal(revCodexCall.result.structuredContent.error.reason, "grant_missing", `${label}: Codex error reason parity`);
+      assert.equal(revCodexCall.result.structuredContent.error.reason, "plugin_disabled", `${label}: Codex error reason parity`);
       assert.equal(revJobRec.state, "denied");
-      assert.equal(revJobRec.error.reason, "grant_missing");
+      assert.equal(revJobRec.error.reason, "plugin_disabled");
 
-      // Re-grant for next checks.
-      assert.equal((await controller.api("plugins/example.parity/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "connection.call:dep"] } })).status, 200);
+
+      await setPersonalPluginEnabled(controller, anaSession, { "example.parity": true });
 
       // 7. Mid-flight withdrawal on Agent target (`interrupted` / `withdrawn`, zero redirection)!
       depBehavior = "hold";

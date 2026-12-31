@@ -121,7 +121,6 @@ async function start(t, { connections, check, backendContract, extraOptions }) {
     const staged = await stage(controller, owner, { kind: "local", directory: first });
     const added = await add(controller, owner, requestFor(staged, requestId));
     assert.equal(added.status, 201, JSON.stringify(added.body));
-    assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: owner, body: { access: [ACCESS] } })).status, 200);
     await runs("1.0.0");
   };
   await install("add-team");

@@ -1,7 +1,7 @@
-// Modular HTTP route definitions for Kiroshi plugin lifecycle, user grants, thread sessions,
+// Modular HTTP route definitions for Kiroshi plugin lifecycle, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, hasHostOperationAccess, isApiValue, labeledAgentTarget, placeOptions, pluginConnectionIn, policyList, refusal, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, isApiValue, labeledAgentTarget, placeOptions, pluginConnectionIn, policyList, refusal, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
@@ -12,7 +12,7 @@ import { StoredSecretError } from "./stored-secrets.mjs";
 
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
 
-function callerFromSession(verified, pairings, plugins, dispatcher) {
+function callerFromSession(verified, pairings, dispatcher) {
   const userId = verified.user.userId;
   return {
     kind: verified.kind ?? "user",
@@ -20,7 +20,6 @@ function callerFromSession(verified, pairings, plugins, dispatcher) {
     ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
     authentication: "ok",
     enabled: dispatcher.getUserEnabled(userId, verified.baseRevision),
-    grants: plugins.getUserGrantMap(userId),
     pairings: pairings.contractPairingsForUser(userId),
     ...(verified.thread ? { thread: verified.thread } : {}),
     ...(verified.tools ? { tools: verified.tools } : {}),
@@ -48,18 +47,11 @@ export function createPluginRoutes({
   RequestError,
 }) {
   if (!plugins || !dispatcher || !agents) return [];
-  /** Everyone who has an account, with whether a plugin is on for them and what they approved. */
-  const people = () => accounts.people().map(({ user: { userId } }) => ({ userId, isOn: configuration.isEnabledFor(userId), grants: plugins.getUserGrantMap(userId) }));
-  // A person uses a plugin that is on for them once they allow what it requires.
-  const uses = ({ pluginId, pinned }) => ({ isOn, grants }) => {
-    const granted = grants[pluginId] ?? [];
-    return isOn(pluginId) && pinned.manifest.access.required.every((access) => hasHostOperationAccess(access, granted));
-  };
-  const catalog = createCatalogApi({ sources, adding, plugins, peopleUsing: (entry) => people().filter(uses(entry)), authenticate, malformed, RequestError });
+  const catalog = createCatalogApi({ sources, adding, plugins, authenticate, malformed, RequestError });
 
   const enforceRead = (verified, resource) => {
     const model = agents.getControllerModel(verified.user.userId);
-    const caller = callerFromSession(verified, pairings, plugins, dispatcher);
+    const caller = callerFromSession(verified, pairings, dispatcher);
     const decision = authorizeRead(model, caller, resource);
     if (decision.outcome === "error") {
       throw new RequestError(apiErrorHttpStatus(decision.error), decision.error);
@@ -93,17 +85,11 @@ export function createPluginRoutes({
     throw new RequestError(apiErrorHttpStatus(error), error);
   };
 
-  /** How far a person is with an installed plugin. */
-  const setupOf = (userId, { pluginId, pinned: { manifest } }) => {
-    const access = manifest.access.required;
-    const { granted } = plugins.getUserGrants(userId, pluginId);
-    return configuration.setup(userId, { pluginId, access, granted: access.filter((name) => hasHostOperationAccess(name, granted)) });
-  };
   /** The caller's own part of a required plugin, or nothing for another one. */
   const ownSetup = (userId, entry) => {
     const required = configuration.requirement(entry.pluginId);
     if (required === undefined) return {};
-    const { finished, missing } = setupOf(userId, entry);
+    const { finished, missing } = configuration.setup(userId, entry.pluginId);
     return { setup: { first: required.first, finished, missing } };
   };
 
@@ -158,7 +144,7 @@ export function createPluginRoutes({
         const ops = visibleOperations(model, caller);
         const operations =
           caller.kind === "thread-session"
-            ? filterUsableToolOperations({ plugins, model, callerModel: caller, operations: ops })
+            ? filterUsableToolOperations({ plugins, operations: ops })
             : ops;
         return [200, { revision: model.revision, operations }];
       },
@@ -223,7 +209,7 @@ export function createPluginRoutes({
         // A service owner sees every Agent, including those whose server they have not paired and cannot call.
         const paired = (target) =>
           target.kind === "controller" || userPairings.some((pairing) => pairing.holder === target.agentId && pairing.environmentId === target.environmentId);
-        const everyone = user.owner ? people() : [];
+        const everyone = user.owner ? accounts.people().map(({ user }) => configuration.isEnabledFor(user.userId)) : [];
         const installed = plugins.listInstalledPlugins().map((entry) => {
           const manifest = entry.pinned.manifest;
           const assignedTargets = assignment.targets.flatMap(({ target, plugins: placed }) => {
@@ -241,11 +227,14 @@ export function createPluginRoutes({
             runtime: manifest.backend?.runtime ?? null,
             hasFrontend: Boolean(manifest.frontend),
             requirements: manifest.requirements,
-            access: manifest.access,
+            uses: manifest.uses,
+            ...(manifest.icon && { icon: manifest.icon }),
+            // Remove this projection when Settings reads uses. Empty lists hide its old permission controls.
+            access: { required: [], optional: [] },
             configuration: manifest.configuration ? visibleConfigurationSchema(manifest.configuration, user.owner === true) : null,
             operations: manifest.backend?.operations ?? [],
             trust: entry.pinned.trust,
-            userGrants: plugins.getUserGrants(user.userId, entry.pluginId).granted,
+            userGrants: [],
             assignedTargets,
             ...ownSetup(user.userId, entry),
             // What is left to do where it is active, a newer version, the kept ones it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
@@ -259,7 +248,7 @@ export function createPluginRoutes({
                   placeKinds: manifest.release.places,
                   places: placeOptions(model, entry.pluginId, manifest.release),
                   source: entry.pinned.source,
-                  people: { using: everyone.filter(uses(entry)).length, total: everyone.length },
+                  people: { using: everyone.filter((isOn) => isOn(entry.pluginId)).length, total: everyone.length },
                 }
               : {}),
           };
@@ -290,12 +279,12 @@ export function createPluginRoutes({
       /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/people$/u,
       (request, [pluginId]) => {
         enforceRead(contractCaller(request, "1.3"), "plugin-people");
-        const entry = installedPlugin(pluginId);
+        installedPlugin(pluginId);
         const people = accounts.people().map(({ user, lastSeenAt }) => ({
           user,
           ...(lastSeenAt && { lastSeenAt }),
           enabled: configuration.isEnabledFor(user.userId)(pluginId),
-          ...setupOf(user.userId, entry),
+          ...configuration.setup(user.userId, pluginId),
         }));
         return [200, { pluginId, people }];
       },
@@ -444,32 +433,14 @@ export function createPluginRoutes({
         return [200, result];
       },
     ],
-    [
-      "POST",
-      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/grants$/u,
-      async (request, [pluginId]) => {
-        const { user } = authenticate(request);
-        const body = await readJson(request);
-        if (typeof body !== "object" || body === null || !Array.isArray(body.access)) {
-          throw malformed("Send { access: [...] }.");
-        }
-        // Strictly self-consented: userId always comes from the authenticated session, never body.
-        if (body.userId !== undefined && body.userId !== user.userId) {
-          throw new RequestError(403, { code: "denied", reason: "outside_session_scope", message: "Each user must approve their own permission grants." });
-        }
-        return [200, plugins.grantUserAccess(user, { userId: user.userId, pluginId, access: body.access })];
+    ...["POST", "DELETE"].map((method) => [
+      method,
+      /^plugins\/[a-z0-9]+(?:[.-][a-z0-9]+)*\/grants$/u,
+      (request) => {
+        authenticate(request);
+        return [410, { message: "Adding a plugin accepts what it uses. Personal grants have been removed." }];
       },
-    ],
-    [
-      "DELETE",
-      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/grants$/u,
-      async (request, [pluginId]) => {
-        const { user } = authenticate(request);
-        const body = (await readJson(request)) ?? {};
-        const targetUserId = typeof body?.userId === "string" ? body.userId : user.userId;
-        return [200, plugins.revokeUserAccess(user, { userId: targetUserId, pluginId, ...(Array.isArray(body?.access) ? { access: body.access } : {}) })];
-      },
-    ],
+    ]),
     [
       "GET",
       /^controller\/history$/u,

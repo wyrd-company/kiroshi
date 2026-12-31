@@ -1262,7 +1262,6 @@ export function createAgents({
         userId: user.userId,
         authentication: "ok",
         enabled: [],
-        grants: {},
         pairings: callerPairings,
       });
       const visibleIds = new Set(visible.map((agent) => agent.agentId));

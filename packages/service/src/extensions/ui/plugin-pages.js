@@ -336,7 +336,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     /** The listed plugin, what the Controller found in its package, and what the owner chose. */
     let plugin = null;
     let staged = null;
-    const chosen = { places: "everywhere", use: "on" };
+    const chosen = { places: "everywhere", use: "off" };
     let notice = null;
     let sent = {};
     /** The form for the staged package. It stays as it is while the page draws itself again. */
@@ -437,17 +437,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         document.getElementById("add")?.focus();
       }
 
-      const suggested = staged.suggestedRequired ?? [];
-      const { required, optional } = staged.access;
-      const requiredNote = h("p", { class: "muted" }, suggested.length > 0
-        ? `People are asked for ${listed(suggested.map(({ key, title }) => title ?? key))}. You can change that afterwards in People.`
-        : "People are asked to allow what it can do.");
-      const chooseUse = (use) => {
-        chosen.use = use;
-        requiredNote.hidden = use !== "required" || (suggested.length === 0 && required.length === 0);
-      };
-      chooseUse(chosen.use);
-      const { element: users } = useChoices(chosen.use, chooseUse);
+      const { required } = staged.access;
+      const { element: users } = useChoices(chosen.use, (use) => { chosen.use = use; });
       const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access, plugin.pluginId))));
       return h(
         "form",
@@ -456,22 +447,19 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           "div",
           { class: "stack" },
           h("section", { class: "panel" }, places.element),
-          h("section", { class: "panel" }, users, requiredNote),
+          h("section", { class: "panel" }, users),
         ),
         h(
           "section",
           { class: "panel" },
           h("h2", {}, "What it can do"),
-          h("h3", {}, "For each person who allows it"),
-          required.length > 0 ? permissions(required) : h("p", {}, "It asks for nothing."),
-          optional.length > 0 && [h("h3", {}, "Only if they also allow it"), permissions(optional)],
+          required.length > 0 ? permissions(required) : h("p", {}, "It declares no access."),
           h("h3", {}, "What its code can read"),
           code,
           h("p", {}, `Add it only if you trust ${publisherOf(plugin)}.`),
           !plugin.repository && box("warning", "Look before you add it", organization === undefined ? "npm cannot show which source this package was built from. Anyone can publish there." : `GitHub does not show which source this package was built from. Everyone who may publish for ${organization} can publish there.`),
           problem,
           button,
-          required.length > 0 && h("p", { class: "muted" }, "This also allows it for you."),
         ),
       );
     }
@@ -541,7 +529,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       title: `Run ${nameOf(plugin)} on ${place}?`,
       content: [
         h("p", {}, wider ? "Its code can read more there than an owner has allowed." : "This place can run it now."),
-        ...readable(words, "Its code can read only what each person allows it."),
+        ...readable(words, "Its code can read only what the plugin declares."),
         others.length > 0 && h("p", {}, `This also starts ${listed(others.map(nameOf))}, which ${others.length === 1 ? "waits" : "wait"} for the same.`),
       ].filter(Boolean),
       label: `Run it on ${place}`,
@@ -576,7 +564,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         const more = places.exposure();
         code.replaceChildren(
           ...(places.none() ? [h("p", {}, "The plugin stays installed and runs nowhere.")] : []),
-          ...(more.length > 0 ? [h("h2", {}, "What its code can read in the added places"), ...readable(codeWords({}, more, plugin.places), "Only what each person allows it.")] : []),
+          ...(more.length > 0 ? [h("h2", {}, "What its code can read in the added places"), ...readable(codeWords({}, more, plugin.places), "Only what the plugin declares.")] : []),
         );
       }
       update();
@@ -650,7 +638,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     return pluginPage(pluginId, "", (plugin) => {
       const [title, text] = USES[useOf(plugin)];
       const busy = plugin.assignedTargets.some(({ reason }) => reason === "reconciling");
-      const next = added === "required" ? "People are asked to set it up when they open T3 Code." : added === "on" ? "It is on for everyone who is signed in to T3 Code, and starts for each person once they allow it." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
+      const next = added === "required" ? "People are asked to set it up when they open T3 Code." : added === "on" ? "It is on for everyone who is signed in to T3 Code, and each person can turn it off." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
       return [
         added && !busy && box("success", `${nameOf(plugin)} is added`, next, added === "required" && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Review setup")),
         updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, "The places below use it now. A server that is offline gets it when it is back."),

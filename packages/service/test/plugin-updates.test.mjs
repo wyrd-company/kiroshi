@@ -205,13 +205,12 @@ test("when npm takes no more requests, the look stops, keeps what it knows and g
   assert.deepEqual(asked.splice(0), ["a", "b", "c"]);
 });
 
-test("an owner reads what a newer version changes and installs it as one change, and people approve what it adds", async (t) => {
+test("an owner reads what a newer version changes and installs it as one change for everyone", async (t) => {
   const { here, npm, controller: first, owner } = await withPlugin(t, { manifest: { access: { required: ["config.read"], optional: ["state.write", "state.read"] } } });
   let controller = first;
   const ben = await here.session(controller, "member-1", "Ben");
   await here.session(controller, "member-2", "Chloe");
   const a = await here.agent(controller, owner, "a");
-  await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: ben, body: { access: ["config.read"] } });
   let calls = 0;
   const answer = async (session) => {
     const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `call-${(calls += 1)}`, operation: OPERATION, target: { kind: "controller" }, input: {} } });
@@ -237,8 +236,8 @@ test("an owner reads what a newer version changes and installs it as one change,
   const { plugin, installed: from, notes, access, peopleToAsk, settings, configuration, conflicts, hasFrontend, grows, blocked, places, revision } = staged;
   assert.deepEqual([plugin.version, plugin.repository, from], ["2.0.0", "https://github.com/example/links", "1.0.0"]);
   assert.deepEqual(notes, [{ version: "2.0.0", text: "### Breaking\n\n- Links open in a **panel**." }, { version: "1.1.0", text: "- Titles load faster." }]);
-  assert.deepEqual(access, { required: ["state.read"], optional: ["thread.read"], removed: ["state.write"] });
-  assert.equal(peopleToAsk, 1, "Ben uses it. Ana approves it with the update, and Chloe does not use it");
+  assert.deepEqual(access, { required: ["thread.read"], optional: [], removed: ["state.write"] });
+  assert.equal(peopleToAsk, 0);
   assert.deepEqual([settings, configuration.settings.handle.own, conflicts, hasFrontend, grows, blocked], [[{ key: "handle", title: "Your handle" }], true, [], true, ["browser-bundle"], []]);
   assert.deepEqual(places.map(({ target, exposure }) => [target.label ?? target.kind, exposure.version]), [["controller", "2.0.0"], ["server-a", "2.0.0"]]);
 
@@ -251,9 +250,9 @@ test("an owner reads what a newer version changes and installs it as one change,
   const updated = await update(controller, owner, request);
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
   assert.deepEqual(updated.body, { requestId: "update-1", pluginId: PLUGIN, version: "2.0.0", revision: revision + 1, baseRevision: before.base[0] });
-  const after = { ...before, pins: [[PLUGIN, "2.0.0", ["config.read", "state.read"]]], revision: revision + 1 };
+  const after = { ...before, pins: [[PLUGIN, "2.0.0", ["config.read", "state.read", "thread.read"]]], revision: revision + 1 };
   assert.deepEqual(await records(controller, owner), after);
-  assert.deepEqual([await answer(owner), await answer(ben)], ["2.0.0", "grant_missing"], "the plugin waits for Ben until he approves what it adds");
+  assert.deepEqual([await answer(owner), await answer(ben)], ["2.0.0", "2.0.0"]);
   await waitFor(() => windows.every(({ heard }) => heard().at(-1)?.[2] === "updated"), { label: "all open windows hear that the new version is installed" });
   assert.equal((await installed(controller, owner))[0].update, null);
   assert.equal("update" in (await installed(controller, ben))[0], false);

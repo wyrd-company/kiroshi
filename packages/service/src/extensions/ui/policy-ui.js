@@ -172,62 +172,6 @@ export function createPolicyUi({ $, api, showToast, getUser }) {
       rtTd.append(rtStack);
       tr.append(rtTd);
 
-      const grantTd = document.createElement("td");
-      grantTd.dataset.label = "Your Grants";
-      const grantStack = document.createElement("div");
-      grantStack.className = "stack-sm";
-      const declared = [...(plugin.access?.required ?? []), ...(plugin.access?.optional ?? [])];
-      const grantedText = document.createElement("span");
-      grantedText.className = "muted";
-      grantedText.textContent =
-        plugin.userGrants.length > 0
-          ? `Granted: ${plugin.userGrants.join(", ")}`
-          : "No user grants approved yet (bindings grant none)";
-      grantStack.append(grantedText);
-      if (declared.length > 0) {
-        const grantActions = document.createElement("div");
-        grantActions.className = "action-row";
-        const approveBtn = document.createElement("button");
-        approveBtn.type = "button";
-        approveBtn.className = "btn btn-secondary";
-        approveBtn.textContent = "Approve grants";
-        approveBtn.addEventListener("click", async () => {
-          clearSectionError("plugins");
-          const res = await api(`plugins/${encodeURIComponent(plugin.pluginId)}/grants`, {
-            method: "POST",
-            body: { access: declared },
-          });
-          if (!res.ok) {
-            showSectionError("plugins", "Grant update failed", res.body?.error?.message || "Failed to grant access.");
-            return;
-          }
-          await loadAll();
-          showToast(`Approved your permission grants for ${plugin.pluginId}.`);
-        });
-        const revokeBtn = document.createElement("button");
-        revokeBtn.type = "button";
-        revokeBtn.className = "btn btn-danger";
-        revokeBtn.textContent = "Revoke my grants";
-        revokeBtn.disabled = plugin.userGrants.length === 0;
-        revokeBtn.addEventListener("click", async () => {
-          clearSectionError("plugins");
-          const res = await api(`plugins/${encodeURIComponent(plugin.pluginId)}/grants`, {
-            method: "DELETE",
-            body: {},
-          });
-          if (!res.ok) {
-            showSectionError("plugins", "Grant revocation failed", res.body?.error?.message || "Failed to revoke access.");
-            return;
-          }
-          await loadAll();
-          showToast(`Revoked your permission grants for ${plugin.pluginId}.`);
-        });
-        grantActions.append(approveBtn, revokeBtn);
-        grantStack.append(grantActions);
-      }
-      grantTd.append(grantStack);
-      tr.append(grantTd);
-
       const targetTd = document.createElement("td");
       targetTd.dataset.label = "Assigned Targets";
       if (!plugin.assignedTargets || plugin.assignedTargets.length === 0) {

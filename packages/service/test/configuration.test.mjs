@@ -247,15 +247,14 @@ test("two synthetic sessions verify timing, ordered personal layers, whole-value
         userId: ben1.user.userId,
         authentication: "ok",
         enabled: enabledPluginIds(benEff),
-        grants: {},
         pairings: [],
       },
       { callId: "call-1", operation: "example.probe/v1/inspect", target: { kind: "controller" }, input: {} },
       { apiVersion: "1.0" },
     );
     assert.equal(probeDecision.outcome, "error");
-    assert.equal(probeDecision.error.code, "denied");
-    assert.equal(probeDecision.error.reason, "grant_missing");
+    assert.equal(probeDecision.error.code, "unavailable");
+    assert.equal(probeDecision.error.reason, "not_assigned");
 
     // Isolation check: Ana's session is completely unaffected by Ben's personal layers,
     // and Ana disabling example.notes in Ana's personal layer leaves Ben's session untouched.

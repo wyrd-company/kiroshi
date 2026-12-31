@@ -9,7 +9,7 @@ import { add, OPERATION, PLUGIN, requestFor, SERVERS, stage, update, updateFor, 
 import { applyOwnerChange, waitFor } from "./support/policy-helpers.mjs";
 import { stopWritesAfter } from "./support/stopped-writes.mjs";
 
-const FILES = ["plugins.json", "grants.json", "configuration.json", "agents.json"];
+const FILES = ["plugins.json", "configuration.json", "agents.json"];
 
 test("a save that fails while a plugin is added, updated or removed changes nothing, and what ran before runs on without a restart", async (t) => {
   const here = await world(t);
@@ -26,7 +26,7 @@ test("a save that fails while a plugin is added, updated or removed changes noth
     };
     const { layer, revision, required } = configuration.body.base.latest;
     return {
-      plugins: plugins.body.plugins.map(({ version, retainedVersions, trust, userGrants, assignedTargets }) => ({ version, retainedVersions, trusted: trust.revokedAt === null, userGrants, places: assignedTargets.map(({ status, bindings }) => [status, ...bindings]) })),
+      plugins: plugins.body.plugins.map(({ version, retainedVersions, trust, uses, assignedTargets }) => ({ version, retainedVersions, trusted: trust.revokedAt === null, uses, places: assignedTargets.map(({ status, bindings }) => [status, ...bindings]) })),
       team: [revision, layer.plugins, required ?? {}],
       placement: [history.body.revision, history.body.history.map(({ kind }) => kind), policies.body.bindings.map(({ id }) => id)],
       answers: [await answer({ kind: "controller" }), await answer({ kind: "server", environmentId: "env-a" })],
@@ -59,7 +59,7 @@ test("a save that fails while a plugin is added, updated or removed changes noth
     const before = await read(controller, session);
     if (kind !== "add") assert.deepEqual(before.answers, ["1.0.0", "1.0.0"]);
 
-    for (const file of FILES.filter((name) => kind !== "remove" || name !== "grants.json")) {
+    for (const file of FILES) {
       for (const recovers of [true, false]) {
         const label = `${kind}, ${file} is not saved, and the disk ${recovers ? "takes the next one" : "takes nothing more"}`;
         const send = await prepare(controller, session);
@@ -98,7 +98,7 @@ test("a save that fails while a plugin is added, updated or removed changes noth
     }
     await waitFor(() => agent.status().activePlugins[0]?.version === "1.1.0", { label: "the new version on the server" });
     const after = await read(controller, session);
-    assert.deepEqual([after.plugins[0].version, after.plugins[0].userGrants, after.answers], ["1.1.0", ["config.read", "state.read"], ["1.1.0", "1.1.0"]]);
+    assert.deepEqual([after.plugins[0].version, after.plugins[0].uses, after.answers], ["1.1.0", ["config.read", "state.read"], ["1.1.0", "1.1.0"]]);
     await here.stop(agent);
     await here.stop(controller);
   }

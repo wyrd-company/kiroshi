@@ -45,7 +45,6 @@ const CONTROLLER_RUNTIME = {
   backendContracts: ["1.0"],
 };
 const OWNER = { userId: "ana", owner: true };
-const USER_BEN = { userId: "ben", owner: false };
 
 test("standalone Rust-compiled Wasm package has zero imports, bounded 32-bit memory, and passes step protocol directly without a JS wrapper", async () => {
   const wasmBytes = readFileSync(join(WASM_FIXTURE_DIR, "backend.wasm"));
@@ -276,8 +275,6 @@ test("JavaScript exposure hold (`exposure_unconfirmed`) blocks JS backend while 
     const wasmStaged = await manager.stagePackage(OWNER, { kind: "local", directory: WASM_FIXTURE_DIR });
     await manager.trustAndPin(OWNER, { stagedId: wasmStaged.stagedId });
 
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.js-only", access: ["state.read"] });
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.conformance", access: ["state.read"] });
 
     // Controller reach widened to ["controller", "agent"] WITHOUT owner confirmation in confirmedReach.
     let confirmedReach = {};

@@ -137,7 +137,6 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       rollbackSnapshots: snapshotsAtOrBefore(entry.validSnapshots, targetBase.revision),
       ...checked,
       // Configuration never grants permissions or assigns targets.
-      grantsByPlugin: {},
       assignedTargetsByPlugin: {},
     });
     return { latest, targetBase, entry, manifests: checked.manifestSchemas, evaluated };
@@ -205,7 +204,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     const checked = baseRules(manifest);
     for (const userId of Object.keys(personal)) {
       const entry = personalEntry(userId);
-      const resolved = resolveEffectiveConfiguration({ base, personal: entry.state, ...checked, grantsByPlugin: {}, assignedTargetsByPlugin: {} });
+      const resolved = resolveEffectiveConfiguration({ base, personal: entry.state, ...checked, assignedTargetsByPlugin: {} });
       if (resolved.outcome === "valid") {
         personal[userId] = { state: entry.state, lastValidBaseRevision: base.revision, validSnapshots: { ...entry.validSnapshots, [String(base.revision)]: resolved.effective } };
       }
@@ -331,9 +330,9 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return (pluginId) => effective.plugins[pluginId]?.enabled === true;
     },
 
-    /** How far a person is with a plugin: what they have not filled in, and which of the permissions it requires they have not `granted`. It stores nothing. */
-    setup(userId, { pluginId, access, granted }) {
-      return setupProgress({ pluginId, access, granted, base: latestBase(), personal: personalEntry(userId).state, ...rules() });
+    /** Which settings a person has filled in. */
+    setup(userId, pluginId) {
+      return setupProgress({ pluginId, base: latestBase(), personal: personalEntry(userId).state, ...rules() });
     },
 
     /** What the team requires of each person for a plugin, or undefined. */
@@ -392,7 +391,6 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
         request,
         now,
         ...rules(),
-        grantsByPlugin: {},
         assignedTargetsByPlugin: {},
       });
       if (result.outcome === "revision_conflict") {
@@ -453,7 +451,6 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
           base: targetBase,
           personal: { revision: entry.state.revision + 1, updatedAt: null, layers: request.layers },
           ...rules(),
-          grantsByPlugin: {},
           assignedTargetsByPlugin: {},
         });
         return resolved.outcome === "valid"

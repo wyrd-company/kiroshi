@@ -342,19 +342,13 @@ function renderEffective() {
     }
     tr.append(settingsTd);
 
-    const grantsTd = document.createElement("td");
-    grantsTd.dataset.label = "Grants & Placement";
-    const grantsStack = document.createElement("div");
-    grantsStack.className = "stack-sm";
-    const grantBadge = document.createElement("span");
-    grantBadge.className = "badge badge-neutral";
-    grantBadge.textContent = plugin.grants.length === 0 ? "Grants: none (enabling grants none)" : `Grants: ${plugin.grants.join(", ")}`;
+    const targets = document.createElement("td");
+    targets.dataset.label = "Placement";
     const targetBadge = document.createElement("span");
     targetBadge.className = "badge badge-neutral";
     targetBadge.textContent = plugin.assignedTargets.length === 0 ? "Targets: none (managed by policies)" : `Targets: ${plugin.assignedTargets.join(", ")}`;
-    grantsStack.append(grantBadge, targetBadge);
-    grantsTd.append(grantsStack);
-    tr.append(grantsTd);
+    targets.append(targetBadge);
+    tr.append(targets);
 
     tbody.append(tr);
   }

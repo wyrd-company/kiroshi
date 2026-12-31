@@ -32,7 +32,6 @@ const CONTROLLER_RUNTIME = {
   backendContracts: ["1.0"],
 };
 const OWNER = { userId: "ana", owner: true };
-const USER_BEN = { userId: "ben", owner: false };
 
 test("JS adapter rejects missing, async, generator exports, promises, nested thenables, non-JSON and malformed replies", async () => {
   const dir = scratch();
@@ -91,7 +90,6 @@ test("approved packed JS backend runs synchronous steps, multi-step yield/resume
 
     const staged = await manager.stagePackage(OWNER, { kind: "local", directory: FIXTURE_DIR });
     await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.conformance", access: ["state.read", "state.write"] });
 
     const kv = new Map([["café-key", "stored:café 🚀"]]);
     const runner = createPluginRunner({

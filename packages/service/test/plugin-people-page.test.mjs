@@ -50,8 +50,6 @@ test("the People form keeps concurrent edits and sends a required map only when 
   at("use-on").choose();
   await save();
   assert.equal(Object.hasOwn(published(), "required"), false);
-  await window.says("Hasn't allowed it yet");
-  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: dev, body: { access: ["config.read"] } })).status, 200);
   await window.refresh();
   await window.says("Using it");
 
@@ -72,7 +70,7 @@ test("the People form keeps concurrent edits and sends a required map only when 
   });
   assert.equal(other.status, 201);
   at("save-people").press();
-  await window.says("Another owner saved first", "Look at the current choices, then save again.", "On for everyone.");
+  await window.says("Another owner saved first", "Look at the current choices, then save again.", "On by default.");
   assert.ok(at("use-required").checked && at("require-email").checked && at("setup-first").checked);
   assert.equal((await base()).required?.[PLUGIN], undefined);
 
@@ -81,7 +79,7 @@ test("the People form keeps concurrent edits and sends a required map only when 
   const required = { settings: ["name", "email"], first: true };
   assert.deepEqual((await base()).required[PLUGIN], required);
   assert.deepEqual((await base()).layer.plugins[PLUGIN].settings, { greeting: "Welcome" });
-  await window.says("Needs setup", "Still needs to fill in Display name and Work email.", "Still needs to allow Read your settings for this plugin.");
+  await window.says("Needs setup", "Still needs to fill in Display name and Work email.");
 
   at("use-off").choose();
   lost = true;
@@ -136,7 +134,7 @@ test("live changes by another owner show what is in force without losing the ope
 
   const at = (id) => window.byId(id);
   at("require-email").choose();
-  for (const [enabled, shown] of [[true, "On for everyone."], [false, "People turn it on."]]) {
+  for (const [enabled, shown] of [[true, "On by default."], [false, "Optional."]]) {
     const revision = await publishUse(dev, enabled);
     // The Controller page reloads configuration when its WebSocket announces a new team revision.
     assert.ok(await events.next(({ event }) => event?.topic === "configuration" && event.baseRevision === revision));

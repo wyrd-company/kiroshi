@@ -54,7 +54,7 @@ function isUsableTool(state: ControllerModel, caller: CallerModel, operation: Op
 
 /**
  * The operations a caller sees: all of them for a service owner, those of plugins enabled for a
- * user, and for a thread session ONLY its usable approved tools (enabled, granted, paired,
+ * user, and for a thread session ONLY its usable approved tools (enabled, paired,
  * assigned, compatible and active on their declared target).
  */
 export function visibleOperations(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[] {

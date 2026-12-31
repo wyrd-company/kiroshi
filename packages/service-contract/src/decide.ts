@@ -6,7 +6,7 @@
 //   3. the request against the declared version's schema       invalid_input (missing_target, malformed_request)
 //   4. the operation's published name                          unknown_operation, unsupported_version (operation)
 //   5. the target the call names, and a thread session's tool    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
-//   6. the caller: enabled, tool, grants, pairing, thread      denied
+//   6. the caller: enabled, tool, pairing, thread      denied
 //      (for a call without a person only the thread counts)
 //   7. the target: assigned, compatible, reach, ready, active  unavailable
 //   8. the input against the operation's input schema          invalid_input (input_schema)
@@ -72,7 +72,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   input_schema: "The input does not match the operation's input schema.",
   plugin_disabled: "The plugin is not enabled for you.",
   tool_not_approved: "This tool is not approved for the thread session.",
-  grant_missing: "Your grants do not cover this operation.",
+  grant_missing: "The plugin cannot use this operation.",
   no_pairing: "You have not paired this server through its Agent.",
   thread_context_required: "This operation needs a verified thread context.",
   outside_session_scope: "A thread session reaches only its approved tools and its own thread's events.",
@@ -171,7 +171,7 @@ export function decideCall(state: ControllerModel, caller: CallerModel, decoded:
   if (resolution.outcome === "error") return fail(resolution.error);
   const { target, named, agent } = resolution;
 
-  // What a person switched on, allowed or paired decides only that person's calls. A thread and the
+  // What a person switched on or paired decides only that person's calls. A thread and the
   // team use a plugin wherever an owner placed it, which the next step checks.
   const isPersons = caller.userId !== undefined;
   if (isPersons && !caller.enabled.includes(plugin.pluginId)) return fail({ code: "denied", message: message("plugin_disabled"), reason: "plugin_disabled" });
@@ -181,8 +181,6 @@ export function decideCall(state: ControllerModel, caller: CallerModel, decoded:
       return fail({ code: "denied", message: message("tool_not_approved"), reason: "tool_not_approved" });
     }
   }
-  const granted = caller.grants[plugin.pluginId] ?? [];
-  if (isPersons && !operation.access.every((access) => granted.includes(access))) return fail({ code: "denied", message: message("grant_missing"), reason: "grant_missing" });
   if (isPersons && agent !== undefined && pairingThrough(caller.pairings, agent) === undefined) return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
   if (operation.thread === "required") {
     if (thread === undefined) return fail({ code: "denied", message: message("thread_context_required"), reason: "thread_context_required" });

@@ -25,7 +25,6 @@ const CONTROLLER_RUNTIME = {
   backendContracts: ["1.0"],
 };
 const OWNER = { userId: "ana", owner: true };
-const USER_BEN = { userId: "ben", owner: false };
 
 function writeJsPluginDir(dir, {
   name = "@ex/remed",
@@ -394,12 +393,12 @@ export function resume(o) { return [0, o]; }`,
   }
 });
 
-test("P0-5, P1-8, P1-9, P1-10, P1-13: nonlocal target refusal, self-only grant consent, package-required grants, default revocation interruption while handler blocks, and compatible re-pin continuity", async () => {
+test("P0-5 and P1-13: nonlocal target refusal and compatible re-pin continuity", async () => {
   const dir = scratch();
   const host = createWorkerHost({ role: "controller", storeDir: join(dir, "worker") });
   try {
     await host.recover();
-    // Note: NO custom onAccessRevoked / onTrustRevoked callbacks passed (testing default wiring!).
+    // Note: NO custom onTrustRevoked callbacks passed (testing default wiring!).
     const manager = createPluginManager({ storeDir: join(dir, "plugins"), controllerRuntime: CONTROLLER_RUNTIME, workerHost: host });
 
     const pkgV1Dir = join(dir, "pkg-v1");
@@ -440,13 +439,6 @@ export function resume(o) {
     const s1 = await manager.stagePackage(OWNER, { kind: "local", directory: pkgV1Dir });
     await manager.trustAndPin(OWNER, { stagedId: s1.stagedId });
 
-    // P1-8: Owner Ana CANNOT supply consent on behalf of user Ben!
-    assert.throws(
-      () => manager.grantUserAccess(OWNER, { userId: "ben", pluginId: "ex.ops", access: ["state.read"] }),
-      (err) => err instanceof PluginLifecycleError && err.code === "denied",
-    );
-    assert.deepEqual(manager.getUserGrants("ben", "ex.ops").granted, []);
-
     let activeOnController = [{ pluginId: "ex.ops", version: "1.0.0" }];
     let bindings = [
       { id: "team:controller", policy: "team", selector: { kind: "controller" } },
@@ -479,10 +471,8 @@ export function resume(o) {
     });
 
     let readStarted;
-    let readStartedP = new Promise((r) => (readStarted = r));
+    const readStartedP = new Promise((r) => (readStarted = r));
     let releaseRead;
-    let readAborted = false;
-    let revokeWriteInsideHandler = false;
 
     const runner = createPluginRunner({
       pluginManager: manager,
@@ -490,17 +480,7 @@ export function resume(o) {
       getControllerModel: model,
       getUserEnabled: () => ["ex.ops"],
       hostHandlers: {
-        "state.read": async ({ input, signal }) => {
-          if (input.key === "block-read") {
-            readStarted();
-            await new Promise((resolve, reject) => {
-              releaseRead = resolve;
-              signal.addEventListener("abort", () => {
-                readAborted = true;
-                reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-              }, { once: true });
-            });
-          }
+        "state.read": async ({ input }) => {
           if (input.key === "slow-repin") {
             readStarted();
             await new Promise((resolve) => (releaseRead = resolve));
@@ -509,25 +489,11 @@ export function resume(o) {
           return { result: { value: input.key } };
         },
         "state.write": async () => {
-          if (revokeWriteInsideHandler) {
-            manager.revokeUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.ops", access: ["state.write"] });
-          }
           return { result: { ok: true } };
         },
       },
     });
 
-    // P1-9: With no grants, even an operation with `access: []` is DENIED because `kiroshi.access.required` is `["state.read"]`!
-    const missingPkgGrant = await runner.invoke({
-      caller: { userId: "ben" },
-      request: { callId: "p1-9", operation: "ex.ops/v1/direct", target: { kind: "controller" }, input: { text: "hi" } },
-    });
-    assert.equal(missingPkgGrant.outcome, "error");
-    assert.equal(missingPkgGrant.error.code, "denied");
-    assert.equal(missingPkgGrant.error.reason, "grant_missing");
-
-    // Ben consents to his own required grant `state.read` (leaving optional `state.write` ungranted).
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.ops", access: ["state.read"] });
     const directOk = await runner.invoke({
       caller: { userId: "ben" },
       request: { callId: "p1-9-ok", operation: "ex.ops/v1/direct", target: { kind: "controller" }, input: { text: "hi" } },
@@ -543,35 +509,7 @@ export function resume(o) {
     assert.equal(agentNoRemote.outcome, "error");
     assert.equal(agentNoRemote.error.code, "unavailable");
 
-    // P1-10a: Revoking optional `state.write` INSIDE the write handler prevents resume and returns interrupted/access_revoked.
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.ops", access: ["state.write"] });
-    revokeWriteInsideHandler = true;
-    const revokedWrite = await runner.invoke({
-      caller: { userId: "ben" },
-      request: { callId: "p1-10a", operation: "ex.ops/v1/write-flow", target: { kind: "controller" }, input: { text: "do-write" } },
-    });
-    revokeWriteInsideHandler = false;
-    assert.equal(revokedWrite.outcome, "error");
-    assert.equal(revokedWrite.error.code, "interrupted");
-    assert.equal(revokedWrite.error.reason, "access_revoked");
-
-    // P1-10b: Revoking required `state.read` while handler is BLOCKED interrupts immediately BEFORE handler unblocks!
-    const blockedCallP = runner.invoke({
-      caller: { userId: "ben" },
-      request: { callId: "p1-10b", operation: "ex.ops/v1/write-flow", target: { kind: "controller" }, input: { text: "block-read" } },
-    });
-    await readStartedP;
-    manager.revokeUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.ops", access: ["state.read"] });
-    // Do NOT call releaseRead(); the call MUST settle on its own and abort the handler signal!
-    const blockedRes = await blockedCallP;
-    assert.equal(blockedRes.outcome, "error");
-    assert.equal(blockedRes.error.code, "interrupted");
-    assert.equal(blockedRes.error.reason, "access_revoked");
-    assert.equal(readAborted, true, "handler AbortSignal must abort immediately on revocation");
-
     // P1-13: Pinning compatible v1.0.1 while a v1.0.0 call is in flight lets v1.0.0 finish, while NEW calls get reconciling!
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.ops", access: ["state.read"] });
-    readStartedP = new Promise((r) => (readStarted = r));
     const inFlightV1 = runner.invoke({
       caller: { userId: "ben" },
       request: { callId: "p1-13-inflight", operation: "ex.ops/v1/write-flow", target: { kind: "controller" }, input: { text: "slow-repin" } },
@@ -716,7 +654,6 @@ test("Round 2 P0 (#discussion_r4992980409): Agent runner refuses nonlocal Agent 
     });
     const staged = await manager.stagePackage(OWNER, { kind: "local", directory: pkgDir });
     await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.twoagent", access: ["state.read"] });
 
     const entry = manager.buildAgentAssignmentEntry("ex.twoagent", { reachConfirmed: true });
     const synced = await agentBStore.syncAssignment([entry], async (i) => manager.getTarballBytes(i));

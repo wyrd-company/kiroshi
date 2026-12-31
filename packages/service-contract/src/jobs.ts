@@ -7,7 +7,7 @@ import type { ApiError, DenialReason, InterruptionReason, JobRecord, JobRecordSt
 export type RecordEvent =
   /** The use conditions, checked with current access just before dispatch, allow it: mark it `dispatching`, then send it. */
   | { readonly kind: "dispatch" }
-  /** The use conditions now deny it: a pairing or grant has gone since the due time. It never runs. */
+  /** The use conditions now deny it: a pairing has gone since the due time. It never runs. */
   | { readonly kind: "denied"; readonly reason: DenialReason }
   /** The target cannot take it: unavailable before dispatch, or refusing or unreachable once sent. */
   | { readonly kind: "unavailable"; readonly reason: UnavailableReason; readonly target: NamedTarget }

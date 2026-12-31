@@ -13,8 +13,7 @@ const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
 const isOrganization = (source) => source.startsWith("github:");
 const organizationOf = (source) => source.slice("github:".length);
 
-/** `peopleUsing` gives the people who use an installed plugin, with what each approved. */
-export function createCatalogApi({ sources, adding, plugins, peopleUsing, authenticate, malformed, RequestError }) {
+export function createCatalogApi({ sources, adding, plugins, authenticate, malformed, RequestError }) {
   const failure = (error) => new RequestError(apiErrorHttpStatus(error), error);
   const refused = (reason, names, message) => failure({ code: "refused", reason, message, names });
 
@@ -81,7 +80,7 @@ export function createCatalogApi({ sources, adding, plugins, peopleUsing, authen
     const { title: _title, description: _description, ...published } = release.plugin;
     const plugin = { ...published, ...wordsOf(manifest, release.metadata.description) };
     const controllerReach = exposure.kind === "account" ? { kind: "account", stores: exposure.stores } : { kind: "host-operations" };
-    return { stagedId, plugin, hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }), access: manifest.access };
+    return { stagedId, plugin, hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }), access: { required: manifest.uses, optional: [] } };
   }
 
   /** The installed plugin that a version is newer than. */
@@ -130,7 +129,8 @@ export function createCatalogApi({ sources, adding, plugins, peopleUsing, authen
       if (!source) throw refused("unknown_version", [`${body.pluginId}@${body.version}`], "This plugin did not come from a source that Kiroshi lists. Stage its newer version from where it came from.");
       const staged = await stageFrom(source, user, pinned.source.packageName, body.version, body.pluginId);
       // Somebody else can update or remove the plugin while the source answers.
-      return [201, { ...staged, ...adding.reviewUpdate(user, staged.stagedId, peopleUsing(updatable(body))) }];
+      updatable(body);
+      return [201, { ...staged, ...adding.reviewUpdate(user, staged.stagedId) }];
     },
 
     /** Changes where plugins are listed from. The caller has checked for an owner, here and below. */

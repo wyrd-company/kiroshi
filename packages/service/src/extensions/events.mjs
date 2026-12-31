@@ -226,7 +226,6 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
             sessionId: entry.sessionId,
             authentication: "ok",
             enabled: [],
-            grants: {},
             pairings: pairings.contractPairingsForUser(entry.user.userId),
             ...(entry.thread ? { thread: entry.thread } : {}),
             ...(entry.tools ? { tools: entry.tools } : {}),

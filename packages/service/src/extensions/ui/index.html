@@ -60,7 +60,7 @@
       <div class="workspace-head">
         <div>
           <h1 id="workspace-heading" tabindex="-1">Advanced</h1>
-          <p class="lead">You need nothing here to add a plugin or choose where it runs. Shared team defaults apply first, followed by your personal layers in order. Enabling a plugin never grants permission or assigns it to a target.</p>
+          <p class="lead">You need nothing here to add a plugin or choose where it runs. Shared team defaults apply first, followed by your personal layers in order. Enabling a plugin never assigns it to a target.</p>
           <span id="account-role" class="badge badge-neutral"></span>
         </div>
         <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
@@ -132,13 +132,13 @@
             </div>
             <div id="effective-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="effective-caption" hidden>
               <table class="data-table effective-table">
-                <caption id="effective-caption" class="visually-hidden">Effective plugin configuration, values, provenance, permission grants and target assignments</caption>
+                <caption id="effective-caption" class="visually-hidden">Effective plugin configuration, values, provenance and target assignments</caption>
                 <thead>
                   <tr>
                     <th scope="col">Plugin</th>
                     <th scope="col">Enabled &amp; Source</th>
                     <th scope="col">Effective Settings &amp; Provenance</th>
-                    <th scope="col">Grants &amp; Placement</th>
+                    <th scope="col">Placement</th>
                   </tr>
                 </thead>
                 <tbody id="effective-tbody"></tbody>
@@ -316,7 +316,7 @@
             <div class="panel-header">
               <div>
                 <h2>Plugin packages</h2>
-                <p class="muted">Installing and trusting a plugin activates it nowhere until a policy binding assigns it. Owner trust and user permission grants stay separate.</p>
+                <p class="muted">Installing and trusting a plugin activates it nowhere until a policy binding assigns it.</p>
               </div>
               <span id="plugins-owner-badge" class="badge badge-neutral"></span>
             </div>
@@ -329,7 +329,7 @@
             </div>
 
             <div id="plugins-readonly-notice" class="notice notice-info" hidden>
-              <strong>Read-only package controls:</strong> Only service owners can install, pin, remove, or revoke trust in plugins. You can manage your own permission grants below.
+              <strong>Read-only package controls:</strong> Only service owners can install, pin, remove, or revoke trust in plugins.
             </div>
 
             <form id="plugin-stage-form" class="editor-card" aria-labelledby="plugin-stage-heading" hidden>
@@ -390,12 +390,11 @@
             </div>
             <div id="plugins-table-wrap" class="table-wrapper" tabindex="0" role="region" aria-labelledby="plugins-caption" hidden>
               <table class="data-table">
-                <caption id="plugins-caption" class="visually-hidden">Installed plugins, versions, runtime requirements, user grants and assigned targets</caption>
+                <caption id="plugins-caption" class="visually-hidden">Installed plugins, versions, runtime requirements and assigned targets</caption>
                 <thead>
                   <tr>
                     <th scope="col">Plugin &amp; Version</th>
                     <th scope="col">Runtime &amp; Requirements</th>
-                    <th scope="col">Your Grants</th>
                     <th scope="col">Assigned Targets</th>
                     <th scope="col">Actions</th>
                   </tr>
@@ -411,7 +410,7 @@
             <div class="panel-header">
               <div>
                 <h2>Policies &amp; Bindings</h2>
-                <p class="muted">Bindings decide only where installed plugins may run. Binding a policy grants no caller access and leaves user grants, pairings, and thread approvals unchanged.</p>
+                <p class="muted">Bindings decide only where installed plugins may run. Pairings and thread sessions stay unchanged.</p>
               </div>
               <span id="policies-owner-badge" class="badge badge-neutral"></span>
             </div>

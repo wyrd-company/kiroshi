@@ -8,7 +8,7 @@
 //   `--plugin-bundles` directories.
 // - Per-user activation manifests (`GET /api/frontend/activation`) and authenticated bundle
 //   fetches (`GET /api/frontend/bundles/<pluginId>/<version>/<entry>`) enforce effective policy
-//   binding, user enablement, required permission grants, target usability, and transitive
+//   binding, user enablement, target usability, and transitive
 //   required plugin dependencies (`kiroshi.dependencies`), reporting clear suspension reasons.
 import { extname } from "node:path";
 
@@ -18,7 +18,6 @@ import {
   assignedPlugins,
   availability,
   computeAssignment,
-  hasHostOperationAccess,
   pinnedRelease,
   placementStatus,
   visibleAssignment,
@@ -146,7 +145,7 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
 
   /**
    * Computes the live frontend activation manifest for one authenticated user, evaluating
-   * enablement, trust, required grants, usable active targets, and transitive required plugin
+   * enablement, trust, usable active targets, and transitive required plugin
    * dependencies per user.
    */
   function getActivation(user, baseRevision, servers = []) {
@@ -162,7 +161,6 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
       userId: user.userId,
       authentication: "ok",
       enabled: enabledList,
-      grants: {},
       pairings: userPairings,
     });
     const startupValidated = plugins.isStartupValidated();
@@ -180,11 +178,6 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
       const visiblePlacements = assign.targets.flatMap(({ plugins: placed }) => placed.filter((candidate) => candidate.pluginId === pluginId));
       const activeTargets = avail.plugins.find((candidate) => candidate.pluginId === pluginId)?.targets ?? [];
 
-      const required = [...manifest.access.required];
-      const optional = [...manifest.access.optional];
-      const granted = plugins.getUserGrants(user.userId, pluginId).granted;
-      const missingRequired = required.filter((req) => !hasHostOperationAccess(req, granted));
-
       let status;
       if (!startupValidated || trustRevoked) {
         const relevant = isEnabled || visiblePlacements.length > 0 || configuredEntry !== undefined;
@@ -201,14 +194,6 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
           relevant,
           reason: "plugin-disabled",
           detail: "plugin_disabled",
-        };
-      } else if (missingRequired.length > 0) {
-        status = {
-          active: false,
-          relevant: true,
-          reason: "grant-revoked",
-          detail: "missing_required_grant",
-          missingRequired,
         };
       } else if (activeTargets.length === 0) {
         if (visiblePlacements.length > 0) {
@@ -232,7 +217,7 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
           active: true,
           relevant: true,
           activeTargets,
-          grants: { required, optional, granted, missingRequired: [] },
+          uses: manifest.uses,
         };
       }
 
@@ -293,7 +278,6 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
             pluginId,
             reason: status.reason,
             detail: status.detail,
-            ...(status.missingRequired ? { missingRequired: status.missingRequired } : {}),
             ...(status.dependency ? { dependency: status.dependency } : {}),
           });
         }
@@ -310,7 +294,9 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
         runtime: manifest.backend?.runtime ?? null,
         activeTargets: status.activeTargets,
         operations: ops.filter((operation) => operation.name.startsWith(`${pluginId}/`)),
-        grants: status.grants,
+        uses: status.uses,
+        // Earlier frontends check this field when registering a contribution.
+        grants: { required: status.uses, optional: [], granted: status.uses, missingRequired: [] },
       });
     }
 

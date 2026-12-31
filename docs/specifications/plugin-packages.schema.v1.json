@@ -504,22 +504,6 @@
       "required": ["pluginId", "version", "integrity", "runtime", "hasFrontend", "trustedBy", "trustedAt", "runtimeChanged", "revokedAt", "revokedBy"],
       "additionalProperties": false
     },
-    "UserGrantRecord": {
-      "description": "One user's approved permission grants for one plugin, strictly separate from owner trust and configuration enablement.",
-      "type": "object",
-      "properties": {
-        "userId": { "$ref": "#/$defs/Identifier" },
-        "pluginId": { "$ref": "#/$defs/PluginId" },
-        "granted": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/AccessName" },
-          "uniqueItems": true
-        },
-        "updatedAt": { "$ref": "#/$defs/Timestamp" }
-      },
-      "required": ["userId", "pluginId", "granted", "updatedAt"],
-      "additionalProperties": false
-    },
     "StartupIssue": {
       "description": "One problem found while validating the installed plugin set before activation.",
       "type": "object",

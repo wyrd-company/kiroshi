@@ -1,7 +1,7 @@
 // Verifies the plugin package JSON Schema 2020-12 contract and pure rules: manifest compatibility,
 // lifecycle script detection, dependency & cycle validation, single-pin upgrades & offline/never-reported
 // Agent refusals, removal refusals, fresh trust assessment on runtime changes, startup validation,
-// and host operation input & grant checks.
+// and host operation input and access checks.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -75,7 +75,7 @@ const validPkg = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("plugin package schema and rules", () => {
-  it("compiles as strict JSON Schema 2020-12 and validates manifest, trust, grant and startup records", () => {
+  it("compiles as strict JSON Schema 2020-12 and validates manifest, trust and startup records", () => {
     const pkg = validPkg();
     assertSchema("KiroshiManifest", pkg.kiroshi);
     assertSchema("PackageSourceDescriptor", {
@@ -96,12 +96,6 @@ describe("plugin package schema and rules", () => {
       runtimeChanged: false,
       revokedAt: null,
       revokedBy: null,
-    });
-    assertSchema("UserGrantRecord", {
-      userId: "user-ben",
-      pluginId: "example.notes",
-      granted: ["state.read"],
-      updatedAt: "2026-12-20T00:01:00Z",
     });
     assertSchema("StartupValidationResult", {
       ok: true,
@@ -442,7 +436,7 @@ describe("plugin package schema and rules", () => {
     };
     const valid = listed("1.6");
     assert.ok(valid.ok);
-    assert.deepEqual(valid.manifest.access, { required: ["state.read", "state.write"], optional: [] });
+    assert.deepEqual(valid.manifest.uses, ["state.read", "state.write"]);
     const icon = '<svg xmlns="http://www.w3.org/2000/svg"/>';
     const withIcon = listed("1.6", { icon });
     assert.ok(withIcon.ok);

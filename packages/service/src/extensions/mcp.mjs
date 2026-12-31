@@ -12,7 +12,6 @@ import { randomUUID } from "node:crypto";
 
 import {
   API_VERSION,
-  hasHostOperationAccess,
   visibleMcpTools,
 } from "@wyrd-company/kiroshi-service-contract";
 
@@ -64,21 +63,16 @@ export function toMcpToolDescriptor(operation) {
 }
 
 /**
- * Filters operations visible to a caller in the Controller by also enforcing startup validation,
- * active trust, and package-level `kiroshi.access.required` grants (matching dispatcher gates).
+ * Filters operations visible to a caller in the Controller by also enforcing startup validation and active trust (matching dispatcher gates).
  */
-export function filterUsableToolOperations({ plugins, model, callerModel, operations }) {
+export function filterUsableToolOperations({ plugins, operations }) {
   if (!plugins.isStartupValidated()) return [];
   return operations.filter((operation) => {
     const installed = plugins.getInstalledPlugin(operation.pluginId);
     if (!installed || installed.version !== operation.version || installed.pinned.trust.revokedAt !== null) {
       return false;
     }
-    const manifest = installed.pinned.manifest;
-    if (!manifest.backend) return false;
-    const required = [...new Set([...manifest.access.required, ...operation.access])];
-    const granted = callerModel.grants[operation.pluginId] ?? [];
-    return required.every((req) => hasHostOperationAccess(req, granted));
+    return Boolean(installed.pinned.manifest.backend);
   });
 }
 
@@ -141,7 +135,6 @@ export function createMcpEndpoint({ origin, accounts, pairings, agents, plugins,
       ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
       authentication: "ok",
       enabled: dispatcher.getUserEnabled(userId, verified.baseRevision),
-      grants: plugins.getUserGrantMap(userId),
       pairings: pairings.contractPairingsForUser(userId),
       ...(verified.thread ? { thread: verified.thread } : {}),
       ...(verified.tools ? { tools: verified.tools } : {}),
@@ -203,7 +196,7 @@ export function createMcpEndpoint({ origin, accounts, pairings, agents, plugins,
       const model = agents.getControllerModel(verified.user.userId);
       const callerModel = buildCallerModel(verified);
       const candidateOps = visibleMcpTools(model, callerModel);
-      const usableOps = filterUsableToolOperations({ plugins, model, callerModel, operations: candidateOps });
+      const usableOps = filterUsableToolOperations({ plugins, operations: candidateOps });
       return {
         status: 200,
         body: {

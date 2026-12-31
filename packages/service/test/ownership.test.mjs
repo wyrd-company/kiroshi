@@ -148,7 +148,6 @@ describe("a thread that two people and an agent work in", () => {
     before(async () => {
       for (const session of Object.values(people)) {
         await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
-        assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access: USES } })).status, 200);
       }
     });
 
@@ -294,7 +293,6 @@ describe("a thread that two people and an agent work in", () => {
     test("what a person turns off or takes away stops their calls and not the thread's, and an owner stops both", async () => {
       for (const session of Object.values(people)) {
         await setPersonalPluginEnabled(controller, session, { [PLUGIN]: false });
-        assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "DELETE", session, body: { access: USES } })).status, 200);
       }
       for (const target of Object.values(PLACES)) assert.deepEqual(values(await asAgent([read("thread", "links")], { target })), [["the brief", "the board"]]);
 
@@ -334,7 +332,6 @@ test("an Agent of protocol 1.5 runs what a person began, and nothing without one
   await applyOwnerChange(controller, session, { kind: "policy.put", policy: "links", plugins: [PLUGIN] });
   await applyOwnerChange(controller, session, { kind: "binding.create", policy: "links", selector: { kind: "agent", agentId: agent.agentId } });
   await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
-  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access } })).status, 200);
   await waitFor(async () => (await controller.v1("assignment", { session })).body.targets.some(({ plugins }) => plugins.some(({ status }) => status === "active")), { label: "the plugin on the Agent" });
 
   const call = { operation: RUN, target: { kind: "server", environmentId: "env-a" }, input: { steps: [{ operation: "state.read", input: { key: "a" } }] } };
@@ -378,7 +375,6 @@ test("what a plugin made for 0.6 kept for a person is still there, for it and fo
   await applyOwnerChange(controller, sessions.Ana, { kind: "binding.create", policy: "links", selector: { kind: "controller" } });
   for (const session of Object.values(sessions)) {
     await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
-    assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access } })).status, 200);
   }
   let calls = 0;
   let answers;

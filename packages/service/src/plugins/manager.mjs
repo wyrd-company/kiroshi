@@ -11,7 +11,7 @@
 // - Retention of hashed backend and locked dependency tarballs (SHA-512 SRI) for offline pinning
 //   and registry-free Agent installation, with full executable-tree verification/reconstruction
 //   before loading any module on startup or pin switch.
-// - Distinct owner trust vs per-user permission grants (strictly self-consented) & revocation,
+// - Owner trust and revocation,
 //   live runtime comparison at commit, and fresh trust confirmation on runtime changes.
 // - Startup validation gate preserved across existing stores until the entire installed set passes.
 // - Agent-side JS exposure hold (`reachConfirmed: false` -> `exposure_unconfirmed` without loading
@@ -49,7 +49,6 @@ import {
 } from "./tarball.mjs";
 
 export const PLUGINS_FILE = "plugins.json";
-export const GRANTS_FILE = "grants.json";
 const SAFE_NPM_NAME = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/u;
 
 export class PluginLifecycleError extends Error {
@@ -146,7 +145,7 @@ function buildExpectedFilesFromTarballs(primaryBytes, depEntries) {
 }
 
 /**
- * Creates the Controller's plugin package lifecycle, trust and user-grant manager.
+ * Creates the Controller's plugin package lifecycle, trust and revocation manager.
  */
 export function createPluginManager({
   storeDir,
@@ -155,7 +154,6 @@ export function createPluginManager({
   reach = ["controller"],
   clock = Date.now,
   log = () => {},
-  onAccessRevoked = null,
   onTrustRevoked = null,
   configurationConflicts = () => [],
 }) {
@@ -167,7 +165,8 @@ export function createPluginManager({
   const installedRoot = privateDirectory(join(root, "installed"));
   const stagingRoot = privateDirectory(join(root, "staging"));
   const pluginsFile = join(root, PLUGINS_FILE);
-  const grantsFile = join(root, GRANTS_FILE);
+  // 0.6 kept personal permissions here. The installed manifest now decides access.
+  rmSync(join(root, "grants.json"), { force: true });
 
   const initialPlugins = readRecord(pluginsFile, null);
   const pluginStore = {
@@ -175,16 +174,16 @@ export function createPluginManager({
   };
   // A release stored by an earlier Kiroshi does not say where its plugin is meant to run, and has nothing here for a plugin without a backend.
   for (const record of Object.values(pluginStore.plugins)) {
-    for (const { manifest } of Object.values(record.releases)) manifest.release = pluginRelease(manifest);
+    for (const { manifest } of Object.values(record.releases)) {
+      if (manifest.access) {
+        manifest.uses = [...manifest.access.required, ...manifest.access.optional];
+        delete manifest.access;
+      }
+      manifest.release = pluginRelease(manifest);
+    }
   }
-  const initialGrants = readRecord(grantsFile, null);
-  const grantStore = {
-    users: initialGrants?.users && typeof initialGrants.users === "object" && !Array.isArray(initialGrants.users) ? initialGrants.users : {},
-  };
 
   const staged = new Map();
-  const accessRevokedListeners = new Set();
-  const grantChangedListeners = new Set();
   const trustRevokedListeners = new Set();
   const pluginChangedListeners = new Set();
   // A fresh empty store has no pre-existing installed packages to validate; any restarted store
@@ -200,7 +199,6 @@ export function createPluginManager({
       } catch {}
     }
   };
-  const saveGrants = () => writeRecord(grantsFile, grantStore);
   const nowIso = () => new Date(clock()).toISOString();
   const tarballPath = (integrity) => join(tarballsDir, `${integrityFileKey(integrity)}.tgz`);
   const releaseDir = (pluginId, version) => join(installedRoot, pluginId, version);
@@ -423,28 +421,6 @@ export function createPluginManager({
     };
   }
 
-  /** The permissions that a person has approved for a plugin with `access` added, as a part of a change. */
-  function grantsPart(userId, pluginId, access) {
-    const userBucket = grantStore.users[userId] ?? {};
-    const granted = [...new Set([...(userBucket[pluginId]?.granted ?? []), ...access])].sort();
-    const updated = { userId, pluginId, granted, updatedAt: nowIso() };
-    const users = { ...grantStore.users, [userId]: { ...userBucket, [pluginId]: updated } };
-    return {
-      file: grantsFile,
-      content: { users },
-      updated,
-      done() {
-        grantStore.users = users;
-        for (const listener of [...grantChangedListeners]) {
-          try {
-            listener(userId, pluginId, granted);
-          } catch {}
-        }
-        log("plugin-user-grant-updated", { actor: userId, userId, pluginId, granted });
-      },
-    };
-  }
-
   /** The installed plugins without one, as a part of a change. Its files go once it is done. */
   function removalPart(pluginId) {
     const { [pluginId]: _removed, ...plugins } = pluginStore.plugins;
@@ -473,18 +449,6 @@ export function createPluginManager({
   return {
     storeDir: root,
     isStartupValidated: () => startupValidated,
-
-    /** Registers a listener invoked whenever user permission grants are revoked. Returns an unsubscribe fn. */
-    onAccessRevoked(listener) {
-      accessRevokedListeners.add(listener);
-      return () => accessRevokedListeners.delete(listener);
-    },
-
-    /** Registers a listener invoked whenever user permission grants are granted or revoked. Returns an unsubscribe fn. */
-    onGrantChanged(listener) {
-      grantChangedListeners.add(listener);
-      return () => grantChangedListeners.delete(listener);
-    },
 
     /** Registers a listener invoked with a plugin's ID and whether it was `installed`, `updated` or `removed`. Returns an unsubscribe fn. */
     onPluginChanged(listener) {
@@ -645,7 +609,6 @@ export function createPluginManager({
     trustedRecord,
     recordPart,
     removalPart,
-    grantsPart,
 
     /**
      * Phase 2 (owner-only): trusts and pins a staged package release. Recomputes runtime transitions
@@ -901,7 +864,7 @@ export function createPluginManager({
     },
 
     /**
-     * Owner revokes trust in an installed plugin release (distinct from user grants).
+     * Owner revokes trust in an installed plugin release.
      * Stops running invocations of that plugin immediately.
      */
     revokeTrust(actor, { pluginId, version } = {}) {
@@ -932,93 +895,6 @@ export function createPluginManager({
       }
       log("plugin-trust-revoked", { owner: actor.userId, pluginId, version: targetVersion });
       return { pluginId, version: targetVersion, trust: release.trust };
-    },
-
-    /**
-     * Grants declared required or optional permissions for one user on one installed plugin.
-     * Distinct from owner trust and configuration enablement: each user must consent to their own
-     * grants (even a service owner cannot supply consent on another user's behalf).
-     */
-    grantUserAccess(actor, { userId, pluginId, access } = {}) {
-      if (!actor || actor.userId !== userId) {
-        throw new PluginLifecycleError(403, "denied", "Each user must approve their own permission grants.", { reason: "outside_session_scope" });
-      }
-      const record = pluginStore.plugins[pluginId];
-      if (!record) {
-        throw new PluginLifecycleError(404, "refused", `Plugin \`${pluginId}\` is not installed.`, { reason: "unknown_plugin", names: [pluginId] });
-      }
-      const pinned = record.releases[record.version];
-      if (pinned.trust.revokedAt !== null) {
-        throw new PluginLifecycleError(409, "refused", `Plugin \`${pluginId}\` is not currently trusted.`, { reason: "unknown_plugin", names: [pluginId] });
-      }
-      if (!Array.isArray(access) || access.length === 0 || access.some((item) => typeof item !== "string")) {
-        throw new PluginLifecycleError(400, "invalid_input", "Provide a non-empty list of access names to grant.", { reason: "malformed_request" });
-      }
-      const declared = new Set([...pinned.manifest.access.required, ...pinned.manifest.access.optional]);
-      const undeclared = access.filter((item) => !declared.has(item));
-      if (undeclared.length > 0) {
-        throw new PluginLifecycleError(400, "invalid_input", `Access not declared by \`${pluginId}\`: ${undeclared.join(", ")}.`, {
-          reason: "malformed_request",
-        });
-      }
-
-      const part = grantsPart(userId, pluginId, access);
-      savePart(part);
-      return part.updated;
-    },
-
-    /**
-     * Revokes specific or all permission grants for one user on one plugin.
-     * Leaves owner trust and other users' grants untouched, and immediately triggers revocation
-     * listeners so running invocations stop as `interrupted` (`access_revoked`).
-     */
-    revokeUserAccess(actor, { userId, pluginId, access } = {}) {
-      if (!actor || (!actor.owner && actor.userId !== userId)) {
-        throw new PluginLifecycleError(403, "denied", "Users can revoke only their own permission grants.", { reason: "not_owner" });
-      }
-      const userBucket = grantStore.users[userId] ?? {};
-      const existing = userBucket[pluginId]?.granted ?? [];
-      const toRevoke = access === undefined ? [...existing] : existing.filter((item) => access.includes(item));
-      const remaining = existing.filter((item) => !toRevoke.includes(item));
-      const updated = {
-        userId,
-        pluginId,
-        granted: remaining,
-        updatedAt: nowIso(),
-      };
-      grantStore.users[userId] = { ...userBucket, [pluginId]: updated };
-      saveGrants();
-      if (toRevoke.length > 0) {
-        onAccessRevoked?.(userId, pluginId, toRevoke);
-        for (const listener of [...accessRevokedListeners]) {
-          try {
-            listener(userId, pluginId, toRevoke);
-          } catch {}
-        }
-        for (const listener of [...grantChangedListeners]) {
-          try {
-            listener(userId, pluginId, updated.granted);
-          } catch {}
-        }
-      }
-      log("plugin-user-grant-revoked", { actor: actor.userId, userId, pluginId, revoked: toRevoke });
-      return updated;
-    },
-
-    getUserGrants(userId, pluginId) {
-      const entry = grantStore.users[userId]?.[pluginId];
-      return entry
-        ? { ...entry, granted: [...entry.granted] }
-        : { userId, pluginId, granted: [], updatedAt: nowIso() };
-    },
-
-    getUserGrantMap(userId) {
-      const bucket = grantStore.users[userId] ?? {};
-      const map = {};
-      for (const [pluginId, record] of Object.entries(bucket)) {
-        map[pluginId] = [...record.granted];
-      }
-      return map;
     },
 
     /** Reads and SHA-512 verifies a retained tarball by integrity hash for registry-free Agent delivery. */

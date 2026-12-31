@@ -189,7 +189,7 @@ export const pendingRecord: JobRecord = { recordId: "rec-1", instanceId: "job-1"
 export const recordCases: readonly RecordCase[] = [
   { name: "a record is marked dispatching before it is sent, then runs and completes", events: [{ kind: "dispatch" }, { kind: "accepted" }, { kind: "completed" }], expect: ["dispatching", "running", "completed"] },
   { name: "a target whose pairing has gone since the due time is denied without running", events: [{ kind: "denied", reason: "no_pairing" }], expect: ["denied"] },
-  { name: "a grant revoked since the due time denies the dispatch", events: [{ kind: "denied", reason: "grant_missing" }, { kind: "dispatch" }], expect: ["denied", "error"] },
+  { name: "a plugin disabled since the due time denies the dispatch", events: [{ kind: "denied", reason: "plugin_disabled" }, { kind: "dispatch" }], expect: ["denied", "error"] },
   { name: "an Agent that is not ready leaves the record unavailable", events: [{ kind: "unavailable", reason: "agent_disconnected", target: envB }], expect: ["unavailable"] },
   { name: "a target that refuses a sent dispatch leaves it unavailable", events: [{ kind: "dispatch" }, { kind: "unavailable", reason: "reconciling", target: envB }], expect: ["dispatching", "unavailable"] },
   { name: "a record is sent at most once", events: [{ kind: "dispatch" }, { kind: "dispatch" }], expect: ["dispatching", "error"] },

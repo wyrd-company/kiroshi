@@ -137,7 +137,7 @@ export async function records(controller, session) {
   const [plugins, policies, configuration, history] = await Promise.all([controller.api("plugins", { session }), controller.v1("policies", { session }), controller.api("configuration", { session }), controller.api("controller/history", { session })]);
   const { base } = configuration.body;
   return {
-    pins: plugins.body.plugins.map(({ pluginId, version, userGrants }) => [pluginId, version, userGrants]),
+    pins: plugins.body.plugins.map(({ pluginId, version, uses }) => [pluginId, version, uses]),
     bindings: policies.body.bindings.map(({ id }) => id),
     revision: policies.body.revision,
     base: [base.latest.revision, Object.fromEntries(Object.entries(base.latest.layer.plugins).map(([pluginId, { enabled }]) => [pluginId, enabled]))],

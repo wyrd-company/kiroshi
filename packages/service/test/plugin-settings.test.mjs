@@ -153,11 +153,6 @@ test("a published base tightens the manifest schema and cannot widen it", async 
 
 test("config.read returns the caller's own effective settings on the Controller and through an Agent", async () => {
   const targets = [{ kind: "controller" }, { kind: "server", environmentId: "env-a" }];
-  const denied = await readSettings(member, targets[0]);
-  assert.equal(denied.status, 403);
-  assert.equal(denied.body.error.reason, "grant_missing");
-
-  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: member, body: { access: ["config.read"] } })).status, 200);
   assert.equal((await savePersonal(member, { [PLUGIN]: { enabled: true, settings: { defaultIdentity: "Ben <ben@example.com>" } } })).status, 200);
   const { effective } = await configuration(member);
   for (const target of targets) {
@@ -332,7 +327,6 @@ test("the package in the published settings guide installs, and its backend and 
   await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "guide", plugins: ["example.guide"] });
   for (const selector of [{ kind: "controller" }, { kind: "agent", agentId: agent.agentId }]) await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "guide", selector });
   await savePersonal(member, { "example.guide": { enabled: true, settings: { defaultIdentity: "Ana <ana@work.example.com>" } } });
-  await controller.api("plugins/example.guide/grants", { method: "POST", session: member, body: { access: ["config.read"] } });
   const call = await controller.v1("calls", { method: "POST", session: member, body: { callId: "guide", operation: "example.guide/v1/discover", target: { kind: "controller" }, input: {} } });
   assert.equal(call.body.result?.selected, "Ana <ana@work.example.com>", JSON.stringify(call.body));
 

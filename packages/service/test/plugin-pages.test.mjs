@@ -47,6 +47,9 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read your settings for this plugin", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
   assert.doesNotMatch(window.text(), /In T3 Code, it can/u, "it has no part there");
 
+  assert.ok(window.byId("use-off").checked);
+  window.byId("use-on").choose();
+
   // Until the answer is here, what was sent cannot be changed or sent again.
   const release = window.hold("plugins/add");
   window.press("Add Link Titles");
@@ -59,13 +62,13 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   assert.equal(location.pathname, `/controller/plugins/${PLUGIN}`);
   assert.deepEqual([lastBody(window, "plugins/add").places, lastBody(window, "plugins/add").use], ["everywhere", "on"]);
   await waitFor(async () => (await window.refresh(), window.text().split("Running").length === 3), { label: "it runs in both places" });
-  await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On for everyone. 1 of 2 people use it.");
+  await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On by default. 2 of 2 people use it.");
   assert.doesNotMatch(window.said.join("\n"), /not installed/u, "the page never says that what was just added is missing");
 
   await window.follow("Versions");
   await window.says("1.0.0", "Installed", "@example/kiroshi-links", "Built from github.com/example/links");
   await window.go("/controller");
-  await window.says("Link Titles", "1.0.0, by example", "Working", "1 of 2 people use it");
+  await window.says("Link Titles", "1.0.0, by example", "Working", "2 of 2 people use it");
   await window.follow("Add plugin");
   await window.says("Added");
   assert.equal(window.find("a", "View"), undefined, "an added plugin is not offered again");
@@ -105,7 +108,7 @@ test("a list that changed while the owner looked is shown again before anything 
   assert.deepEqual((await records(controller, owner)).pins, []);
   assert.equal(window.byId("use-off").attributes.checked, "", "the choice made before is kept");
   window.press("Add Link Titles");
-  await window.says("Link Titles is added", "People turn it on.");
+  await window.says("Link Titles is added", "Optional.");
   const { pins, bindings, base } = await records(controller, owner);
   assert.deepEqual([pins, bindings, base[1]], [[[PLUGIN, "1.0.0", ["config.read"]]], ["managed-1:everywhere"], { [PLUGIN]: false }]);
 
@@ -270,7 +273,7 @@ test("Advanced offers to pin only a kept version that is newer, and leaves the m
     await createPolicyUi({ $: element, api, showToast() {}, getUser: () => ({ owner: true }) }).loadAll();
     return [...element(section).all()].filter(({ tagName }) => tagName === "button" || tagName === "a").map(({ textContent }) => textContent);
   };
-  assert.deepEqual(await offers("plugins-tbody"), ["Approve grants", "Revoke my grants", "Remove"]);
+  assert.deepEqual(await offers("plugins-tbody"), ["Remove"]);
   assert.deepEqual([await offers("policies-tbody"), await offers("bindings-tbody")], [["Managed on the plugin's page"], ["Managed on the plugin's page"]]);
 
   // Kiroshi let an owner go back to a kept version once, so a newer one can be waiting.

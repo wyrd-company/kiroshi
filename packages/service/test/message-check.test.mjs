@@ -56,13 +56,13 @@ after(async () => {
 test("the owner's pages and the user's settings say what Kiroshi gives the plugin, in the same words, and the owner's what its code can do", async () => {
   const { body } = await controller.api("plugins", { session: owner });
   const plugin = body.plugins.find(({ pluginId }) => pluginId === PLUGIN);
-  const { access } = plugin;
-  assert.deepEqual(access.required.map((name) => accessText(name, PLUGIN)), [WORDS]);
-  assert.deepEqual(access.required.map((name) => runtime.wordsInSettings(name, PLUGIN)), [WORDS]);
+  const { uses } = plugin;
+  assert.deepEqual(uses.map((name) => accessText(name, PLUGIN)), [WORDS]);
+  assert.deepEqual(uses.map((name) => runtime.wordsInSettings(name, PLUGIN)), [WORDS]);
   assert.match(JSON.stringify(codeCanRead(plugin, [])), /In T3 Code, it can do everything that T3 Code's own window can do\./u);
 });
 
-test("the plugin is asked about a message only while the user allows it", async (t) => {
+test("the plugin is asked about a message as soon as the plugin is enabled", async (t) => {
   const watch = await openWatch(controller.origin);
   t.after(() => watch.close());
   const view = await controller.api("configuration", { session: member });
@@ -90,12 +90,7 @@ test("the plugin is asked about a message only while the user allows it", async 
   await activation.start();
   await activation.setSession(member);
   const checks = () => runtime.getKiroshiRegistry().contributions("message-check");
-  const grants = (method) => controller.api(`plugins/${PLUGIN}/grants`, { method, session: member, body: { access: ["message.check"] } });
   assert.equal(activation.getState().status, "signed-in", activation.getState().lastError ?? "");
-  assert.equal(checks().length, 0, "nobody allowed it yet");
-
-  assert.equal((await grants("POST")).status, 200);
-  await activation.refresh();
   assert.equal(checks().length, 1);
   const thread = { environmentId: "server", threadId: "thread" };
   const message = runtime.createCheckedMessage({ messageId: "message", thread, project: { environmentId: "server", projectId: "project" }, isServerThread: true, providerInstanceId: "codex", model: "gpt", delivery: "new-turn" });
@@ -123,8 +118,4 @@ test("the plugin is asked about a message only while the user allows it", async 
   assert.deepEqual(calls, [{ messageId: "message" }, "close"]);
   hosted.dispose();
   assert.deepEqual(errors, []);
-
-  assert.equal((await grants("DELETE")).status, 200);
-  await activation.refresh();
-  assert.equal(checks().length, 0, "taking the permission back ends it");
 });

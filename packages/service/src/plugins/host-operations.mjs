@@ -11,7 +11,7 @@
 // - `connection.call`: owner-configured external service connections with destination policy
 //   enforcement, allowed-action checks, limits on who began the call, in-service credentials, signed
 //   statements of who began it, and caller-safe error sanitization.
-// - `plugin.invoke`: delegated nested calls preserving original caller, thread context, grants,
+// - `plugin.invoke`: delegated nested calls preserving original caller, thread context,
 //   shared remaining deadline, and nesting depth limits with zero privilege escalation.
 import { acceptsVersion, configReadResult } from "@wyrd-company/kiroshi-service-contract";
 

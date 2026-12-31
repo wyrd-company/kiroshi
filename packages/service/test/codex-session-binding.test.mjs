@@ -264,8 +264,6 @@ test("Codex stdio adapter registration, keychain storage, approval/denial/renewa
 
     for (const session of [anaSession, benSession]) {
       await setPersonalPluginEnabled(controller, session, { "example.codex": true, "example.helper": true });
-      assert.equal((await controller.api("plugins/example.codex/grants", { method: "POST", session, body: { access: ["state.read", "thread.read", "plugin.invoke:example.helper"] } })).status, 200);
-      assert.equal((await controller.api("plugins/example.helper/grants", { method: "POST", session, body: { access: ["state.read", "thread.read", "connection.call:slow-api"] } })).status, 200);
     }
 
     // 1. Register local stdio adapters bound to exact `(userId, environmentId)` and store credentials in mode-0600 keychain.

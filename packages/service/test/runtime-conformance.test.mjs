@@ -25,7 +25,6 @@ const CONTROLLER_RUNTIME = {
   backendContracts: ["1.0"],
 };
 const OWNER = { userId: "ana", owner: true };
-const USER_BEN = { userId: "ben", owner: false };
 
 async function runConformanceSuiteFor(fixtureDir, expectedRuntime) {
   const dir = scratch();
@@ -41,7 +40,6 @@ async function runConformanceSuiteFor(fixtureDir, expectedRuntime) {
     const staged = await manager.stagePackage(OWNER, { kind: "local", directory: fixtureDir });
     assert.equal(staged.manifest.backend.runtime, expectedRuntime);
     await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "example.conformance", access: ["state.read", "state.write"] });
 
     const kv = new Map([["utf8-key-é", "value:café 日本語 🚀"]]);
     let revokeOnRead = false;
@@ -69,7 +67,7 @@ async function runConformanceSuiteFor(fixtureDir, expectedRuntime) {
       hostHandlers: {
         "state.read": async ({ input }) => {
           if (revokeOnRead) {
-            manager.revokeUserAccess(USER_BEN, { userId: "ben", pluginId: "example.conformance", access: ["state.read"] });
+            manager.revokeTrust(OWNER, { pluginId: "example.conformance" });
           }
           if (input.key === "missing-key") {
             return { error: { code: "not_found", message: "Missing key in state store." } };

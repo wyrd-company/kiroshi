@@ -177,9 +177,6 @@ export function createExtensions({
     events.notifyConfigurationChanged();
     events.notifyAvailabilityChanged();
   });
-  const unsubGrantAvailability = plugins.onGrantChanged?.((userId) => {
-    events.notifyAvailabilityChanged(userId, { force: true });
-  });
   const sources = createPluginSources({ dir, npm: createNpmCatalog({ clock }), secrets, clock, log });
   const updates = createPluginUpdates({ plugins, catalogOf: sources.catalogOf, changed: (pluginId) => events.notifyPluginChanged(pluginId, "update_changed"), clock, log });
   const checks = createPluginChecks({ plugins, agents, workerHost: controllerWorkerHost, changed: (pluginId) => events.notifyPluginChanged(pluginId, "check_changed"), log });
@@ -289,7 +286,6 @@ export function createExtensions({
     async close() {
       unsubConfigAvailability?.();
       unsubBasePublish();
-      unsubGrantAvailability?.();
       unsubTrustAvailability?.();
       unsubPlugins();
       updates.close();

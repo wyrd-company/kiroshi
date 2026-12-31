@@ -88,7 +88,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     return h("li", {}, h("strong", {}, plugin ? nameOf(plugin) : entry.pluginId, " ", entry.version),
       location && h("p", {}, location),
       readable(codeCanRead({ hasFrontend: plugin?.version === entry.version && plugin.hasFrontend }, [{ target, reach: entry.reach }]),
-        "Its code can read only what each person allows it."));
+        "Its code can read only what the plugin declares."));
   }
 
   async function review(agent) {
@@ -122,7 +122,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         plugins.length
           ? h("ul", { class: "plain exposure-list" }, plugins.map((plugin) =>
             h("li", {}, h("strong", {}, nameOf(plugin), " ", plugin.version),
-              readable(codeCanRead(plugin, [{ target, reach: plugin.reach }]), "Its code can read only what each person allows it."))))
+              readable(codeCanRead(plugin, [{ target, reach: plugin.reach }]), "Its code can read only what the plugin declares."))))
           : h("p", {}, "No plugin code will run here after approval."),
       ].filter(Boolean),
       label: "Approve server",

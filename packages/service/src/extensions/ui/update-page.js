@@ -4,7 +4,7 @@ import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
 import { ADD, advanced, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { accessText, counted, lacks, listed, nameOf, organizationOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
+import { accessText, lacks, listed, nameOf, organizationOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
 
 /**
  * - `installed` gives the plugin as the Controller last said, and `absent` what the page shows without one.
@@ -124,25 +124,22 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
   }
 
   /** What changes for people and where the plugin runs, and what the new version's code can read. */
-  function changesPanel(name) {
-    const { installed: before, access, settings, peopleToAsk, grows, blocked, offer, places } = staged;
+  function changesPanel() {
+    const { installed: before, access, settings, grows, blocked, offer, places } = staged;
     const line = (symbol, label, text) => h("li", {}, icon(symbol), h("span", {}, h("b", {}, label), " ", text));
     const changes = [
       ...access.required.map((permission) => line("add", "New:", accessText(permission, pluginId))),
-      ...access.optional.map((permission) => line("add", "New, only if they also allow it:", accessText(permission, pluginId))),
       ...settings.map(({ key, title }) => line("add", "Each person can fill in:", title ?? key)),
       ...access.removed.map((permission) => line("remove", "No longer:", accessText(permission, pluginId))),
       ...offer.adds.map((target) => line("add", "Starts to run on:", placeName(target))),
       ...blocked.map(({ target }) => line("remove", "Stops running on:", placeName(target))),
     ];
-    const asked = peopleToAsk > 0 ? ` ${counted(peopleToAsk, "other person is", "other people are")} asked to allow it, and ${name} waits for each of them until then.` : "";
-    const more = [...(grows.includes("browser-bundle") ? [`${before} had no part in T3 Code.`] : []), ...(grows.includes("javascript") ? [`${before} could read only what each person allowed it.`] : [])];
+    const more = [...(grows.includes("browser-bundle") ? [`${before} had no part in T3 Code.`] : []), ...(grows.includes("javascript") ? [`${before} could read only what it declared.`] : [])];
     return h(
       "section",
       { class: "panel" },
       h("h2", {}, "What it can do"),
       changes.length > 0 ? h("ul", { class: "changes" }, changes) : h("p", {}, `The same as ${before}. Nobody has to do anything.`),
-      access.required.length > 0 && h("p", { class: "muted" }, `Updating allows it for you.${asked}`),
       h("h3", {}, "What its code can read"),
       more.length > 0 && box("warning", "More than before", more.join(" ")),
       readable(codeWords(staged, offer.confirm, places)),
@@ -216,7 +213,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       { class: "stack", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void submit(); } },
       stops && blockedBox(plugin, version),
       newsPanel(published),
-      changesPanel(name),
+      changesPanel(),
       corrections && h("section", { class: "panel" }, corrections.element),
       problem,
       h("div", { class: "actions" }, !isKept && button, h("a", { class: "btn", href: pluginAddress(pluginId) }, stops ? `Keep ${plugin.version}` : "Not now"), !isKept && h("span", { class: "muted" }, `You cannot go back to ${plugin.version} afterwards.`)),

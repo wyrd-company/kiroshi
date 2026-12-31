@@ -105,7 +105,6 @@ describe("shared data between people", () => {
     assert.ok(body.result, JSON.stringify(body));
     return body.result;
   };
-  const allow = (person, access) => controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: sessions[person], body: { access } });
 
   before(async () => {
     provider = await startOidcProvider();
@@ -156,8 +155,6 @@ export const resume = (outcome) => [0, outcome];
       const { body } = await controller.api("plugins", { session: sessions.ben });
       return body.plugins[0].assignedTargets.length === 2 && body.plugins[0].assignedTargets.every(({ status }) => status === "active");
     }, { label: "the plugin active on both targets" });
-    assert.equal((await allow("ana", ["shared.read", "shared.write"])).status, 200);
-    assert.equal((await allow("ben", ["shared.read", "shared.write"])).status, 200);
   });
 
   after(async () => {
@@ -189,21 +186,13 @@ export const resume = (outcome) => [0, outcome];
     assert.deepEqual((await shared("ben", "shared.read", { key: "review" }, TARGETS.agent)).result, { entry: null });
   });
 
-  test("a person who has not allowed it cannot read or change shared data", async () => {
+  test("a third person can read shared data immediately", async () => {
     const reads = [["shared.list", {}], ["shared.read", { key: "other" }]];
-    const changes = [["shared.write", { key: "other", value: 2, expectedRevision: null }], ["shared.delete", { key: "other", expectedRevision: 1 }]];
-    for (const [operation, input] of [...reads, ...changes]) {
-      const body = await call("cara", operation, input);
-      assert.equal(body.error?.reason, "access_revoked", `${operation} ${JSON.stringify(body)}`);
-    }
-    assert.equal((await allow("cara", ["shared.read"])).status, 200);
     for (const [operation, input] of reads) assert.ok((await shared("cara", operation, input)).result, operation);
-    for (const [operation, input] of changes) assert.equal((await call("cara", operation, input)).error?.reason, "access_revoked", operation);
   });
 
   test("a person whose sign-in gives no name is unnamed, never shown by username or email", async () => {
     for (const person of ["dan", "eve"]) {
-      assert.equal((await allow(person, ["shared.write"])).status, 200);
       assert.equal((await shared(person, "shared.write", { key: person, value: 1, expectedRevision: null })).result.written, true);
       for (const target of Object.values(TARGETS)) {
         const { entry } = (await shared("ben", "shared.read", { key: person }, target)).result;

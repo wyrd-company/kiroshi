@@ -438,7 +438,6 @@ async function startWithPlugins({ stateDir, extraOptions = {}, resolver } = {}) 
     await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "team", selector: { kind: "controller" } });
     for (const session of [owner, member]) {
       await setPersonalPluginEnabled(controller, session, { "example.tracker": true, "example.other": true });
-      for (const pluginId of ["example.tracker", "example.other"]) await controller.api(`plugins/${pluginId}/grants`, { method: "POST", session, body: { access: ["connection.call:issues", `connection.call:${NAME}`] } });
     }
   }
   let calls = 0;

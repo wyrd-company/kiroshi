@@ -9,7 +9,6 @@ import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { add, PLUGIN, READS_SETTINGS, refusalOf, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
-import { openEvents } from "./support/extensions.mjs";
 import { startNpm } from "./support/npm.mjs";
 import { CONTRACT_HEADERS, writePluginPackage } from "./support/policy-helpers.mjs";
 
@@ -49,15 +48,6 @@ function requests(controller, owner) {
   };
 }
 
-async function window(t, controller, session) {
-  const events = await openEvents(controller);
-  t.after(() => events.socket.close());
-  events.send({ type: "hello", apiVersion: "1.3", session });
-  for (const topic of ["availability", "configuration"]) events.send({ type: "subscribe", subscriptionId: topic, topic });
-  assert.ok(await events.next(({ type, subscriptionId }) => type === "subscribed" && subscriptionId === "configuration"));
-  return events;
-}
-
 test("a plugin added as required is on for everyone, and each person and the owner read what is missing and no value", async (t) => {
   const here = await world(t);
   const npm = await startNpm(t);
@@ -82,17 +72,10 @@ test("a plugin added as required is on for everyone, and each person and the own
     assert.ok(isApiValue("RequiredSetup", own), JSON.stringify(own));
     return own;
   };
-  assert.deepEqual(await setup(ben), { first: false, finished: false, missing: { settings: ["name"], access: ["config.read"] } });
-  assert.deepEqual((await setup(ana)).missing, { settings: ["name"], access: [] }, "adding it approved the owner's own permissions");
-  assert.equal((await call(ben)).error.reason, "grant_missing");
-
-  // Another window of Ben hears of a permission, and nobody else's does.
-  const [bens, evas] = [await window(t, controller, ben), await window(t, controller, eva)];
-  for (const [index, method] of ["POST", "DELETE", "POST"].entries()) {
-    assert.equal((await grants(ben, method)).status, 200);
-    assert.ok(await bens.next(({ event, seq }) => event?.topic === "availability" && seq === index + 1), `${method} reaches the window`);
-  }
-  assert.deepEqual(evas.messages.filter(({ type }) => type === "event"), []);
+  assert.deepEqual(await setup(ben), { first: false, finished: false, missing: { settings: ["name"], access: [] } });
+  assert.deepEqual((await setup(ana)).missing, { settings: ["name"], access: [] });
+  for (const method of ["POST", "DELETE"]) assert.equal((await grants(ben, method)).status, 410);
+  assert.ok((await call(ben)).result);
 
   assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { email: "ben@secret.example", name: "Benjamin" } } })).status, 200);
   assert.deepEqual(await setup(ben), { first: false, finished: true, missing: { settings: [], access: [] } });
@@ -106,7 +89,7 @@ test("a plugin added as required is on for everyone, and each person and the own
   assert.deepEqual(table.body.people.map(({ user, enabled, finished, missing, unset }) => [user.name, enabled, finished, missing.settings, missing.access, unset]), [
     ["Ana", true, false, ["name"], [], ["name", "email"]],
     ["Ben", true, true, [], [], []],
-    ["Eva", true, false, ["name"], ["config.read"], ["name", "email"]],
+    ["Eva", true, false, ["name"], [], ["name", "email"]],
   ]);
   assert.ok(table.body.people.every(({ lastSeenAt }) => typeof lastSeenAt === "string"));
   for (const answer of [table.body, await read(ana), await plugin(ana), await read(eva), await plugin(eva)]) assert.equal(/Benjamin|secret\.example/u.test(JSON.stringify(answer)), false, "nobody reads what Ben filled in");
@@ -115,7 +98,6 @@ test("a plugin added as required is on for everyone, and each person and the own
   assert.equal((await people(ana, IDENTITY, { "Kiroshi-Api-Version": "1.2" })).body.error.code, "unsupported_version");
 
   // Lifted, it is off again for Ben alone, and goes on working for the others.
-  await grants(eva, "POST");
   await publish({ required: null });
   assert.deepEqual([(await read(ben)).effective.plugins[IDENTITY].enabled, (await read(eva)).effective.plugins[IDENTITY].enabled], [false, true]);
   assert.equal((await plugin(ben)).setup, undefined);
@@ -127,14 +109,13 @@ test("a lock, a requirement and owner values reach a person whose configuration 
   const here = await world(t);
   const controller = await here.start();
   const [ana, ben] = [await here.session(controller, "owner-1", "Ana"), await here.session(controller, "member-1", "Ben")];
-  const { read, plugin, publish, save, grants, call } = requests(controller, ana);
+  const { read, plugin, publish, save, call } = requests(controller, ana);
   await here.agent(controller, ana, "a");
   assert.equal((await controller.api("pairings", { method: "POST", session: ben, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
   // One backend of the contract that defines owner settings, and one from before it.
   for (const directory of [identity(here.scratch), writePlugin(here.scratch, "1.0.0", { code: READS_SETTINGS })]) {
     const staged = await stage(controller, ana, { kind: "local", directory });
     assert.equal((await add(controller, ana, requestFor(staged, `add-${staged.manifest.pluginId}`, "everywhere", "off"))).status, 201);
-    await grants(ben, "POST", staged.manifest.pluginId);
   }
   assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { style: "rich", name: "Benjamin" } }, [PLUGIN]: { enabled: true, settings: { label: "Longer than the team allows" } } })).status, 200);
 
@@ -231,14 +212,12 @@ test("turning a plugin off for one person leaves another person's views, tools a
   assert.equal((await add(controller, ana, requestFor(staged, "add-1", [{ kind: "controller" }]))).status, 201);
   const jobs = new Map();
   for (const session of [ben, eva]) {
-    // It covers the narrower one that the plugin requires.
-    assert.equal((await controller.api("plugins/example.digest/grants", { method: "POST", session, body: { access: ["connection.call"] } })).status, 200);
     const enabled = await controller.api("jobs", { method: "POST", session, body: { pluginId: "example.digest", job: "daily", startAt: time + 5_000 } });
     assert.equal(enabled.status, 201, JSON.stringify(enabled.body));
     jobs.set(session, enabled.body.instanceId);
   }
   const { plugin, publish, save } = requests(controller, ana);
-  assert.deepEqual((await plugin(ana, "example.digest")).people, { using: 3, total: 3 }, "a broad grant covers the required scoped permission in the count");
+  assert.deepEqual((await plugin(ana, "example.digest")).people, { using: 3, total: 3 });
   /** Whether each person has the plugin's view and its tool, and how its latest background run ended for them. */
   const has = async () => {
     time += 5_000;

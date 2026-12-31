@@ -1,4 +1,4 @@
-// Integration tests for Kiroshi plugin package installation, approval, trust, user grants,
+// Integration tests for Kiroshi plugin package installation, approval, trust,
 // refusal of older versions, registry-free Agent sync, and startup validation before activation.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -32,7 +32,6 @@ const CONTROLLER_RUNTIME = {
 
 const OWNER = { userId: "ana", owner: true };
 const USER_BEN = { userId: "ben", owner: false };
-const USER_CARA = { userId: "cara", owner: false };
 
 function makeJsPluginFiles({
   name = "@example/notes",
@@ -611,7 +610,7 @@ export function resume(outcome) { return [0, outcome]; }`,
   }
 });
 
-test("keeps owner trust, user grants, and revocation strictly distinct and interrupts active invocations on grant revocation", async () => {
+test("trust revocation interrupts active calls and blocks new ones for everyone", async () => {
   const dir = scratch();
   const workerHost = createWorkerHost({ role: "controller", storeDir: join(dir, "worker") });
   let manager;
@@ -649,9 +648,6 @@ export function resume(outcome) {
     const staged = await manager.stagePackage(OWNER, { kind: "local", directory: localDir });
     await manager.trustAndPin(OWNER, { stagedId: staged.stagedId });
 
-    // Owner trust grants NO user any access!
-    assert.deepEqual(manager.getUserGrants("ben", "ex.grants").granted, []);
-
     const model = () => ({
       revision: 1,
       owners: ["ana"],
@@ -672,7 +668,7 @@ export function resume(outcome) {
       pluginManager: manager,
       workerHost,
       getControllerModel: model,
-      getUserEnabled: () => ["ex.grants"], // Enabled in configuration, still NOT granted!
+      getUserEnabled: () => ["ex.grants"],
       hostHandlers: {
         "state.read": async ({ input, signal }) => {
           if (input.key === "slow") {
@@ -687,53 +683,24 @@ export function resume(outcome) {
       },
     });
 
-    // Even when trusted by owner AND enabled in config, Ben gets `denied` (`grant_missing`) without user grants.
-    const denied = await runner.invoke({
-      caller: { userId: "ben" },
-      request: { callId: "c1", operation: "ex.grants/v1/echo", target: { kind: "controller" }, input: { text: "fast" } },
-    });
-    assert.equal(denied.outcome, "error");
-    assert.equal(denied.error.code, "denied");
-    assert.equal(denied.error.reason, "grant_missing");
-
-    // Reject granting undeclared access; reject Ben granting Cara's access.
-    assert.throws(
-      () => manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.grants", access: ["thread.command"] }),
-      (err) => err instanceof PluginLifecycleError && err.code === "invalid_input",
-    );
-    assert.throws(
-      () => manager.grantUserAccess(USER_BEN, { userId: "cara", pluginId: "ex.grants", access: ["state.read"] }),
-      (err) => err instanceof PluginLifecycleError && err.code === "denied",
-    );
-
-    // Ben and Cara each grant required `state.read`.
-    manager.grantUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.grants", access: ["state.read"] });
-    manager.grantUserAccess(USER_CARA, { userId: "cara", pluginId: "ex.grants", access: ["state.read"] });
-
-    // Ben starts an in-flight invocation; revoking Ben's grant interrupts Ben immediately while leaving Cara & owner trust intact!
-    const benCallP = runner.invoke({
-      caller: { userId: "ben" },
-      request: { callId: "c2", operation: "ex.grants/v1/echo", target: { kind: "controller" }, input: { text: "slow" } },
-    });
-    await hostOpStartedP;
-    manager.revokeUserAccess(USER_BEN, { userId: "ben", pluginId: "ex.grants", access: ["state.read"] });
-    releaseHostOp?.();
-    const benRes = await benCallP;
-    assert.equal(benRes.outcome, "error");
-    assert.equal(benRes.error.code, "interrupted");
-    assert.equal(benRes.error.reason, "access_revoked");
-
-    // Cara still runs cleanly because revoking Ben's grant did not revoke owner trust or Cara's grants.
     const caraRes = await runner.invoke({
       caller: { userId: "cara" },
       request: { callId: "c3", operation: "ex.grants/v1/echo", target: { kind: "controller" }, input: { text: "fast" } },
     });
     assert.equal(caraRes.outcome, "result");
     assert.deepEqual(caraRes.result.result, { echoed: "val:fast" });
-
-    // Owner revoking trust blocks Cara even though Cara's user grant record still exists.
+    const benCallP = runner.invoke({
+      caller: { userId: "ben" },
+      request: { callId: "c2", operation: "ex.grants/v1/echo", target: { kind: "controller" }, input: { text: "slow" } },
+    });
+    await hostOpStartedP;
     manager.revokeTrust(OWNER, { pluginId: "ex.grants" });
-    assert.deepEqual(manager.getUserGrants("cara", "ex.grants").granted, ["state.read"]);
+    releaseHostOp?.();
+    const benRes = await benCallP;
+    assert.equal(benRes.outcome, "error");
+    assert.equal(benRes.error.code, "interrupted");
+    assert.equal(benRes.error.reason, "access_revoked");
+
     const caraAfterTrustRevoke = await runner.invoke({
       caller: { userId: "cara" },
       request: { callId: "c4", operation: "ex.grants/v1/echo", target: { kind: "controller" }, input: { text: "fast" } },

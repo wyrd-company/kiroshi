@@ -2,7 +2,6 @@
 // implementation keeps its records however it likes and presents them in this form to the
 // rules and to the conformance fixtures. Wire values come from schema.generated.ts.
 import type {
-  AccessName,
   AgentState,
   AuthenticationReason,
   BackendRuntime,
@@ -126,8 +125,6 @@ export interface CallerModel {
   readonly authentication: "ok" | AuthenticationReason;
   /** Plugins enabled in the caller's effective configuration. */
   readonly enabled: readonly PluginId[];
-  /** The caller's permission grants, by plugin. */
-  readonly grants: Readonly<Record<PluginId, readonly AccessName[]>>;
   readonly pairings: readonly PairingModel[];
   /** A thread session's approved thread, or the thread that an agent or a trigger acts for. */
   readonly thread?: ThreadRef;

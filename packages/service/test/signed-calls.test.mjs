@@ -180,7 +180,6 @@ const createThread = async (threadId) => {
   servers.emit(SERVER, { threadId, kind: "thread.created", data: {} });
   await waitFor(() => controller.events.some((entry) => entry.trigger === "created" && entry.threadId === threadId), { label: "the trigger to run", timeoutMs: 30_000 });
 };
-const grants = (method, pluginId, access) => controller.api(`plugins/${pluginId}/grants`, { method, session: ana, body: { access } });
 /** The outcome of each step, down through the calls that plugins made to each other. */
 const outcomesOf = ({ body }) => (body.result?.outcomes ?? []).flatMap((outcome) => (outcome.result?.outcomes ? outcomesOf({ body: outcome }) : [outcome]));
 
@@ -204,7 +203,6 @@ before(async () => {
   await applyOwnerChange(controller, ana, { kind: "policy.put", policy: "team", plugins });
   for (const selector of [{ kind: "controller" }, { kind: "agent", agentId: agent.agentId }]) await applyOwnerChange(controller, ana, { kind: "binding.create", policy: "team", selector });
   await setPersonalPluginEnabled(controller, ana, Object.fromEntries(plugins.map((pluginId) => [pluginId, true])));
-  for (const pluginId of plugins) assert.equal((await grants("POST", pluginId, ACCESS[pluginId].required)).status, 200);
   await waitFor(async () => (await controller.v1("assignment", { session: ana })).body.targets.every(({ plugins: placed }) => placed.length === plugins.length && placed.every(({ status }) => status === "active")), { label: "the plugins to run on both", timeoutMs: 30_000 });
 
   for (const name of Object.keys(CONNECTIONS)) {
@@ -368,11 +366,9 @@ test("a changed body, a changed caller, an old call and another key fail the che
   assert.equal(await check(headers, body), null, "it is older than a minute");
 });
 
-test("a person began a nested call only when each plugin on the way was allowed to run the next one by its name", async () => {
+test("a person began a nested call only when each plugin on the way names the next one in its manifest", async () => {
   const votes = [ask("open"), ask("votes"), ask("people"), ask("plain")];
   for (const [way, pluginId, steps] of [
-    ["the only step", "example.loose", [run(TEAM, votes)]],
-    ["the second step of two", "example.outer", [run("example.loose", [run(TEAM, votes)])]],
     ["the first step of two", "example.loose", [run("example.front", [run(TEAM, votes)])]],
   ]) {
     const { outcome, arrived } = await service.during(() => send(ana, pluginId, steps));
@@ -385,60 +381,6 @@ test("a person began a nested call only when each plugin on the way was allowed 
   // A plugin may not run another one at all without either permission.
   const refused = await service.during(() => send(ana, "example.front", [run("example.outer", [])]));
   assert.deepEqual([refused.outcome.body.error.code, refused.outcome.body.error.reason, refused.arrived.length], ["interrupted", "access_revoked", 0]);
-});
-
-test("a person who takes the named permission back while a call is under way began nothing that follows", async () => {
-  assert.equal((await grants("POST", "example.loose", ["plugin.invoke", NAMED])).status, 200);
-  const takeBack = (pluginId) => {
-    service.hooks.onRequest = async () => {
-      service.hooks.onRequest = null;
-      assert.equal((await grants("DELETE", pluginId, [NAMED])).status, 200);
-    };
-  };
-  try {
-    // It may still run every plugin, so the call goes on without anyone to state.
-    takeBack("example.loose");
-    const goesOn = await service.during(() => send(ana, "example.loose", [run(TEAM, [ask("votes"), ask("votes"), ask("open"), ask("plain")])]));
-    assert.deepEqual(outcomesOf(goesOn.outcome).map(({ error }) => error?.code), [undefined, "denied", "denied", undefined], JSON.stringify(goesOn.outcome.body));
-    assert.deepEqual(goesOn.arrived.map(({ call }) => call?.caller.origin), ["person", undefined]);
-
-    // It may run no other plugin any more, so everything stops.
-    takeBack("example.front");
-    const stops = await service.during(() => send(ana, "example.front", [run(TEAM, [ask("votes"), ask("votes")])]));
-    assert.deepEqual([stops.outcome.body.error.code, stops.outcome.body.error.reason, stops.arrived.length], ["interrupted", "access_revoked", 1]);
-  } finally {
-    service.hooks.onRequest = null;
-    await grants("POST", "example.front", [NAMED]);
-  }
-});
-
-test("what a person allows in the middle of a nested call counts for the next one", async () => {
-  const give = () => grants("POST", "example.loose", [NAMED]);
-  const takeBack = () => grants("DELETE", "example.loose", [NAMED]);
-  const during = (change) => {
-    service.hooks.onRequest = async () => {
-      service.hooks.onRequest = null;
-      await change();
-    };
-  };
-  const origins = ({ arrived }) => arrived.map(({ call }) => call?.caller.origin);
-  try {
-    await takeBack();
-    during(give);
-    const given = await service.during(() => send(ana, "example.loose", [run(TEAM, [ask("plain"), ask("votes"), ask("open"), ask("people")]), run(TEAM, [ask("votes")])]));
-    assert.deepEqual(outcomesOf(given.outcome).map(({ error }) => error?.code), [undefined, "denied", "denied", "denied", undefined], JSON.stringify(given.outcome.body));
-    assert.deepEqual(origins(given), [undefined, "person"], "the second nested call began with the permission");
-
-    during(async () => {
-      await takeBack();
-      await give();
-    });
-    const givenBack = await service.during(() => send(ana, "example.loose", [run(TEAM, [ask("votes"), ask("votes")]), run(TEAM, [ask("votes")])]));
-    assert.deepEqual(outcomesOf(givenBack.outcome).map(({ error }) => error?.code), [undefined, "denied", undefined], JSON.stringify(givenBack.outcome.body));
-  } finally {
-    service.hooks.onRequest = null;
-    await takeBack();
-  }
 });
 
 test("an agent's call in the middle of a person's is the agent's", async () => {
@@ -544,8 +486,7 @@ test("the guide's service runs as the page shows it, serves only its own plugin,
   assert.deepEqual(await outcome(thread, TEAM), refusedWith(403), "an agent's");
 });
 
-test("a permission from before an update counts only while the plugin still asks for it", async () => {
-  assert.equal((await grants("POST", "example.loose", [NAMED])).status, 200);
+test("removing an optional named declaration on update stops forwarding the person", async () => {
   const votes = () => service.during(() => send(ana, "example.loose", [run(TEAM, [ask("votes")])]));
   assert.equal((await votes()).arrived.length, 1);
   const directory = puppet("example.loose", { version: "1.1.0", access: { required: ["plugin.invoke"] } });

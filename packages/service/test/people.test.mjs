@@ -63,7 +63,6 @@ test("a service owner signs a person out everywhere at once, running work and jo
     await controller.api("connections", { method: "POST", session: owner.session, body: { name: "issues", url: "https://tracker.example/rpc", allowedActions: ["wait"], bearerToken: "synthetic" } });
     for (const { session } of [owner, first]) {
       await setPersonalPluginEnabled(controller, session, { "example.waits": true });
-      await controller.api("plugins/example.waits/grants", { method: "POST", session, body: { access: ["connection.call:issues"] } });
     }
 
     const work = { operation: "example.waits/v1/wait", target: { kind: "controller" }, input: {} };

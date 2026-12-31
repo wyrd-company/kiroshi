@@ -66,8 +66,6 @@ const asks: SetupInput = {
   base: team({ "example.identity": { settings: ["name", "email"], first: true } }),
   manifestSchemas: { "example.identity": identitySchema },
   personal: { revision: 0, updatedAt: null, layers: [] },
-  access: ["config.read", "thread.read"],
-  granted: ["config.read", "thread.read"],
 };
 const filled = (...layers: readonly Readonly<Record<string, unknown>>[]): Pick<SetupInput, "personal"> => ({
   personal: { revision: 1, updatedAt: null, layers: layers.map((settings, index) => ({ id: `layer-${index}`, name: "Mine", plugins: { "example.identity": { enabled: false, settings } } })) },
@@ -77,9 +75,8 @@ const complete = { name: "Ana", email: "ana@example.invalid" };
 const regional: Pick<SetupInput, "base"> = { base: team({ "example.identity": { settings: ["name", "region"], first: true } }, { "example.identity": { enabled: true, settings: { regions: ["US"] } } }) };
 
 export const setupCases: readonly SetupCase[] = [
-  { name: "a new person has everything to do", input: { ...asks, granted: [] }, expect: { finished: false, missing: { settings: ["name", "email"], access: ["config.read", "thread.read"] }, unset: ["name", "email", "hosts", "region"] } },
-  { name: "a person has finished with a value for each required setting and each required permission", input: { ...asks, ...filled(complete) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
-  { name: "a permission that was withdrawn is missing again", input: { ...asks, ...filled(complete), granted: ["config.read"] }, expect: { finished: false, missing: { settings: [], access: ["thread.read"] }, unset: ["hosts", "region"] } },
+  { name: "a new person has everything to do", input: asks, expect: { finished: false, missing: { settings: ["name", "email"], access: [] }, unset: ["name", "email", "hosts", "region"] } },
+  { name: "a person has finished with a value for each required setting", input: { ...asks, ...filled(complete) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
   { name: "a value that the schema refuses, or an empty one, is missing", input: { ...asks, ...filled({ ...complete, name: "A", hosts: {} }) }, expect: { finished: false, missing: { settings: ["name"], access: [] }, unset: ["name", "hosts", "region"] } },
   { name: "the last of the person's layers counts", input: { ...asks, ...filled(complete, { email: "" }) }, expect: { finished: false, missing: { settings: ["email"], access: [] }, unset: ["email", "hosts", "region"] } },
   { name: "a setting that the last layer empties is unset, also when its schema accepts an empty text", input: { ...asks, ...filled({ ...complete, region: "US" }, { region: "" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
@@ -87,7 +84,7 @@ export const setupCases: readonly SetupCase[] = [
   { name: "the same rule accepts a value the team allows", input: { ...asks, ...regional, ...filled({ ...complete, region: "US" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] } },
   { name: "a conflict in a setting that nobody requires leaves a person finished", input: { ...asks, ...filled({ ...complete, signed: "yes" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
   { name: "a plugin that nobody requires still says what each person has left out", input: { ...asks, base: team(undefined) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["name", "email", "hosts", "region"] } },
-  { name: "a required plugin without settings needs its permissions alone", input: { ...asks, base: team({ "example.identity": { settings: [], first: false } }), manifestSchemas: {}, granted: ["thread.read"] }, expect: { finished: false, missing: { settings: [], access: ["config.read"] }, unset: [] } },
+  { name: "a required plugin without settings is ready", input: { ...asks, base: team({ "example.identity": { settings: [], first: false } }), manifestSchemas: {} }, expect: { finished: true, missing: { settings: [], access: [] }, unset: [] } },
 ];
 
 export const signInCases = [

@@ -1,4 +1,4 @@
-// Public entry point for Kiroshi's plugin package installation, trust, user grants,
+// Public entry point for Kiroshi's plugin package installation, trust,
 // registry-free Agent package store, host operations, unified authenticated dispatcher,
 // and unified JS/Wasm backend runner.
 export { apiErrorHttpStatus, createOperationDispatcher } from "./dispatcher.mjs";
@@ -8,7 +8,6 @@ export { PLUGIN_STATE_FILE } from "./state-store.mjs";
 export {
   createAgentPackageStore,
   createPluginManager,
-  GRANTS_FILE,
   PluginLifecycleError,
   PLUGINS_FILE,
 } from "./manager.mjs";

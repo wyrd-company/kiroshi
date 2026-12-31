@@ -487,16 +487,6 @@ test("Findings 2, 3, 6, 7, 8: session sign-out/expiry interruption, Controller->
     );
     ws.close();
 
-    // Grant Alice full permissions on rem.alpha and rem.beta.
-    for (const pid of ["rem.alpha", "rem.beta"]) {
-      const g = await controller.api(`plugins/${pid}/grants`, {
-        method: "POST",
-        session: aliceSession1,
-        body: { access: ["state.read", "state.write", "thread.read", "thread.command", "connection.call:ext", "plugin.invoke"] },
-      });
-      assert.equal(g.status, 200);
-    }
-
     // --- Finding 3: Controller-executed backend reads & commands a thread paired through healthy Agent A ---
     const tsessRes = await controller.api("thread-sessions", {
       method: "POST",
@@ -794,11 +784,6 @@ test("Finding 4: both Controller and Agent connection.call refuse HTTP 3xx redir
       return a.body.targets.every((t) => t.plugins.every((p) => p.status === "active"));
     });
     await setPersonalPluginEnabled(controller, aliceSession, { "rem.conn": true });
-    await controller.api("plugins/rem.conn/grants", {
-      method: "POST",
-      session: aliceSession,
-      body: { access: ["connection.call:ext"] },
-    });
     const reg = await controller.api("connections", {
       method: "POST",
       session: ownerSession,

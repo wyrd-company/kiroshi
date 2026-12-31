@@ -106,14 +106,12 @@ export const installed: ControllerModel = {
 };
 
 
-const allGrants = { "example.notes": ["state.read"], "example.probe": ["thread.read"] };
 
 export const ana: PersonCallerModel = {
   kind: "user",
   userId: "ana",
   authentication: "ok",
   enabled: ["example.notes", "example.probe"],
-  grants: allGrants,
   pairings: pairings.filter((pairing) => pairing.userId === "ana"),
 };
 

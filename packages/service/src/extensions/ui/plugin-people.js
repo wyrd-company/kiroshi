@@ -1,12 +1,12 @@
 // The owner's choices for who uses a plugin, and each person's progress with the saved requirement.
 import { box, choice, h, tone } from "./dom.js";
 import { hintOf } from "./setting-controls.js";
-import { accessText, counted, listed } from "./words.js";
+import { counted, listed } from "./words.js";
 
 export const USES = {
-  on: ["On for everyone", "It starts working for each person once they allow it. They can turn it off."],
+  on: ["On by default", "Everyone starts with it on and can turn it off."],
   required: ["Required", "Nobody can turn it off. People are asked to set it up when they open T3 Code."],
-  off: ["People turn it on", "It shows in everyone's list, turned off."],
+  off: ["Optional", "It stays off until a person turns it on."],
 };
 
 export function useChoices(chosen, change) {
@@ -135,7 +135,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
       return;
     }
     const askedFor = required(draft).settings;
-    const asked = people.filter(({ unset, missing }) => missing.access.length > 0 || askedFor.some((key) => unset.includes(key))).length;
+    const asked = people.filter(({ unset }) => askedFor.some((key) => unset.includes(key))).length;
     const total = people.length;
     if (asked === 0) status.textContent = "Everyone already has what they need.";
     else if (total === 1) status.textContent = "1 person will be asked to set it up.";
@@ -151,12 +151,11 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
       let state;
       if (waiting) state = finished ? tone("success", "Finished") : tone("warning", "Needs setup");
       else if (!enabled) state = tone("neutral", "Turned off");
-      else state = missing.access.length > 0 ? tone("warning", "Hasn't allowed it yet") : tone("success", "Using it");
+      else state = tone("success", "Using it");
       return h("tr", {},
         h("td", {}, name, user.userId === configuration().user.userId && " (you)", user.email && user.email !== name && h("span", { class: "muted" }, user.email)),
         h("td", {}, state,
           waiting && missing.settings.length > 0 && h("span", { class: "muted" }, `Still needs to fill in ${listed(missing.settings.map(titleOf))}.`),
-          (waiting || enabled) && missing.access.length > 0 && h("span", { class: "muted" }, `Still needs to allow ${listed(missing.access.map((access) => accessText(access, pluginId)))}.`),
         ),
       );
     };

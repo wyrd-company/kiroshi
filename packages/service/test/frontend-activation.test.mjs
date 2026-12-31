@@ -6,7 +6,7 @@
 //   five UI extension points (`sidebar-widget`, `sidebar-page`, `thread-details-widget`,
 //   `right-panel-tab`, `thread-field`) calling live authenticated Kiroshi operations
 // - Two concurrent users (Alice & Bob) with live WebSocket availability updates, personal settings
-//   isolation, hiding a widget while leaving authorized operations available, grant revocation,
+//   isolation, hiding a widget while leaving authorized operations available, trust revocation,
 //   runtime failure containment, policy withdrawal, trust revocation, sign-out, and Controller
 //   restart + session restore.
 import assert from "node:assert/strict";
@@ -587,13 +587,9 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
     { label: "agent-a reconciles example.probe" },
   );
 
-  // Enable both plugins and grant required + optional access for Alice and Bob.
+  // Enable both plugins for Alice and Bob.
   await setPersonalPluginEnabled(controller, aliceAuth.session, { "example.notes": true, "example.probe": true });
   await setPersonalPluginEnabled(controller, bobAuth.session, { "example.notes": true, "example.probe": true });
-  for (const session of [aliceAuth.session, bobAuth.session]) {
-    assert.equal((await controller.api("plugins/example.notes/grants", { method: "POST", session, body: { access: ["state.read", "state.write"] } })).status, 200);
-    assert.equal((await controller.api("plugins/example.probe/grants", { method: "POST", session, body: { access: ["state.read"] } })).status, 200);
-  }
 
   // Verify backend files, undeclared helpers (server-helpers.mjs), package.json, and traversal paths are NEVER served!
   for (const forbidden of [
@@ -755,22 +751,6 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
   });
   assert.equal(aliceStillWorks.result.value, "alice-secret-note");
 
-  // 8. Grant revocation: revoke Bob's `state.read` grant on Wasm `example.probe` -> Bob suspends immediately with `grant-revoked`!
-  assert.equal(
-    (await controller.api("plugins/example.probe/grants", { method: "DELETE", session: bobAuth.session, body: { access: ["state.read"] } })).status,
-    200,
-  );
-  await waitFor(
-    () => bobHarness.activation.suspensionReason("example.probe") === "grant-revoked",
-    { label: "Bob receives live grant-revoked via WebSocket" },
-  );
-  assert.equal(bobHarness.getRegistry().find("thread-details-widget", "example.probe", "probe-details"), undefined);
-  assert.ok(
-    bobHarness.activation.getState().suspendedContributions.some(
-      (item) => item.qualifiedId === "example.probe/probe-details" && item.reason === "grant-revoked",
-    ),
-    "Bob's host retains display metadata for grant-revoked Wasm widget",
-  );
   // Alice's Wasm plugin on Agent A stays active and callable!
   assert.equal(aliceHarness.activation.suspensionReason("example.probe"), null);
   const aliceWasmReply = await aliceHarness.activation.callOperation("example.probe", "example.probe/v1/echo", {
@@ -883,7 +863,7 @@ test("Slice 4 end-to-end: signed-out zero extensions, JS+Wasm 5-point live activ
   assert.equal((await fetchAsset(controller.origin, "/plugins/managed/example.notes/1.0.0/frontend.mjs", watch.identity)).status, 404);
 });
 
-test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgrade and an approved permission push live invalidation, mid-import revocation reconciles on subscribed, and required dependency suspension propagates", async (t) => {
+test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgrade and trust revocation push live invalidation, mid-import revocation reconciles on subscribed, and required dependency suspension propagates", async (t) => {
   const scratch = makeScratch();
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -959,12 +939,10 @@ test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgr
   );
   await installLocalPlugin(controller, aliceAuth.session, childDir);
 
-  // Bind both to Controller, enable both, and grant `state.read`.
+  // Bind both to Controller, enable both.
   assert.equal((await applyOwnerChange(controller, aliceAuth.session, { kind: "policy.put", policy: "team", plugins: ["example.notes", "example.child"] })).status, 200);
   assert.equal((await applyOwnerChange(controller, aliceAuth.session, { kind: "binding.create", policy: "team", selector: { kind: "controller" } })).status, 200);
   await setPersonalPluginEnabled(controller, aliceAuth.session, { "example.notes": true, "example.child": true });
-  assert.equal((await controller.api("plugins/example.notes/grants", { method: "POST", session: aliceAuth.session, body: { access: ["state.read"] } })).status, 200);
-  assert.equal((await controller.api("plugins/example.child/grants", { method: "POST", session: aliceAuth.session, body: { access: ["state.read"] } })).status, 200);
 
   // Finding 2: After binding, `/plugins/managed/...` serves the verified tarball bytes, NEVER the `--plugin-bundles` shadow file!
   const boundManaged = await fetchAsset(controller.origin, "/plugins/managed/example.notes/1.0.0/frontend.mjs", watch.identity);
@@ -1010,7 +988,7 @@ test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgr
     { label: "both example.notes and example.child restore when dependency returns" },
   );
 
-  // Finding 4: Upgrade `example.notes` 1.0.0 -> 1.1.0 (preserving same Controller target, requiring additional `state.write` grant) -> live WS suspends old UI!
+  // The update adds state.write.
   const notesV11Dir = writePluginPackage(
     join(scratch, "pkg-notes-js-110"),
     {
@@ -1061,31 +1039,20 @@ test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgr
       : trustAttempt;
   assert.equal(trustConfirmed.status, 201);
 
-  // Without manual refresh, Alice's WS receives pin-change invalidation and suspends old 1.0.0 UI because 1.1.0 requires `state.write`!
-  await waitFor(
-    () =>
-      alice.activation.suspensionReason("example.notes") === "grant-revoked" &&
-      alice.activation.suspensionReason("example.child") === "grant-revoked",
-    { label: "pin upgrade to 1.1.0 requiring additional grant suspends old UI live via WebSocket" },
-  );
-  assert.equal(alice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget"), undefined);
-
-  // There is no way back to 1.0.0. Approving the added permission restores the UI live, without manual refresh.
   const back = await controller.api("plugins/pin", {
     method: "POST",
     session: aliceAuth.session,
     body: { pluginId: "example.notes", version: "1.0.0" },
   });
   assert.deepEqual([back.status, back.body.error.reason, back.body.error.names], [409, "incompatible_upgrade", ["example.notes@1.1.0"]]);
-  assert.equal((await controller.api("plugins/example.notes/grants", { method: "POST", session: aliceAuth.session, body: { access: ["state.write"] } })).status, 200);
   await waitFor(
     () =>
-      alice.activation.suspensionReason("example.notes") === null &&
+      alice.activation.getState().activePlugins.some(({ pluginId, version }) => pluginId === "example.notes" && version === "1.1.0") &&
       alice.getRegistry().find("sidebar-widget", "example.notes", "notes-widget") !== undefined,
-    { label: "the approved permission restores the UI live via WebSocket" },
+    { label: "the new pin activates without another approval" },
   );
 
-  // Finding 5: Revoking `state.read` mid-import BEFORE `subscribed` reconciles automatically once `subscribed` arrives!
+  // Finding 5: Revoking trust mid-import BEFORE `subscribed` reconciles automatically once `subscribed` arrives!
   let releaseImport = null;
   let midImportTriggered = false;
   let midImportRegistry = fe.createRegistry([]);
@@ -1125,9 +1092,9 @@ test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgr
   await midImportActivation.start();
   const activating = midImportActivation.setSession(aliceAuth.session);
   await waitFor(() => releaseImport !== null, { label: "initial loadModule paused mid-import" });
-  // Revoke `state.read` BEFORE loadModule resolves and BEFORE WebSocket subscribes!
+  // Revoke trust BEFORE loadModule resolves and BEFORE WebSocket subscribes!
   assert.equal(
-    (await controller.api("plugins/example.notes/grants", { method: "DELETE", session: aliceAuth.session, body: { access: ["state.read"] } })).status,
+    (await controller.api("plugins/example.notes/revoke-trust", { method: "POST", session: aliceAuth.session, body: {} })).status,
     200,
   );
   releaseImport();
@@ -1139,6 +1106,6 @@ test("Round 1 regressions: --plugin-bundles cannot shadow managed path, pin upgr
       midImportActivation.getState().eventsConnected &&
       midImportActivation.suspensionReason("example.notes") === "grant-revoked" &&
       midImportRegistry.find("sidebar-widget", "example.notes", "mid-widget") === undefined,
-    { label: "mid-import grant revocation reconciled automatically on subscribed" },
+    { label: "mid-import trust revocation reconciled automatically on subscribed" },
   );
 });

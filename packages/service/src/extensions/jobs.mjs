@@ -26,7 +26,6 @@ import {
   API_VERSION,
   assignedPlugins,
   decideCall,
-  hasHostOperationAccess,
   idKey,
   isApiValue,
   isOpen,
@@ -469,12 +468,6 @@ export function createJobScheduler({
     const installed = plugins.getInstalledPlugin(decision.plugin.pluginId);
     if (!installed || installed.version !== decision.plugin.version || installed.pinned.trust.revokedAt !== null) {
       return { ok: false, event: { kind: "unavailable", reason: "not_assigned", target } };
-    }
-    const manifest = installed.pinned.manifest;
-    const required = [...new Set([...manifest.access.required, ...decision.operation.access])];
-    const granted = effectiveUserId === undefined ? required : plugins.getUserGrants(effectiveUserId, decision.plugin.pluginId).granted;
-    if (!required.every((req) => hasHostOperationAccess(req, granted))) {
-      return { ok: false, event: { kind: "denied", reason: "grant_missing" } };
     }
     return { ok: true, userId: effectiveUserId, input: effectiveInput };
   }

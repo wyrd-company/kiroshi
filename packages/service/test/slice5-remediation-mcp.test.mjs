@@ -314,7 +314,6 @@ export function resume(outcome) {
 
     for (const session of [anaSession, benSession]) {
       await setPersonalPluginEnabled(controller, session, { "example.r1": true });
-      assert.equal((await controller.api("plugins/example.r1/grants", { method: "POST", session, body: { access: ["state.read", "state.write", "thread.read", "connection.call:cancel-dep"] } })).status, 200);
     }
 
     // Finding 10: delayed approval honors displayed absolute `proposedExpiresAt` and rejects elapsed proposals!
@@ -569,7 +568,6 @@ test("Finding 8 (P1): shipped kiroshi-service mcp-adapter CLI subprocess perform
       return assign.body.targets.find((t) => t.target.kind === "agent" && t.target.agentId === agentA.agentId)?.plugins.some((p) => p.pluginId === "example.clitool" && p.status === "active");
     }, { label: "example.clitool active" });
     await setPersonalPluginEnabled(controller, anaSession, { "example.clitool": true });
-    assert.equal((await controller.api("plugins/example.clitool/grants", { method: "POST", session: anaSession, body: { access: ["thread.read"] } })).status, 200);
 
     // 1. Register adapter on Controller and store its `kadapter_` credential into a fresh 0600 keychain via CLI stdin (never argv!).
     const reg = await controller.api("adapters", { method: "POST", session: anaSession, body: { name: "cli-codex", environmentId: "env-a" } });

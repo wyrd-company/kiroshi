@@ -172,7 +172,7 @@ export interface EffectivePluginConfiguration {
   readonly enabled: boolean;
   readonly settings: Readonly<Record<string, unknown>>;
   readonly provenance: PluginProvenance;
-  /** Permission grants are managed separately from configuration; enabling a plugin never changes them. */
+  /** Empty for compatibility with earlier readers. */
   readonly grants: readonly AccessName[];
   /** Target assignments are managed separately through policies and bindings; enabling a plugin never assigns it. */
   readonly assignedTargets: readonly string[];
@@ -1339,8 +1339,6 @@ export interface ResolveEffectiveInput {
   readonly manifestSchemas?: ConfigurationSchemas;
   readonly base: BaseConfigurationRevision;
   readonly personal: PersonalConfigurationState;
-  /** Caller's current permission grants (read-only; configuration never modifies them). */
-  readonly grantsByPlugin?: Readonly<Record<string, readonly AccessName[]>>;
   /** Caller's current assigned targets per plugin (read-only; configuration never assigns plugins). */
   readonly assignedTargetsByPlugin?: Readonly<Record<string, readonly string[]>>;
   /** How values are matched with patterns. A Controller gives one that stops after a while. */
@@ -1361,7 +1359,6 @@ function evaluateLayers({
   base,
   personal,
   manifestSchemas = {},
-  grantsByPlugin = {},
   assignedTargetsByPlugin = {},
   matchPatterns,
 }: ResolveEffectiveInput): LayerEvaluation | readonly ConfigurationConflict[] {
@@ -1485,7 +1482,7 @@ function evaluateLayers({
         enabled: state.enabledSource,
         settings: state.settingSources,
       },
-      grants: [...(own(grantsByPlugin, pluginId) ? grantsByPlugin[pluginId]! : [])],
+      grants: [],
       assignedTargets: [...(own(assignedTargetsByPlugin, pluginId) ? assignedTargetsByPlugin[pluginId]! : [])],
     };
   }

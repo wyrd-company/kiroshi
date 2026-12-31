@@ -120,12 +120,11 @@ export function createOperationDispatcher({
 
   const buildCallerModel = (caller) => {
     const userId = caller.userId;
-    // A thread and the team act without a person, so nothing that a person enabled, allowed or paired counts.
+    // A thread and the team act without a person, so nothing that a person enabled or paired counts.
     if (userId === undefined) {
-      return { kind: caller.kind, authentication: "ok", enabled: [], grants: {}, pairings: [], ...(caller.thread ? { thread: caller.thread } : {}) };
+      return { kind: caller.kind, authentication: "ok", enabled: [], pairings: [], ...(caller.thread ? { thread: caller.thread } : {}) };
     }
     const enabled = caller.enabled ?? getUserEnabled(userId, caller.baseRevision);
-    const grants = pluginManager.getUserGrantMap(userId);
     const userPairings = pairings.contractPairingsForUser(userId);
     return {
       kind: caller.kind ?? "user",
@@ -133,7 +132,6 @@ export function createOperationDispatcher({
       ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
       authentication: caller.authentication ?? "ok",
       enabled,
-      grants,
       pairings: userPairings,
       ...(caller.thread ? { thread: caller.thread } : {}),
       ...(caller.tools ? { tools: caller.tools } : {}),
@@ -153,20 +151,6 @@ export function createOperationDispatcher({
 
   // Subscribe to all revocation sources so active invocations on BOTH Controller and Agents stop
   // immediately — even while blocked inside an async host operation handler.
-  const unsubAccess = pluginManager.onAccessRevoked?.((userId, pluginId) => {
-    const currentGrants = pluginManager.getUserGrants(userId, pluginId).granted;
-    for (const entry of activeByInvocation.values()) {
-      if (entry.userId !== userId || entry.pluginId !== pluginId) continue;
-      for (const step of entry.nestedSteps) step.isNamed &&= currentGrants.includes(step.access);
-    }
-    interruptMatching((entry) => {
-      if (entry.userId !== userId || entry.pluginId !== pluginId) return false;
-      const missingRequired = !entry.requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants));
-      const missingInFlight = entry.inFlightHostAccess !== null && !hasHostOperationAccess(entry.inFlightHostAccess, currentGrants);
-      return missingRequired || missingInFlight;
-    }, "access_revoked");
-  });
-
   const unsubTrust = pluginManager.onTrustRevoked?.((pluginId, version) => {
     interruptMatching((entry) => entry.pluginId === pluginId && (version === undefined || entry.version === version), "access_revoked");
   });
@@ -363,7 +347,7 @@ export function createOperationDispatcher({
 
       const state = agents.getControllerModel(callerModel.userId);
       // For a nested call originated by an already-approved tool session, tool approval gated the
-      // original call; evaluate steps 4-8 with the original user's enablement, grants, pairings,
+      // original call; evaluate steps 4-8 with the original user's enablement, pairings,
       // and verified parent thread context so authorized non-tool operations are permitted while
       // wrong servers still fail with `target_conflict`.
       const decisionCaller = nestedFromApprovedTool
@@ -408,25 +392,10 @@ export function createOperationDispatcher({
 
       const manifest = installed.pinned.manifest;
       const isPersons = callerModel.userId !== undefined;
-      const declaredAccess = [...manifest.access.required, ...manifest.access.optional];
-      /** What the plugin may do in this call: what it declares, and of that what the person allowed when there is one. */
-      const allowedAccess = () => (isPersons ? pluginManager.getUserGrants(callerModel.userId, plugin.pluginId).granted : declaredAccess);
       if (!manifest.backend) {
         return {
           outcome: "error",
           error: { code: "unknown_operation", message: "Plugin declares no backend runtime." },
-          effects: [],
-          progress: "not_started",
-        };
-      }
-
-      // Enforce package-level `kiroshi.access.required` alongside operation-level `access`.
-      const requiredAccess = [...new Set([...manifest.access.required, ...operation.access])];
-      const initialAccess = allowedAccess();
-      if (!requiredAccess.every((req) => hasHostOperationAccess(req, initialAccess))) {
-        return {
-          outcome: "error",
-          error: { code: "denied", reason: "grant_missing", message: "Your grants do not cover this plugin's required access." },
           effects: [],
           progress: "not_started",
         };
@@ -439,16 +408,10 @@ export function createOperationDispatcher({
         place: target.kind === "agent" || parentBegun?.place === "server" ? "server" : "controller",
         hasPerson: isPersons,
       };
-      /**
-       * The same for a call that this plugin makes to another. A person began it only when this plugin asked
-       * for that one by its name and they allow it as the call begins, until they take that back. What they
-       * allow later counts for the calls that begin after it.
-       */
+      // Only a declaration naming the other plugin carries the person's identity through a nested call.
       const begunBefore = (nestedOperation) => {
-        const access = `plugin.invoke:${parseOperationName(nestedOperation)?.pluginId}`;
-        const step = { access, isNamed: declaredAccess.includes(access) && allowedAccess().includes(access) };
-        entry.nestedSteps.push(step);
-        return { origin: () => (begun.origin() !== "person" || step.isNamed ? begun.origin() : null), place: begun.place };
+        const named = manifest.uses.includes(`plugin.invoke:${parseOperationName(nestedOperation)?.pluginId}`);
+        return { origin: () => (begun.origin() !== "person" || named ? begun.origin() : null), place: begun.place };
       };
       const effectiveMs = Math.min(Math.max(1, request.deadlineMs ?? defaultDeadlineMs), maxDeadlineMs);
       const deadlineAt = explicitDeadlineAt !== null ? Math.min(explicitDeadlineAt, clock() + effectiveMs) : clock() + effectiveMs;
@@ -471,9 +434,6 @@ export function createOperationDispatcher({
         version: invocationVersion,
         target,
         thread: verifiedThread ?? null,
-        requiredAccess,
-        inFlightHostAccess: null,
-        nestedSteps: [], // the calls to other plugins, and whether the person allows each by the plugin's name
         callerSessionId: callerModel.sessionId ?? null,
         callerSessionKey: originSessionKey,
         threadSessionId: originThreadSessionId,
@@ -526,10 +486,6 @@ export function createOperationDispatcher({
         if (isPersons && !getUserEnabled(callerModel.userId, caller.baseRevision).includes(plugin.pluginId)) {
           return { ok: false, reason: "access_revoked" };
         }
-        const currentGrants = allowedAccess();
-        if (!requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants))) {
-          return { ok: false, reason: "access_revoked" };
-        }
         const latestModel = agents.getControllerModel(callerModel.userId);
         let targetAgent;
         if (target.kind === "agent") {
@@ -550,34 +506,15 @@ export function createOperationDispatcher({
         if (manifest.backend.runtime === "javascript" && !reachConfirmed(latestModel, target, targetReach)) {
           return { ok: false, reason: "access_revoked" };
         }
-        return { ok: true, currentGrants };
+        return { ok: true };
       };
 
       const recheckAccess = async (stage, details) => {
         const baseCheck = recheckInvocationAuthority();
         if (!baseCheck.ok) return baseCheck;
-        const { currentGrants } = baseCheck;
         if (stage === "host_operation") {
-          const reqCheck = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
-          if (!reqCheck.ok) {
-            entry.inFlightHostAccess = null;
-            return { ok: true };
-          }
-          if (!hasHostOperationAccess(reqCheck.requiredAccess, declaredAccess)) {
-            return { ok: false, reason: "access_revoked" };
-          }
-          if (!hasHostOperationAccess(reqCheck.requiredAccess, currentGrants)) {
-            return { ok: false, reason: "access_revoked" };
-          }
-          entry.inFlightHostAccess = reqCheck.requiredAccess;
-        } else if (stage === "resume") {
-          const outstanding = entry.inFlightHostAccess;
-          entry.inFlightHostAccess = null;
-          if (outstanding !== null) {
-            if (!hasHostOperationAccess(outstanding, declaredAccess) || !hasHostOperationAccess(outstanding, currentGrants)) {
-              return { ok: false, reason: "access_revoked" };
-            }
-          }
+          const check = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
+          if (check.ok && !hasHostOperationAccess(check.requiredAccess, manifest.uses)) return { ok: false, reason: "access_revoked" };
         }
         return { ok: true };
       };
@@ -731,7 +668,6 @@ export function createOperationDispatcher({
         clearTimeout(deadlineTimer);
         sessionExpiryHandle?.cancel();
         if (signal) signal.removeEventListener("abort", onExternalAbort);
-        entry.inFlightHostAccess = null;
         activeByInvocation.delete(invocationId);
         if (callKey) activeByCallKey.delete(callKey);
       }
@@ -849,7 +785,6 @@ export function createOperationDispatcher({
 
     /** Closes all subscriptions and interrupts any remaining active invocations. */
     close() {
-      unsubAccess?.();
       unsubTrust?.();
       unsubSession?.();
       unsubPairing?.();

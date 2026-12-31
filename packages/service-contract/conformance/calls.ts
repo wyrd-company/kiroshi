@@ -36,9 +36,9 @@ const invalid = (reason: string) => ({ outcome: "error", error: { code: "invalid
 export const threadSession: PersonCallerModel = { ...ana, kind: "thread-session", sessionId: "tsession-1", thread: { environmentId: "env-a", threadId: "thread-1" }, tools: [{ pluginId: "example.probe", tool: "inspect" }] };
 
 /** A coding agent's call from thread-1 on env-a. Nobody enabled, allowed or paired anything for it. */
-export const agentCall: CallerModel = { kind: "agent", thread: { environmentId: "env-a", threadId: "thread-1" }, authentication: "ok", enabled: [], grants: {}, pairings: [] };
+export const agentCall: CallerModel = { kind: "agent", thread: { environmentId: "env-a", threadId: "thread-1" }, authentication: "ok", enabled: [], pairings: [] };
 /** A shared job, which the team owns. */
-export const teamJob: CallerModel = { kind: "job", authentication: "ok", enabled: [], grants: {}, pairings: [] };
+export const teamJob: CallerModel = { kind: "job", authentication: "ok", enabled: [], pairings: [] };
 
 /** `bound` with `example.probe`'s inspect operation registered as the tool `inspect-tool`, or with no tool at all. */
 const retooled = (tool: { readonly name: string; readonly target: "controller" | "thread-server" } | undefined): ControllerModel => ({
@@ -181,7 +181,6 @@ export const callCases: readonly CallCase[] = [
     request: bare(probe({ kind: "thread-server" })),
     expect: invalid("target_conflict"),
   },
-  { name: "a caller whose grant was revoked is denied", state: bound, caller: { ...ben, grants: { "example.notes": ["state.read"] } }, request: probe({ kind: "server", environmentId: "env-b" }, { thread: { environmentId: "env-b", threadId: "thread-9" } }), expect: denied("grant_missing") },
   { name: "Ben has no pairing with env-a, so his call there is denied", state: bound, caller: ben, request: bare(probe({ kind: "server", environmentId: "env-a" })), expect: denied("no_pairing") },
   {
     name: "a pairing the Controller holds does not serve an Agent target",
@@ -272,5 +271,5 @@ export const callCases: readonly CallCase[] = [
 
   // Input, after access.
   { name: "input that fails the operation's schema is invalid", state: bound, caller: ana, request: notes({ kind: "controller" }, { input: { topic: 7 } }), inputValid: false, expect: invalid("input_schema") },
-  { name: "an unauthorized caller learns nothing about the input", state: bound, caller: { ...ana, grants: {} }, request: notes({ kind: "controller" }, { input: { topic: 7 } }), inputValid: false, expect: denied("grant_missing") },
+  { name: "an unauthorized caller learns nothing about the input", state: bound, caller: { ...ana, enabled: [] }, request: notes({ kind: "controller" }, { input: { topic: 7 } }), inputValid: false, expect: denied("plugin_disabled") },
 ];

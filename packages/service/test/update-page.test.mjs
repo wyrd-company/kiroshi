@@ -29,7 +29,6 @@ test("an owner sees on the start page that an update is there, reads what it cha
   const setup = await withPlugin(t, { manifest: { configuration, access: { required: ["config.read"], optional: ["state.write"] } } });
   const { here, controller, owner } = setup;
   const member = await here.session(controller, "member-1", "Ben");
-  await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: member, body: { access: ["config.read"] } });
   const directory = writePlugin(here.scratch, "1.1.0", {
     manifest: {
       access: { required: ["config.read", "state.read"], optional: ["thread.read"] },
@@ -54,8 +53,7 @@ test("an owner sees on the start page that an update is there, reads what it cha
   await window.says("1.1.0Newest", "1.0.0Installed");
   await window.follow("Review update");
   await window.says("Update Link Titles to 1.1.0", "You have 1.0.0.", "Built from github.com/example/links", "1.1.0, yesterday", "Closed issues are struck through.");
-  await window.says("New: Read what it saved for you", "New, only if they also allow it: Read the thread you use it in", "Each person can fill in: Your handle", "No longer: Save data for you");
-  await window.says("Updating allows it for you. 1 other person is asked to allow it, and Link Titles waits for each of them until then.");
+  await window.says("New: Read what it saved for you", "New: Read the thread you use it in", "Each person can fill in: Your handle", "No longer: Save data for you");
   await window.says("More than before", "1.0.0 had no part in T3 Code.", "On the Kiroshi Controller's machine, its code can read everything", "In T3 Code, it can do everything that T3 Code's own window can do.");
   await window.says("You cannot go back to 1.0.0 afterwards.");
   assert.doesNotMatch(window.text(), /The first version/u, "what is installed already is not new");
@@ -73,7 +71,7 @@ test("an owner sees on the start page that an update is there, reads what it cha
   assert.equal(window.sent.filter(({ path }) => path === "plugins/update").length, 1);
   assert.equal(location.pathname, `/controller/plugins/${PLUGIN}`);
   assert.deepEqual([lastUpdate(window).places, lastUpdate(window).base], [undefined, undefined], "nothing else changes");
-  assert.deepEqual((await records(controller, owner)).pins, [[PLUGIN, "1.1.0", ["config.read", "state.read"]]]);
+  assert.deepEqual((await records(controller, owner)).pins, [[PLUGIN, "1.1.0", ["config.read", "state.read", "thread.read"]]]);
   await window.go("/controller");
   assert.doesNotMatch(window.text(), /update/iu);
 

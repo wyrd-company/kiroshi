@@ -148,7 +148,6 @@ test("Finding 3 (P1) & Finding 4 (P1): default-startup Controller runs jobs auto
     await applyOwnerChange(controller, anaSession, { kind: "policy.put", policy: "auto", plugins: ["example.r1jobs"] });
     await applyOwnerChange(controller, anaSession, { kind: "binding.create", policy: "auto", selector: { kind: "controller" } });
     await setPersonalPluginEnabled(controller, anaSession, { "example.r1jobs": true });
-    assert.equal((await controller.api("plugins/example.r1jobs/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "state.write"] } })).status, 200);
 
     // Enable a 1-second job and DO NOT call tick() — default timer must run it automatically!
     const enabled = await controller.api("jobs", {
@@ -232,7 +231,6 @@ test("Findings 1 (P0), 6, 7, 15, 16: a shared job belongs to the team, disable/r
 
     for (const session of [anaSession, benSession]) {
       await setPersonalPluginEnabled(controller, session, { "example.r1jobs": true });
-      assert.equal((await controller.api("plugins/example.r1jobs/grants", { method: "POST", session, body: { access: ["state.read", "state.write"] } })).status, 200);
     }
 
     // Finding 15: out-of-range `startAt` is rejected BEFORE saving, leaving the store clean and restartable!

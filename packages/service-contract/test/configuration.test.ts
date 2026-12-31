@@ -1,7 +1,7 @@
 // Verifies the layered configuration JSON Schema 2020-12 contract and pure rules: explicit
 // enablement, ordered layering, inheritance, whole-value replacement, field provenance, timing,
 // combined per-user validation, invalid revision rollback, visible conflict details, two-user
-// isolation, and separation from permission grants and target placement.
+// isolation, and separation from target placement.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -470,7 +470,7 @@ describe("layered configuration schema and rules", () => {
     assert.equal(oldSessionNoSnapshot.effective.baseRevision, 0);
   });
 
-  it("proves two-user isolation and that enabling a plugin never grants permission or assigns it to a target", () => {
+  it("proves two-user isolation and that enabling a plugin never assigns it to a target", () => {
     const v1 = publishBaseRevision({
       current: emptyBaseRevision(),
       request: {
@@ -503,7 +503,7 @@ describe("layered configuration schema and rules", () => {
     assert.equal(anaEffective.outcome, "valid");
     assert.equal(benEffective.outcome, "valid");
 
-    // Enabling never adds grants or target assignments.
+    // Legacy grants stay empty.
     assert.deepEqual(benEffective.effective.plugins["example.probe"]!.grants, []);
     assert.deepEqual(benEffective.effective.plugins["example.probe"]!.assignedTargets, []);
     assert.deepEqual(benEffective.effective.plugins["example.notes"]!.grants, []);
@@ -578,7 +578,6 @@ describe("layered configuration schema and rules", () => {
       userId: "user-ana",
       authentication: "ok",
       enabled: enabledPluginIds(anaEffective.effective),
-      grants: {},
       pairings: [],
     };
     const benCaller: CallerModel = {
@@ -586,7 +585,6 @@ describe("layered configuration schema and rules", () => {
       userId: "user-ben",
       authentication: "ok",
       enabled: enabledPluginIds(benEffective.effective),
-      grants: {},
       pairings: [],
     };
 
@@ -601,23 +599,10 @@ describe("layered configuration schema and rules", () => {
     assert.equal(anaCall.error.code, "denied");
     assert.equal("reason" in anaCall.error ? anaCall.error.reason : undefined, "plugin_disabled");
 
-    // Ben enabled example.probe, but has NO grants -> denied(grant_missing)! Enabling never grants permission!
-    const benProbeNoGrant = decideCall(
-      controllerModel,
-      benCaller,
-      { callId: "call-ben-1", operation: "example.probe/v1/inspect", target: { kind: "controller" }, input: {} },
-      { apiVersion: "1.0" },
-    );
-    assert.equal(benProbeNoGrant.outcome, "error");
-    assert.equal(benProbeNoGrant.error.code, "denied");
-    assert.equal("reason" in benProbeNoGrant.error ? benProbeNoGrant.error.reason : undefined, "grant_missing");
-
-    // Ben STILL has example.notes enabled (unaffected by Ana disabling it), and even if Ben had grants,
-    // enabling never assigned the plugin to a target -> unavailable(not_assigned).
-    const benWithGrant: CallerModel = { ...benCaller, grants: { "example.notes": ["thread.read"] } };
+    // Enabling a plugin does not assign it to a target.
     const benNotesUnassigned = decideCall(
       controllerModel,
-      benWithGrant,
+      benCaller,
       { callId: "call-ben-2", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} },
       { apiVersion: "1.0" },
     );

@@ -1,4 +1,4 @@
-// Unified backend invocation bridge connecting approved installed packages, user permission grants,
+// Unified backend invocation bridge connecting approved installed packages,
 // target placement/exposure holds (JS exposure hold leaves Wasm unaffected), declared host-operation
 // enforcement, default revocation interruption, and the disposable worker host for both JavaScript
 // and WebAssembly backends.
@@ -29,11 +29,11 @@ function validateSchema(schema, value) {
  * Creates a unified plugin execution runner over `pluginManager` and `workerHost`.
  *
  * - Evaluates every new call through `service-contract`'s `decideCall` (version, auth, target,
- *   enabled, user grants, pairing, thread context, assignment, compatibility, JS exposure hold,
- *   readiness, input schema) and enforces package-level `kiroshi.access.required` grants.
+ *   enabled, pairing, thread context, assignment, compatibility, JS exposure hold,
+ *   readiness, input schema) and checks host operations against the manifest.
  * - Rejects nonlocal targets unless a `dispatchRemote` executor is configured (never silently runs
  *   an Agent-targeted operation locally on the Controller).
- * - Automatically subscribes to `pluginManager` grant & trust revocation events so matching active
+ * - Automatically subscribes to `pluginManager` trust revocation events so matching active
  *   invocations are interrupted immediately, even while an async host-operation handler is blocked.
  * - Rechecks live authority, withdrawal, and outstanding host-operation permissions against the
  *   invocation's own release so compatible re-pins let already-running invocations finish while
@@ -48,19 +48,7 @@ export function createPluginRunner({
   localEnvironmentId = null,
   dispatchRemote = null,
 }) {
-  const activeCalls = new Map(); // invocationId -> { invocationId, userId, pluginId, version, requiredAccess, inFlightHostAccess }
-
-  const unsubAccess = pluginManager.onAccessRevoked?.((userId, pluginId) => {
-    const currentGrants = pluginManager.getUserGrants(userId, pluginId).granted;
-    for (const call of [...activeCalls.values()]) {
-      if (call.userId !== userId || call.pluginId !== pluginId) continue;
-      const missingRequired = !call.requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants));
-      const missingInFlight = call.inFlightHostAccess !== null && !hasHostOperationAccess(call.inFlightHostAccess, currentGrants);
-      if (missingRequired || missingInFlight) {
-        workerHost.interrupt(call.invocationId, "access_revoked");
-      }
-    }
-  });
+  const activeCalls = new Map(); // invocationId -> { invocationId, userId, pluginId, version }
 
   const unsubTrust = pluginManager.onTrustRevoked?.((pluginId, version) => {
     for (const call of [...activeCalls.values()]) {
@@ -83,7 +71,6 @@ export function createPluginRunner({
 
   return {
     close() {
-      unsubAccess?.();
       unsubTrust?.();
     },
 
@@ -111,7 +98,6 @@ export function createPluginRunner({
       }
 
       const state = getControllerModel();
-      const grants = pluginManager.getUserGrantMap(caller.userId);
       const enabled = getUserEnabled(caller.userId);
       const callerModel = {
         kind: caller.kind ?? "user",
@@ -119,7 +105,6 @@ export function createPluginRunner({
         ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
         authentication: caller.authentication ?? "ok",
         enabled,
-        grants,
         pairings: caller.pairings ?? [],
         ...(caller.thread ? { thread: caller.thread } : {}),
         ...(caller.tools ? { tools: caller.tools } : {}),
@@ -162,23 +147,6 @@ export function createPluginRunner({
         };
       }
 
-      // Enforce package-level `kiroshi.access.required` in addition to operation-specific `access`,
-      // leaving `kiroshi.access.optional` checked on demand.
-      const requiredAccess = [...new Set([...manifest.access.required, ...operation.access])];
-      const initialGrants = pluginManager.getUserGrants(caller.userId, plugin.pluginId).granted;
-      if (!requiredAccess.every((req) => hasHostOperationAccess(req, initialGrants))) {
-        return {
-          outcome: "error",
-          error: {
-            code: "denied",
-            reason: "grant_missing",
-            message: "Your grants do not cover this plugin's required access.",
-          },
-          effects: [],
-          progress: "not_started",
-        };
-      }
-
       // Never run a nonlocal target locally on the Controller (or vice versa).
       if (!isLocalTarget(target)) {
         if (typeof dispatchRemote === "function") {
@@ -202,7 +170,6 @@ export function createPluginRunner({
         };
       }
 
-      const declaredAccess = [...manifest.access.required, ...manifest.access.optional];
       const backendLoc = resolveBackend
         ? resolveBackend(plugin.pluginId, plugin.version, target)
         : { packageDir: installed.releaseDir, modulePath: manifest.backend.module, runtime: manifest.backend.runtime };
@@ -227,8 +194,6 @@ export function createPluginRunner({
         userId: caller.userId,
         pluginId: plugin.pluginId,
         version: invocationVersion,
-        requiredAccess,
-        inFlightHostAccess: null,
       };
       activeCalls.set(invocationId, callState);
 
@@ -241,10 +206,6 @@ export function createPluginRunner({
         }
         const currentEnabled = getUserEnabled(caller.userId);
         if (!currentEnabled.includes(plugin.pluginId)) {
-          return { ok: false, reason: "access_revoked" };
-        }
-        const currentGrants = pluginManager.getUserGrants(caller.userId, plugin.pluginId).granted;
-        if (!requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants))) {
           return { ok: false, reason: "access_revoked" };
         }
         const latestModel = getControllerModel();
@@ -267,7 +228,7 @@ export function createPluginRunner({
         if (backendLoc.runtime === "javascript" && !reachConfirmed(latestModel, target, targetReach)) {
           return { ok: false, reason: "access_revoked" };
         }
-        return { ok: true, currentGrants };
+        return { ok: true };
       };
 
       try {
@@ -290,28 +251,9 @@ export function createPluginRunner({
           async recheckAccess(stage, details) {
             const baseCheck = recheckInvocationAuthority();
             if (!baseCheck.ok) return baseCheck;
-            const { currentGrants } = baseCheck;
             if (stage === "host_operation") {
-              const reqCheck = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
-              if (!reqCheck.ok) {
-                callState.inFlightHostAccess = null;
-                return { ok: true };
-              }
-              if (!hasHostOperationAccess(reqCheck.requiredAccess, declaredAccess)) {
-                return { ok: false, reason: "access_revoked" };
-              }
-              if (!hasHostOperationAccess(reqCheck.requiredAccess, currentGrants)) {
-                return { ok: false, reason: "access_revoked" };
-              }
-              callState.inFlightHostAccess = reqCheck.requiredAccess;
-            } else if (stage === "resume") {
-              const outstanding = callState.inFlightHostAccess;
-              callState.inFlightHostAccess = null;
-              if (outstanding !== null) {
-                if (!hasHostOperationAccess(outstanding, declaredAccess) || !hasHostOperationAccess(outstanding, currentGrants)) {
-                  return { ok: false, reason: "access_revoked" };
-                }
-              }
+              const check = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
+              if (check.ok && !hasHostOperationAccess(check.requiredAccess, manifest.uses)) return { ok: false, reason: "access_revoked" };
             }
             return { ok: true };
           },
@@ -337,7 +279,6 @@ export function createPluginRunner({
           },
         });
       } finally {
-        callState.inFlightHostAccess = null;
         activeCalls.delete(invocationId);
       }
     },

@@ -141,7 +141,7 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
     if (connection.pluginId !== undefined && connection.pluginId !== pluginId) return `${named} belongs to another plugin.`;
     if (!actionsOf(connection).includes(action)) return `Action \`${action}\` is not allowed on connection \`${connection.name}\`.`;
     if (connection.onlyPlugin !== undefined && connection.onlyPlugin !== pluginId) return `${named} serves only the plugin \`${connection.onlyPlugin}\`.`;
-    if ((signed || personOnly) && origin() === null) return `${named} has to know who began this call. Kiroshi says so only when each plugin on the way asked for the next one by its name, as \`plugin.invoke:<plugin ID>\`, and the person allowed it.`;
+    if ((signed || personOnly) && origin() === null) return `${named} has to know who began this call. Kiroshi says so only when each plugin on the way asked for the next one by its name, as \`plugin.invoke:<plugin ID>\`.`;
     if (signed && !hasPerson) return `${named} is told whose call each one is, and no person began this one.`;
     if (personOnly && origin() !== "person") return `${named} serves only calls that a person began.`;
     if (controllerOnly && place !== "controller") return `${named} serves only calls that run on the Controller all the way.`;
@@ -192,7 +192,7 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
       const read = await secrets.read("connections", conn.name, conn.credential).then((value) => ({ value }), (error) => ({ error }));
       // While OpenBao answered, an owner may have changed the address along with the credential.
       if (connections.get(input.connection) !== conn) return authorize(pluginId, input, begun);
-      // An update of the plugin may have changed what its connection serves, and the person what they allow.
+      // An update of the plugin may have changed what its connection serves.
       const since = unserved(conn, pluginId, input.action, begun);
       if (since !== undefined) return refusal(since);
       // The update may also have dropped the credential, and then neither it nor a failed read counts.

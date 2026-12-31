@@ -76,11 +76,6 @@ const PLACE_KIND_SET = new Set<string>(PLACE_KINDS);
 const HOST_OP_SET = new Set<string>(HOST_OPERATIONS);
 const LIFECYCLE_SET = new Set<string>(LIFECYCLE_SCRIPT_NAMES);
 
-export interface AccessDeclaration {
-  readonly required: readonly AccessName[];
-  readonly optional: readonly AccessName[];
-}
-
 /** The backend contract version from which a manifest can say where its plugin is meant to run. An Agent of an earlier one rejects the member. */
 const PLACES_CONTRACT_VERSION: ApiVersion = "1.3";
 
@@ -155,7 +150,7 @@ export interface ParsedPluginManifest {
   readonly pluginId: PluginId;
   readonly hostApi: VersionRange;
   readonly dependencies: Readonly<Record<PluginId, VersionRange>>;
-  readonly access: AccessDeclaration;
+  readonly uses: readonly AccessName[];
   readonly icon?: string;
   /** The plugin's own settings schema. A team base schema can only tighten it. */
   readonly configuration?: PluginConfigurationSchema;
@@ -199,13 +194,6 @@ export interface TrustRecord {
   readonly revokedBy: Identifier | null;
 }
 
-export interface UserGrantRecord {
-  readonly userId: Identifier;
-  readonly pluginId: PluginId;
-  readonly granted: readonly AccessName[];
-  readonly updatedAt: Timestamp;
-}
-
 export interface InstalledPackageState {
   readonly pluginId: PluginId;
   readonly version: PackageVersion;
@@ -222,8 +210,7 @@ export interface TrustChangeAssessment {
   readonly previousRuntime: BackendRuntime | null;
   readonly nextRuntime: BackendRuntime | null;
   readonly frontendChanged: boolean;
-  readonly addedRequiredAccess: readonly AccessName[];
-  readonly addedOptionalAccess: readonly AccessName[];
+  readonly addedUses: readonly AccessName[];
   readonly reasons: readonly string[];
 }
 
@@ -640,7 +627,7 @@ export function validatePluginManifest(
           const opAccess = parseAccessList(rawOp.access, `${prefix}.access`, issues);
           for (const access of opAccess) {
             if (!declaredAccess.has(access)) {
-              issues.push({ field: `${prefix}.access`, message: `Operation requires undeclared access \`${access}\`; add it to \`kiroshi.access\`.` });
+              issues.push({ field: `${prefix}.access`, message: `Operation requires undeclared access \`${access}\`; declare it in \`kiroshi.uses\`.` });
             }
           }
 
@@ -842,7 +829,7 @@ export function validatePluginManifest(
       pluginId,
       hostApi,
       dependencies,
-      access: { required: requiredAccess, optional: optionalAccess },
+      uses: [...declaredAccess],
       ...(typeof icon === "string" && { icon }),
       ...(configuration ? { configuration } : {}),
       ...(places ? { places } : {}),
@@ -957,10 +944,7 @@ export function assessTrustChange(previous: ParsedPluginManifest | null, next: P
   const nextRuntime = next.backend?.runtime ?? null;
   const runtimeChanged = previous !== null && previousRuntime !== nextRuntime;
   const frontendChanged = previous !== null && Boolean(previous.frontend) !== Boolean(next.frontend);
-  const prevReq = new Set(previous?.access.required ?? []);
-  const prevOpt = new Set(previous?.access.optional ?? []);
-  const addedRequiredAccess = next.access.required.filter((entry) => !prevReq.has(entry));
-  const addedOptionalAccess = next.access.optional.filter((entry) => !prevOpt.has(entry) && !prevReq.has(entry));
+  const addedUses = next.uses.filter((entry) => !previous?.uses.includes(entry));
 
   const reasons: string[] = [];
   if (previous === null) reasons.push("New plugin package requires owner review and trust.");
@@ -971,21 +955,15 @@ export function assessTrustChange(previous: ParsedPluginManifest | null, next: P
   if (frontendChanged) {
     reasons.push(next.frontend ? "Package added a frontend browser bundle running in the Desktop app origin." : "Package removed its frontend browser bundle.");
   }
-  if (addedRequiredAccess.length > 0) {
-    reasons.push(`Package requests new required access: ${addedRequiredAccess.join(", ")}.`);
-  }
-  if (addedOptionalAccess.length > 0) {
-    reasons.push(`Package requests new optional access: ${addedOptionalAccess.join(", ")}.`);
-  }
+  if (addedUses.length > 0) reasons.push(`Package uses new access: ${addedUses.join(", ")}.`);
 
   return {
-    requiresFreshTrust: previous === null || previous.version !== next.version || runtimeChanged || frontendChanged || addedRequiredAccess.length > 0 || addedOptionalAccess.length > 0,
+    requiresFreshTrust: previous === null || previous.version !== next.version || runtimeChanged || frontendChanged || addedUses.length > 0,
     runtimeChanged,
     previousRuntime,
     nextRuntime,
     frontendChanged,
-    addedRequiredAccess,
-    addedOptionalAccess,
+    addedUses,
     reasons,
   };
 }
@@ -1353,11 +1331,7 @@ export function validateHostOperationRequest(
   }
 }
 
-/**
- * Checks whether a host operation's required access is both declared by the plugin manifest and
- * granted to the caller. Supports both scoped (`connection.call:issues`) and base (`connection.call`)
- * grant matching.
- */
+/** A manifest can declare one named target (connection.call:issues) or the whole operation (connection.call). */
 export function hasHostOperationAccess(requiredAccess: AccessName, accessList: readonly AccessName[]): boolean {
   if (accessList.includes(requiredAccess)) return true;
   const colon = requiredAccess.indexOf(":");

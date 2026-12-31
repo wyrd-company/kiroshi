@@ -188,8 +188,6 @@ test("two Agents + distinct servers: policy bindings, overlapping direct+tag ded
     await installLocalPlugin(controller, anaSession, probeDir);
     await setPersonalPluginEnabled(controller, anaSession, { "example.notes": true, "example.probe": true });
     await setPersonalPluginEnabled(controller, benSession, { "example.notes": true, "example.probe": true });
-    await controller.api("plugins/example.notes/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "thread.command"] } });
-    await controller.api("plugins/example.probe/grants", { method: "POST", session: anaSession, body: { access: ["thread.read"] } });
 
     const unboundCall = await controller.v1("calls", {
       method: "POST",
@@ -221,14 +219,12 @@ test("two Agents + distinct servers: policy bindings, overlapping direct+tag ded
     assert.deepEqual(ctrlOnlyCall.body.target, { kind: "controller" });
     assert.equal(ctrlOnlyCall.body.result.summary, "notes:solo");
 
-    // Binding alone grants no caller access: Ben has no grant on `example.notes` -> denied!
-    const benNoGrant = await controller.v1("calls", {
+    const benCall = await controller.v1("calls", {
       method: "POST",
       session: benSession,
       body: { callId: "c-ben-ng", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { text: "nope" } },
     });
-    assert.equal(benNoGrant.status, 403);
-    assert.equal(benNoGrant.body.error.reason, "grant_missing");
+    assert.equal(benCall.status, 200);
 
     // Refuse removal of a plugin still referenced by a policy (`plugin_in_policy`).
     const removeRefused = await controller.api("plugins/example.notes", { method: "DELETE", session: anaSession });
@@ -328,8 +324,7 @@ test("two Agents + distinct servers: policy bindings, overlapping direct+tag ded
     assert.equal(fakeServers.commands(serverA)[0].command, "mark:only-a");
     assert.equal(fakeServers.commands(serverB).length, 0);
 
-    // Ben paired ONLY with env-b: calling env-a is denied (`no_pairing`); granting probe lets Ben call env-b.
-    await controller.api("plugins/example.probe/grants", { method: "POST", session: benSession, body: { access: ["thread.read"] } });
+    // Ben paired ONLY with env-b: calling env-a is denied (`no_pairing`); Ben can call env-b.
     const benOnA = await controller.v1("calls", {
       method: "POST",
       session: benSession,
@@ -405,10 +400,6 @@ test("disconnect, server loss, stale vs live assignment, reconciliation before d
 
     await setPersonalPluginEnabled(controller, anaSession, { "example.notes": true, "example.probe": true, "example.stuck": true });
     await setPersonalPluginEnabled(controller, benSession, { "example.probe": true });
-    await controller.api("plugins/example.notes/grants", { method: "POST", session: anaSession, body: { access: ["state.read"] } });
-    await controller.api("plugins/example.probe/grants", { method: "POST", session: anaSession, body: { access: ["thread.read"] } });
-    await controller.api("plugins/example.stuck/grants", { method: "POST", session: anaSession, body: { access: ["state.read"] } });
-    await controller.api("plugins/example.probe/grants", { method: "POST", session: benSession, body: { access: ["thread.read"] } });
 
     const enrolledA = await enrollAndApproveAgent({ scratch, controller, ownerSession: anaSession, serverUrl: serverA, connector: fakeServers.connector, name: "agent-a" });
     const enrolledB = await enrollAndApproveAgent({ scratch, controller, ownerSession: anaSession, serverUrl: serverB, connector: fakeServers.connector, name: "agent-b" });
@@ -487,12 +478,12 @@ test("disconnect, server loss, stale vs live assignment, reconciliation before d
     });
     assert.equal(agentAStillWorks.status, 200);
 
-    // 3. While Agent B is disconnected: remove tag `build` from both Agents AND revoke Ben's grant.
+    // 3. While Agent B is disconnected: remove tag `build` from both Agents AND turn off the plugin for Ben.
     // Agent A keeps `example.probe` via its direct binding; Agent B has NOTHING assigned at current rev,
     // while its `acknowledged` report still shows its STALE pre-disconnect active plugins!
     await applyOwnerChange(controller, anaSession, { kind: "agent.tags", agentId: enrolledA.agentId, tags: [] });
     await applyOwnerChange(controller, anaSession, { kind: "agent.tags", agentId: enrolledB.agentId, tags: [] });
-    await controller.api("plugins/example.probe/grants", { method: "DELETE", session: benSession, body: {} });
+    await setPersonalPluginEnabled(controller, benSession, { "example.probe": false });
 
     const agentsView = await controller.v1("agents", { session: anaSession });
     const bRec = agentsView.body.agents.find((x) => x.agentId === enrolledB.agentId);
@@ -520,17 +511,17 @@ test("disconnect, server loss, stale vs live assignment, reconciliation before d
     assert.deepEqual(agentB.status().activePlugins, []);
     assert.deepEqual(readdirSync(packageCache), [], "the first empty assignment removes packages left by the previous Agent process");
 
-    // Rebinding `build` to Agent B brings back the plugin for Ana, but NEVER restores Ben's revoked grant!
+    // Rebinding `build` to Agent B brings back the plugin for Ana, but NEVER overrides Ben’s choice!
     await applyOwnerChange(controller, anaSession, { kind: "agent.tags", agentId: enrolledB.agentId, tags: ["build"] });
     await waitFor(() => agentB.status().activePlugins.length === 2, { label: "agent-b re-synced" });
 
-    const benStillRevoked = await controller.v1("calls", {
+    const benStillDisabled = await controller.v1("calls", {
       method: "POST",
       session: benSession,
-      body: { callId: "c-ben-still-revoked", operation: "example.probe/v1/inspect", target: { kind: "server", environmentId: "env-b" }, thread: { environmentId: "env-b", threadId: "t-b" }, input: {} },
+      body: { callId: "c-ben-still-disabled", operation: "example.probe/v1/inspect", target: { kind: "server", environmentId: "env-b" }, thread: { environmentId: "env-b", threadId: "t-b" }, input: {} },
     });
-    assert.equal(benStillRevoked.status, 403);
-    assert.equal(benStillRevoked.body.error.reason, "grant_missing");
+    assert.equal(benStillDisabled.status, 403);
+    assert.equal(benStillDisabled.body.error.reason, "plugin_disabled");
 
     // 5. Stop env-b's T3 Code server while Agent B remains connected -> `server_unavailable`, never redirected; recovers when server restarts.
     fakeServers.stop(serverB);
@@ -622,8 +613,6 @@ test("combined mode matches separate mode: same access decisions, one confirmati
     await installLocalPlugin(controller, anaSession, notesDir);
     await installLocalPlugin(controller, anaSession, probeDir);
     await setPersonalPluginEnabled(controller, anaSession, { "example.notes": true, "example.probe": true });
-    await controller.api("plugins/example.notes/grants", { method: "POST", session: anaSession, body: { access: ["state.read"] } });
-    await controller.api("plugins/example.probe/grants", { method: "POST", session: anaSession, body: { access: ["thread.read"] } });
 
     await applyOwnerChange(controller, anaSession, { kind: "policy.put", policy: "team", plugins: ["example.notes"] });
     await applyOwnerChange(controller, anaSession, { kind: "policy.put", policy: "server-tools", plugins: ["example.probe"] });

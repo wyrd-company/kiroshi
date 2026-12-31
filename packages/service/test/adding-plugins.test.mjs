@@ -43,7 +43,7 @@ test("a published plugin is picked from the list and added everywhere in one req
   assert.deepEqual(after, { pins: [[PLUGIN, "1.0.0", ["config.read"]]], bindings: ["managed-1:everywhere"], revision: staged.revision + 1, base: [1, { [PLUGIN]: true }], added: 1 });
   assert.deepEqual([added.body.revision, added.body.baseRevision], [after.revision, 1]);
 
-  // Ben signed in before it. It is on for him, his open window learned of it, and he approves its permission himself.
+  // Ben signed in before it. It is on for him, his open window learned of it.
   assert.equal((await controller.api("configuration", { session: member })).body.effective.plugins[PLUGIN]?.enabled, true);
   assert.ok(await window.next(({ event }) => event?.topic === "configuration" && event.baseRevision === 1));
   await waitFor(() => a.agent.status().activePlugins.length === 1, { label: "the plugin on the Agent" });
@@ -51,8 +51,6 @@ test("a published plugin is picked from the list and added everywhere in one req
   window.socket.close();
   let calls = 0;
   const call = async (target) => (await controller.v1("calls", { method: "POST", session: member, body: { callId: `call-${(calls += 1)}`, operation: OPERATION, target, input: {} } })).body;
-  assert.equal((await call({ kind: "controller" })).error.reason, "grant_missing");
-  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: member, body: { access: ["config.read"] } })).status, 200);
   assert.deepEqual([(await call({ kind: "controller" })).result, (await call({ kind: "server", environmentId: "env-a" })).result], [{ version: "1.0.0" }, { version: "1.0.0" }]);
 
   // The same request adds nothing more, also after a restart, when its staged package is gone.
@@ -245,7 +243,6 @@ test("in combined mode one confirmation is enough, and a plugin that a change of
   let calls = 0;
   /** What the plugin answers in each place, or why it does not run there. */
   const answers = async (controller, session, pluginId) => {
-    await controller.api(`plugins/${pluginId}/grants`, { method: "POST", session, body: { access: ["config.read"] } });
     const answer = async (target) => {
       const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `combined-${(calls += 1)}`, operation: `${pluginId}/v1/where`, target, input: {} } });
       return body.result?.version ?? body.error.reason;

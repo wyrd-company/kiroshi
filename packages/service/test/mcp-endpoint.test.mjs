@@ -265,7 +265,7 @@ export function resume(outcome) {
   return { mainDir, unboundDir, incompatibleDir };
 }
 
-test("MCP endpoint exposes only explicit tools, matches HTTP dispatcher errors across grants/disabled/incompatible/unbound, and filters thread sessions in Controller", async () => {
+test("MCP endpoint exposes only explicit tools, matches HTTP dispatcher errors across disabled/incompatible/unbound, and filters thread sessions in Controller", async () => {
   const scratch = makeScratch();
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -319,14 +319,10 @@ test("MCP endpoint exposes only explicit tools, matches HTTP dispatcher errors a
       return agentEntry?.plugins.some((p) => p.pluginId === "example.mcp" && p.status === "active");
     }, { label: "example.mcp active on agent-a" });
 
-    // Enable plugins for both users, but give Ana full grants and Ben only `state.read` (no `state.write`).
+    // Enable the same plugins for both people.
     await setPersonalPluginEnabled(controller, anaSession, { "example.mcp": true, "example.unbound": true, "example.incompat": true });
     await setPersonalPluginEnabled(controller, benSession, { "example.mcp": true, "example.unbound": true, "example.incompat": true });
 
-    assert.equal((await controller.api("plugins/example.mcp/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "state.write", "thread.read"] } })).status, 200);
-    assert.equal((await controller.api("plugins/example.unbound/grants", { method: "POST", session: anaSession, body: { access: ["state.read"] } })).status, 200);
-    assert.equal((await controller.api("plugins/example.incompat/grants", { method: "POST", session: anaSession, body: { access: ["state.read"] } })).status, 200);
-    assert.equal((await controller.api("plugins/example.mcp/grants", { method: "POST", session: benSession, body: { access: ["state.read"] } })).status, 200);
 
     // 1. Unauthenticated / bad-origin MCP calls rejected with 401 unauthenticated.
     const noAuth = await mcpPost(controller.origin, null, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -345,7 +341,7 @@ test("MCP endpoint exposes only explicit tools, matches HTTP dispatcher errors a
     const notifRes = await mcpPost(controller.origin, anaSession, { jsonrpc: "2.0", method: "notifications/initialized" });
     assert.equal(notifRes.status, 202);
 
-    // 3. Context-free MCP clients with different grants see ONLY usable, explicitly registered,
+    // Both see the same usable tools.
     // context-free controller tools (no private-op, no thread-bound tools, no unbound, no incompatible).
     const anaTools = await mcpPost(controller.origin, anaSession, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     assert.deepEqual(
@@ -356,7 +352,7 @@ test("MCP endpoint exposes only explicit tools, matches HTTP dispatcher errors a
     const benTools = await mcpPost(controller.origin, benSession, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     assert.deepEqual(
       benTools.body.result.tools.map((t) => t.name),
-      [formatMcpToolName("example.mcp", "read-note")],
+      [formatMcpToolName("example.mcp", "read-note"), formatMcpToolName("example.mcp", "write-note")],
     );
 
     // 4. Non-tool operation (`private-op`) works on HTTP API but is NEVER exposed or callable via MCP.
@@ -403,7 +399,6 @@ test("MCP endpoint exposes only explicit tools, matches HTTP dispatcher errors a
     assert.deepEqual(readMcp.body.result.structuredContent.result, { key: "k1", value: "hello-mcp" });
 
     // 6. Compare identical dispatcher error codes/reasons between HTTP API and MCP across:
-    //    - missing grant (`ben` calling `write-note`)
     //    - invalid input schema
     //    - plugin-qualified error
     //    - unbound plugin (`not_assigned`)
@@ -430,9 +425,6 @@ test("MCP endpoint exposes only explicit tools, matches HTTP dispatcher errors a
       return mcpRes.body.result.structuredContent.error;
     };
 
-    const grantErr = await compareError("grant-missing", benSession, "example.mcp/v1/write-note", { kind: "controller" }, formatMcpToolName("example.mcp", "write-note"), { key: "k1", value: "no" });
-    assert.equal(grantErr.code, "denied");
-    assert.equal(grantErr.reason, "grant_missing");
 
     const schemaErr = await compareError("bad-input", anaSession, "example.mcp/v1/read-note", { kind: "controller" }, formatMcpToolName("example.mcp", "read-note"), { key: 123 });
     assert.equal(schemaErr.code, "invalid_input");
