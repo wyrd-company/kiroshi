@@ -121,7 +121,7 @@ export function sourceButton(configuration, pluginId, key, title, part, rules) {
     const owner = part === "owner";
     const value = owner ? base.latest.owner?.[pluginId]?.[key] : base.latest.layer.plugins[pluginId]?.settings?.[key];
     const applied = plugin?.settings[key];
-    const display = (setting) => rules.enum || rules.items?.enum ? linesOf(rules, setting).join(", ") || print(setting) : print(setting);
+    const display = (setting) => rules.enum || rules.items?.enum || rules.items?.properties ? linesOf(rules, setting).join(" · ") || print(setting) : print(setting);
     const origin = personal ? `Your settings in “${source.layerName}”` : "Team settings";
     ask({
       title, dismiss: "Close",

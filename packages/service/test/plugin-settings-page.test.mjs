@@ -94,6 +94,21 @@ test("a locked choice uses the same words as its menu and saves the declared key
   assert.deepEqual(linesOf({ type: "string" }, "on-thread-open"), ["on-thread-open"]);
 });
 
+test("the origin of a grouped choice shows its field title and menu label", async (t) => {
+  const mode = { type: "string", title: "When to bind", enum: ["on-thread-open", "manual"] };
+  const groups = { type: "array", title: "Groups", items: { type: "object", properties: { mode } } };
+  const { controller, owner, base } = await start(t, { manifest: { configuration: { ...configuration, settings: { groups } } } });
+  const window = await openSettings(t, controller, owner);
+  window.at("team-groups").press();
+  window.at("team-groups-1-mode").pick("On thread open");
+  await window.save("Saved.");
+  assert.deepEqual((await base()).layer.plugins[PLUGIN].settings.groups, [{ mode: "on-thread-open" }]);
+  await window.refresh();
+  window.at("source-team-groups").press();
+  await window.says("Team setting · When to bind: On thread open");
+  assert.doesNotMatch(document.body.textContent, /on-thread-open/u);
+});
+
 test("an owner sets every kind of setting in the form, and only what changed is sent", async (t) => {
   const { controller, owner, base } = await start(t);
   const window = await openSettings(t, controller, owner);
