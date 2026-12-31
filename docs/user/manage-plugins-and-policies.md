@@ -166,7 +166,7 @@ In T3 Code, choose **Review update** in the sidebar, in **Settings → Plugins**
 ![The start page saying that three updates are available, with a button for each](assets/controller-updates.png)
 
 1. On **Plugins**, choose **Update to** with the version beside the plugin.
-2. Read **What's new**, which the plugin's author wrote, and **What it uses**. **New** marks each use the installed version did not declare. The page names the places where the plugin starts or stops running. Even when it runs only on servers, the Controller loads its backend once to check it during installation. JavaScript can read what the Controller can read during that check. Updating accepts new uses for everyone who has the plugin on.
+2. Read **What's new**, which the plugin's author wrote, and **What it uses**. **New** marks each use the installed version did not declare. The page names the places where the plugin starts or stops running. Even when it runs only on servers, the Controller loads its backend to check it during installation and can run setup checks there. During these checks, JavaScript can read what the Controller can read. Updating accepts new uses for everyone who has the plugin on.
 3. Choose **Update to** with the version. Each place installs the new version, and calls that are running finish on the old one. There is no way back to the version before.
 
 ![The update for Issue Links marks reading the thread as new before the owner installs it](assets/controller-update-plugin.png)

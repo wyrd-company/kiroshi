@@ -87,7 +87,7 @@ test("an update that leaves the Controller distinguishes the installation check 
   const window = await openWindow(t, setup.controller, setup.owner);
   await released(setup, window, writePlugin(setup.here.scratch, "1.1.0", { manifest: { configuration, places: ["server"] }, backend: { requires: ["server-host"] } }));
   await window.follow("Update ");
-  await window.says("Stops running on: Kiroshi Controller", "The Controller loads the code once", "On server-a, its code can read everything", "Everything Kiroshi stores");
+  await window.says("Stops running on: Kiroshi Controller", "The Controller still loads the code", "On server-a, its code can read everything", "Everything Kiroshi stores");
   assert.doesNotMatch(window.text(), /On the Kiroshi Controller's machine/u);
 });
 

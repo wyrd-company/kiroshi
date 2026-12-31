@@ -136,7 +136,7 @@ export function pluginState({ trust, assignedTargets, checks = [] }) {
 /**
  * What a plugin's code can read: a sentence for its backend and one for its part in T3 Code, and what that
  * includes. `reaches` are the places its backend runs on, with what the Controller lists for each. The
- * Controller also loads every backend once to check it.
+ * Controller also loads backends for validation and, when supported, setup checks.
  */
 export function codeCanRead({ controllerReach, hasFrontend }, reaches) {
   const accounts = [{ target: { kind: "controller" }, reach: controllerReach }, ...reaches].filter(({ reach }) => reach?.kind === "account");
@@ -145,7 +145,7 @@ export function codeCanRead({ controllerReach, hasFrontend }, reaches) {
   const checksOnly = controllerReach?.kind === "account" && !reaches.some(({ target }) => target.kind === "controller");
   const machines = [...(!checksOnly && accounts.some(({ target }) => target.kind === "controller") ? ["the Kiroshi Controller's machine"] : []), ...servers];
   const sentences = [
-    ...(checksOnly ? ["The Controller loads the code once to check it during installation. During that check, the code can read everything Kiroshi can read on the Controller."] : []),
+    ...(checksOnly ? ["The Controller still loads the code to check the plugin. During checks, the code can read everything Kiroshi can read on the Controller."] : []),
     ...(machines.length > 0 ? [`On ${listed(machines)}, its code can read everything that the account Kiroshi runs under can read there.`] : []),
     ...(hasFrontend ? ["In T3 Code, it can do everything that T3 Code's own window can do."] : []),
   ];
