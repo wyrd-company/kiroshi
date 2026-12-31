@@ -120,7 +120,7 @@ export function createExtensions({
     connections,
     pairingPolicy,
     connectionExecutor,
-    setupChanged: setup.changed,
+    setupChanged: setup.refresh,
     readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(userId === undefined ? null : accounts.user(userId), baseRevision, pluginId),
     sharedUserName: accounts.sharedName,
     identity,
@@ -191,8 +191,8 @@ export function createExtensions({
     setup.refresh(pluginId);
     events.notifyPluginChanged(pluginId, change);
   });
-  const unsubTrustAvailability = plugins.onTrustRevoked?.((pluginId) => {
-    setup.refresh(pluginId);
+  const unsubTrustAvailability = plugins.onTrustRevoked?.((pluginId, version) => {
+    if (plugins.getInstalledPlugin(pluginId)?.version === version) setup.refresh(pluginId);
     events.notifyAvailabilityChanged(null, { force: true });
   });
   const frontendActivation = createFrontendActivation({

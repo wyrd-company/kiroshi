@@ -325,7 +325,51 @@ test("a later backend minor version checks drafts and only a real invalidation m
   assert.deepEqual(await setup.status("ben", PLUGIN), { ready: false, problem: "Needs a key" });
   const proposed = { [PLUGIN]: { settings: { key: "public-example" } } };
   const save = setup.checkDraft("ben", [], [{ plugins: proposed }], proposed, {});
-  setup.changed(PLUGIN, "ben");
+  setup.refresh(PLUGIN, "ben");
   assert.throws((await save).accept, { status: 409 });
+  const checked = await setup.checkDraft("ben", [], [{ plugins: proposed }], proposed, {});
+  entry.pinned.trust = { revokedAt: new Date().toISOString() };
+  assert.throws(checked.accept, { status: 409 });
   setup.close();
 });
+
+for (const state of ["queued", "running"]) {
+  test(`withdrawing trust cancels a ${state} personal check before it can approve a save`, async (t) => {
+    const f = await fixture(t, { workerLimits: { maxConcurrentPerPlugin: 1 } });
+    const path = (name) => join(f.here.scratch, name);
+    await f.install(`import { existsSync, writeFileSync } from "node:fs";
+      export async function checkSetup({ settings }) {
+        if (settings.key === "public-initial") return true;
+        if (!settings.key) {
+          writeFileSync(${JSON.stringify(path("busy"))}, "busy");
+          return new Promise(() => {});
+        }
+        writeFileSync(${JSON.stringify(path("started"))}, "started");
+        while (!existsSync(${JSON.stringify(path("finish"))})) await new Promise(resolve => setTimeout(resolve, 10));
+        writeFileSync(${JSON.stringify(path("answered"))}, "answered");
+        return true;
+      }`);
+    assert.equal((await f.save(f.ana, "public-initial")).status, 200);
+    const host = f.controller.extensions.controllerWorkerHost;
+    const blocker = state === "queued" ? f.retry(f.ben) : null;
+    if (blocker) await waitFor(() => existsSync(path("busy")), { label: "the only worker is occupied" });
+    const saving = f.save(f.ben, "public-proposed");
+    if (blocker) await waitFor(() => host.activeCount() === 2, { label: "the draft is queued" });
+    else await waitFor(() => existsSync(path("started")), { label: "the draft is running" });
+    const revoke = await f.controller.api(`plugins/${PLUGIN}/revoke-trust`, { method: "POST", session: f.ana, body: {} });
+    assert.equal(revoke.status, 200);
+    writeFileSync(path("finish"), "done");
+    const saved = await saving;
+    await blocker;
+    const { setup } = await f.plugin(f.ben);
+    t.diagnostic(JSON.stringify({ state, started: existsSync(path("started")), answered: existsSync(path("answered")), save: saved.status, setup }));
+    assert.equal(existsSync(path("started")), state === "running");
+    assert.equal(existsSync(path("answered")), false);
+    assert.equal(saved.status, 409);
+    assert.equal((await f.read(f.ben)).personal.revision, 0);
+    assert.deepEqual(setup, { ready: false, unavailable: true });
+    assert.deepEqual((await f.retry(f.ana)).body, setup);
+    assert.ok((await f.people()).every(({ finished }) => !finished));
+    assert.equal(host.activeCount(), 0);
+  });
+}

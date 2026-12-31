@@ -111,6 +111,8 @@ Kiroshi asks such a plugin what is left by itself, once it runs on a server and 
 
 If one plugin cannot start or takes too long to answer, people who have finished its setup stay ready. Everyone still gets the list of plugins, with the other setup results. Anyone waiting for that plugin can choose **Try again** when it recovers. You do not need to restart the Controller for this check.
 
+If you withdraw trust in the installed version, Kiroshi stops its setup checks and refuses any changes waiting for their results. That version no longer counts as ready for anyone.
+
 ![An owner adds Commit Identity as Required and opens People to check readiness](assets/controller-plugin-people.gif)
 
 ![The People tab shows the saved choice and each person's setup status](assets/controller-plugin-people.png)

@@ -460,7 +460,7 @@ export function createPluginManager({
   return {
     storeDir: root,
     isStartupValidated: () => startupValidated,
-    isVerifiedForSetup: (release) => verifiedForSetup.has(release),
+    isVerifiedForSetup: (release) => verifiedForSetup.has(release) && release.trust.revokedAt === null,
 
     /** Registers a listener invoked with a plugin's ID and whether it was `installed`, `updated` or `removed`. Returns an unsubscribe fn. */
     onPluginChanged(listener) {
