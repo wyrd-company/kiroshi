@@ -110,7 +110,7 @@ If a plugin you can switch off finds a problem with your settings, its page tell
 
 **What it uses** lists what the plugin can do. When a service owner adds or updates a plugin, they accept what it declares for everyone who uses it. There is no separate approval. An **Optional** plugin starts off. **On by default** means it starts on and you can turn it off. Only a **Required** plugin stays on for everyone.
 
-**Upgrading from 0.6.1** keeps your switches and settings. A plugin that is on for everyone now works for you even if you never allowed it. If you refused an optional permission and the plugin is on for you, it can now use that permission. Turn the plugin off if you do not want it to run. To work without Kiroshi, choose **Restore Bundled Frontend** in Desktop.
+**Upgrading from 0.6.1** keeps your switches and settings. A plugin that is on for everyone now works for you even if you never allowed it. If you refused an optional permission and the plugin is on for you, it can now use that permission. Turn the plugin off if you do not want it to run. To work without Kiroshi, choose **Restore Bundled Frontend** in Desktop. [What else changes](upgrade-and-rollback.md#update-from-061-to-070) has the rest.
 
 **See which thread and model a message goes to and hold it back before sending, without seeing its text** lets a plugin [ask about a message](#when-a-plugin-asks-about-your-message) before it goes.
 

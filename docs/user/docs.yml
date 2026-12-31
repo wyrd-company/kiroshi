@@ -76,6 +76,7 @@ products:
       - Keeps turns, terminals and drafts in place while you sign in and set up required plugins.
       - Asks each plugin to check your settings before saving them. Only you see what needs fixing.
       - Gives coding agents the tools exported by plugins on their T3 Code server.
+      - Keeps your plugins, their settings and their data when you update from 0.6.1, while your servers follow one by one.
     media:
       - src: assets/kiroshi-required-setup.png
         caption: A required plugin checks your settings before you start work.

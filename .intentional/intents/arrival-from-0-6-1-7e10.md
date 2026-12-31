@@ -1,0 +1,11 @@
+---
+kiroshi: major
+---
+
+Update from 0.6.1 and keep your plugins, their settings and what they saved.
+
+**What you notice.** When your team uses an identity provider, you sign in before you see T3 Code. Then each required plugin that needs something from you asks for it. If you are signed in when the Controller updates, you stay signed in. No screen asks you to allow a plugin. Those that are on for you work, also with permissions you never gave. What you hid stays hidden, and the block of plugins below the sidebar's icons is gone.
+
+**What owners notice.** The servers can follow the Controller one by one, and people keep using the plugins there. What plugins do without a person, such as for a new thread, does not run on a server until its Agent is updated. Coding agents lose the tools of plugins made for 0.6 until the plugin exports them. Every way back needs a backup from before the update.
+
+**What to do.** Everyone signs in, fills in what a required plugin asks for, and turns off optional plugins they do not want. Service owners first remove `KIROSHI_GIT_IDENTITY_ALLOW_CREATE_TRIGGER` from Agents that have it, and the `mcp-adapter` section from Kiroshi's configuration, which 0.7.0 does not start with. Then they back up the Controller's state directory, update the Controller, update the Agent on every server, and update the plugins last. **Upgrade, roll back, and recover** in the documentation has each step.
