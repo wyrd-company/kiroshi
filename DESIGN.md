@@ -81,7 +81,7 @@ One rule stands above all others: **every element earns its place.** An element 
 
 **A plugin decides what it shows.** Kiroshi gives it the space, ready-made parts and these rules, and does not draw a plugin's content for it. Plugins know what their people need, and a fixed shape for every row would limit what they can say. The parts make the good way the easy way, and a plugin can draw something of its own when the parts do not fit.
 
-Pictures in this guide show the accepted design with made-up people and projects. The [whole design on slides](https://assets.wyrd.foo/kiroshi/issue-151/design-deck.html) has more of them.
+The pictures show the built product with made-up people and projects. They are those of the published guides, and [one command](scripts/capture-docs/README.md) takes them again. Authors of plugins read [Show a plugin in T3 Code](docs/user/plugin-interface.md), which has these rules in short. Change both together.
 
 ## Colors
 
@@ -95,7 +95,7 @@ Pictures in this guide show the accepted design with made-up people and projects
 
 Semantic colours for working, waiting and failed are apart from the brand. A failure is never pink.
 
-![The Controller in the dark look: pink marks the current page and the button that adds a plugin](https://assets.wyrd.foo/kiroshi/issue-151/controller-dark.png)
+![The Controller's plugins: pink marks the current page and the button that adds a plugin](docs/user/assets/controller-updates.png)
 
 ## Typography
 
@@ -113,7 +113,7 @@ The card gives a plugin the same edges as T3 Code's rows. A plugin adds no margi
 - **A divider sets each plugin apart,** drawn by Kiroshi. People can then tell whose row is whose without a heading.
 - **Nothing to say, nothing there.** A plugin that has no content leaves no row, no divider and no gap.
 
-![Three cards in which plugin rows match the rows of T3 Code: a new thread, a budget row that was pressed, and a thread that needs attention](https://assets.wyrd.foo/kiroshi/issue-151/card-2.png)
+![A budget below T3 Code's own rows, closed on the left and pressed on the right](docs/user/assets/details-widget.png)
 
 ### Where something belongs
 
@@ -135,7 +135,7 @@ Choose the place where a person is when they need the thing. Use as few places a
 | Menus of a thread and a group | `thread-menu`, `group-menu` | An action that is needed now and then |
 | Settings | `settings-section` | What a person sets once |
 
-![T3 Code with a number at each place that a plugin can use](https://assets.wyrd.foo/kiroshi/issue-151/map-2.png)
+![T3 Code with a number at each of nine places that a plugin can use](docs/user/assets/plugin-places-map.png)
 
 Two neighbours are easy to confuse. `composer-above` shows something and never holds a message back. `message-check` can hold one, and shows itself only then.
 
@@ -143,13 +143,11 @@ Two neighbours are easy to confuse. `composer-above` shows something and never h
 
 A plugin's surface is a surface like T3 Code's own. It is listed with them under **Open a surface** and in the **+** menu, after T3 Code's, with its icon, and its tab has the icon too. It can ask for a letter as its shortcut. When T3 Code uses the letter, T3 Code keeps it.
 
-![The side panel's list of surfaces, with Bookmarks after T3 Code's own](https://assets.wyrd.foo/kiroshi/issue-151/surface-1.png)
+![The side panel's list of surfaces, with those of plugins after T3 Code's own](docs/user/assets/panel-surfaces.png)
 
 A surface has the edges of T3 Code's Linked items: 6 px around it, and rows that bring 8 px of their own, as the ready-made row does. Text that is not a row, such as a heading or a form, brings the same 8 px.
 
 A thing with many entries has its whole list in the side panel, and only what somebody pinned in the thread details. The card stays short, and people decide what is worth a line in it.
-
-![The Bookmarks surface, with a pinned link apart from the others](https://assets.wyrd.foo/kiroshi/issue-151/surface-2.png)
 
 ### Signing in and setting up
 
@@ -160,7 +158,7 @@ Three layers lie on top of each other: signing in, then the setup of each requir
 - **What is wrong stands at the field it is about,** in words that say what to do.
 - **No reminders.** Nothing about signing in or setting up stays on screen in T3 Code.
 
-![The setup of Git Identity, which says at the field that a private key was pasted](https://assets.wyrd.foo/kiroshi/issue-151/gate-2.png)
+![The setup of Git Identity, which says at the field that a private key was pasted](docs/user/assets/kiroshi-required-setup.png)
 
 ## Elevation & Depth
 
@@ -213,13 +211,15 @@ A form stands where its result will be, such as in the row that it edits. Ask on
 
 People turn a plugin's places on and off where they do it for T3 Code's own items: in the menu that a right click on the thread details opens, and on the plugin's page in Settings. Kiroshi adds both, and a plugin does nothing for them. No element carries a control to hide itself, because a person needs that once and would see it every day.
 
-![The menus with the entries of plugins, and the switches on a plugin's page in Settings](https://assets.wyrd.foo/kiroshi/issue-151/menus.png)
+![The menu of the thread details with the items of plugins under T3 Code's own](docs/user/assets/details-menu.png)
+
+![The switches on a plugin's page in Settings](docs/user/assets/plugin-places.png)
 
 ### Popups for picking
 
 A popup to pick from has a search field with an icon, the entries, and its rare actions as icons at the edge. An entry shows its title, and its text only while it is pointed at or selected. Who changed an entry and when belongs in Settings, because nobody needs it to pick.
 
-![Bookmarks in the side panel, and the popup of Quick Prompts with one entry selected](https://assets.wyrd.foo/kiroshi/issue-151/plugins.png)
+![The popup of Quick Prompts above the message box, with one entry selected and its text below it](docs/user/assets/composer-popup.png)
 
 ### Icons
 
@@ -232,7 +232,7 @@ A popup to pick from has a search field with an icon, the entries, and its rare 
 
 The list of plugins to add, and the page that adds one, say in plain words what the plugin uses. Adding it is the consent, so this is the one place where the words have to be complete. No screen in T3 Code asks a person to allow anything. [The decision](docs/decisions/adding-a-plugin-is-the-consent.yml) has the reasons.
 
-![The Controller's list of plugins to add, each with its icon and what it uses](https://assets.wyrd.foo/kiroshi/issue-151/add.png)
+![The Controller's list of plugins to add, each with its icon and what it uses](docs/user/assets/controller-add-list.png)
 
 ### The Controller's frame
 
