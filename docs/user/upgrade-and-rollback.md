@@ -51,6 +51,7 @@ kiroshi serve --rollback --state ~/.kiroshi/service
 
 Choose **View → Restore Bundled Frontend** in T3 Code Desktop at any time to return immediately to Desktop's bundled frontend.
 
+- **Kiroshi failed to start.** If the connection drops while Desktop loads Kiroshi, Desktop retries when it reconnects. If the startup files still fail to load, choose **Reload** once the connection is stable.
 - **Service restarting:** open windows keep their current page and reload automatically once the service answers again with the same signing key.
 - **Connection stalled behind a proxy or port forwarder:** on Linux with direct TCP delivery, Kiroshi detects stalled Desktop watch streams automatically; behind a proxy or Dev Container forwarder, if five network stalls exhaust Chromium's per-host connection limit, choose **View → Restore Bundled Frontend**, then re-select Kiroshi via **View → Use Custom Frontend…** after restarting Desktop.
 - **Lost state directory (new signing key):** Desktop never adopts a new signing key automatically. Quit and reopen Desktop, choose **View → Use Custom Frontend…**, and verify the new `kiroshi fingerprint --state <dir>` before clicking **Trust and Use**.
