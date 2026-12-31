@@ -106,9 +106,9 @@ test("authenticated requests carry the session, end it on 401, and configuration
   const [socket] = wsFactory.sockets;
   await new Promise((done) => setTimeout(done, 0));
   const message = (value) => socket.emit("message", { data: JSON.stringify(value) });
-  message({ type: "welcome", apiVersion: "1.3" });
+  message({ type: "welcome", apiVersion: "1.6" });
   const [hello, , configuration] = socket.sent;
-  assert.equal(hello.apiVersion, "1.3");
+  assert.equal(hello.apiVersion, "1.6");
   assert.equal(configuration.topic, "configuration");
   message({ type: "subscribed", subscriptionId: configuration.subscriptionId });
   message({ type: "event", subscriptionId: configuration.subscriptionId, seq: 1, event: { topic: "configuration", baseRevision: 0, latestBaseRevision: 1, personalRevision: 0 } });
