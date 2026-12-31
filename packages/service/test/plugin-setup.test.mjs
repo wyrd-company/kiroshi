@@ -373,3 +373,31 @@ for (const state of ["queued", "running"]) {
     assert.equal(host.activeCount(), 0);
   });
 }
+
+test("a setup timeout after waiting for a worker is retried on the next list", async (t) => {
+  const f = await fixture(t, { workerLimits: { maxConcurrentPerPlugin: 1 } });
+  const path = (name) => join(f.here.scratch, name);
+  await f.install(`import { existsSync, writeFileSync } from "node:fs";
+    export async function checkSetup({ settings }) {
+      if (settings.key) {
+        writeFileSync(${JSON.stringify(path("busy"))}, "busy");
+        while (!existsSync(${JSON.stringify(path("release"))})) await new Promise(resolve => setTimeout(resolve, 10));
+        return true;
+      }
+      if (existsSync(${JSON.stringify(path("started"))})) return true;
+      writeFileSync(${JSON.stringify(path("started"))}, "started");
+      return new Promise(() => {});
+    }`);
+  const saving = f.save(f.ana, "public-example");
+  await waitFor(() => existsSync(path("busy")), { label: "the only worker is occupied" });
+  const first = f.plugin(f.ben);
+  await waitFor(() => f.controller.extensions.controllerWorkerHost.activeCount() === 2, { label: "the list check is queued" });
+  writeFileSync(path("release"), "done");
+  assert.equal((await saving).status, 200);
+  const { setup } = await first;
+  assert.ok(existsSync(path("started")), "the queued worker actually ran");
+  const next = await f.plugin(f.ben);
+  t.diagnostic(JSON.stringify({ first: setup, next: next.setup }));
+  assert.deepEqual(setup, { ready: false, unavailable: true });
+  assert.deepEqual(next.setup, { ready: true });
+});

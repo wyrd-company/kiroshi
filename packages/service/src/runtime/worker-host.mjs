@@ -173,6 +173,7 @@ export function createWorkerHost({
     let journalEntry = null;
     let exitPromise = null;
     let waiterHandle = null;
+    let waitedForSlot = false;
     let wakeInbox = null;
 
     const donePromise = new Promise((resolve) => {
@@ -283,6 +284,7 @@ export function createWorkerHost({
           signal,
           registerWaiter(waiter) {
             waiterHandle = waiter;
+            waitedForSlot = true;
           },
         });
         waiterHandle = null;
@@ -310,6 +312,7 @@ export function createWorkerHost({
 
       const remainingBeforeStart = deadlineAt - Date.now();
       if (remainingBeforeStart <= 0) {
+        if (mode === "setup") throw new SlotError("timeout", "The setup deadline passed before a worker could start.");
         settle({ outcome: "error", error: timeoutError(), effects, progress: "not_started" });
         return { ...settleOutcome, durationMs: Math.round(performance.now() - startedAt) };
       }
@@ -704,6 +707,11 @@ export function createWorkerHost({
       })();
 
       const finalResult = await Promise.race([donePromise, runLoop.then(() => settleOutcome)]);
+      // A queued setup check shared its deadline with the wait. A timeout cannot tell
+      // us whether the plugin would have answered with its full budget.
+      if (mode === "setup" && waitedForSlot && finalResult.error?.code === "timeout") {
+        throw new SlotError("timeout", "The setup deadline passed after waiting for a worker.");
+      }
       return { ...finalResult, durationMs: Math.round(performance.now() - startedAt) };
     } finally {
       if (signal) signal.removeEventListener("abort", onExternalAbort);
