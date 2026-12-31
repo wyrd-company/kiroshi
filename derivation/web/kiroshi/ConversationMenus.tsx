@@ -106,9 +106,9 @@ export function useThreadMenu() {
         ...(item.items ? { children: await Promise.all(item.items.map(native)) } : {}),
       };
     }
-    try {
+    async function choose(): Promise<T | null> {
       const extra = await Promise.all(opened.flatMap(({ entries }) => entries.map(native)));
-      if (!extra.length) return await menu.show(stock, position, source, options);
+      if (!extra.length) return menu.show(stock, position, source, options);
       extra[0]!.separatorBefore = true;
       const items: ContextMenuItem[] = [...stock];
       items.splice(items.findIndex((item) => item.id === "archive"), 0, ...extra);
@@ -118,9 +118,10 @@ export function useThreadMenu() {
       if (!action) return pick as T;
       await action.run();
       return null;
-    } finally {
-      for (const item of opened) item.dismiss();
     }
+    return choose().finally(() => {
+      for (const item of opened) item.dismiss();
+    });
   };
 }
 
