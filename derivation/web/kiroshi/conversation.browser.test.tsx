@@ -1,12 +1,15 @@
 import { EventId } from "@t3tools/contracts/baseSchemas";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import "../../components/ChatView";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { persistClientSettingsPatch } from "../../hooks/useSettings";
-import { pushThreadEvent, threadWithHistory, type FakeDriver } from "../../../test/fakeEnvironment";
+import { answerRpc, pushThreadEvent, threadWithHistory, type FakeDriver } from "../../../test/fakeEnvironment";
 import type { FrontendPluginDefinition } from "../frontend-extensions/index.ts";
 import { openTeamApp } from "../sidebar/app.fixture.ts";
 import { getKiroshiActivation } from "./activation.ts";
@@ -67,6 +70,15 @@ const plugin = {
   ],
 } satisfies FrontendPluginDefinition;
 
+/** Whether the project's folder is a repository. The app reads it once for all tests here, so they share the answers. */
+const repository = Effect.runSync(SubscriptionRef.make(true));
+const folderStatus = SubscriptionRef.changes(repository).pipe(Stream.map((isRepo) => ({
+  _tag: "snapshot", remote: null,
+  local: { isRepo, hasPrimaryRemote: false, isDefaultRef: isRepo, refName: isRepo ? "main" : null, hasWorkingTreeChanges: false, workingTree: { files: [], insertions: 0, deletions: 0 } },
+})));
+answerRpc("subscribeVcsStatus", () => folderStatus);
+answerRpc("vcs.listRefs", () => Effect.succeed({ refs: [{ name: "main", current: true, isDefault: true, worktreePath: null }], isRepo: true, hasPrimaryRemote: false, nextCursor: null, totalCount: 1 }));
+
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const box = (node: Element) => {
   const { width, height, y } = node.getBoundingClientRect();
@@ -111,6 +123,48 @@ it("puts only applicable actions beside the stock buttons and removes empty moun
   setKiroshiDefinitions([]);
   await vi.waitFor(() => expect(document.querySelector("[data-kiroshi-contribution]")).toBeNull());
   expect(positions()).toEqual(empty);
+});
+
+/** The strip below the message box from left to right, with the space before each item and after the last. */
+function strip() {
+  const row = document.querySelector('[data-slot="composer-context-strip"]')!;
+  const items = [...row.querySelectorAll("button, [data-kiroshi-filled]")].flatMap((node) => {
+    const { left, right, width } = node.getBoundingClientRect();
+    return width > 0 ? [{ name: (node.getAttribute("aria-label") ?? node.textContent).trim(), left, right }] : [];
+  });
+  const end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+  return { names: items.map(({ name }) => name), spaces: [...items.slice(1).map(({ left }, index) => left - items[index]!.right), end - items.at(-1)!.right] };
+}
+
+it.each([
+  ["a new thread", "/", ["Permissions: Full access"]],
+  ["a thread that has started", "shipping", []],
+] as const)("keeps what stands at the right end below the message box together in %s", { timeout: 40_000 }, async (_name, at, stock) => {
+  await using _app = await openTeamApp({ at });
+  // A thread that has started shows the strip only when the person keeps it.
+  await persistClientSettingsPatch({ persistComposerContextStrip: true }, async () => {});
+  for (const isRepo of [true, false]) {
+    Effect.runSync(SubscriptionRef.set(repository, isRepo));
+    for (const [sides, own] of [[["left", "right"], ["Alex"]], [["right"], ["Alex"]], [["left"], []]] as const) {
+      setKiroshiDefinitions([{ source: `${sides}`, definition: { ...plugin, contributions: plugin.contributions.filter((entry) => "side" in entry && (sides as readonly string[]).includes(entry.side)) } }]);
+      const last = [...own, ...(isRepo ? ["Branch: main"] : []), ...stock];
+      for (const width of [1280, 700, 390]) {
+        await page.viewport(width, 860);
+        await vi.waitFor(() => {
+          const { names, spaces } = strip();
+          if (last.length === 0) return expect(names.at(-1)).toBe("2 turns left");
+          expect(names.slice(-last.length)).toEqual(last);
+          // The space of the row, and what T3 Code's own controls keep around their text.
+          for (const space of spaces.slice(-last.length)) expect(space, `${width} ${JSON.stringify({ names, spaces })}`).toBeLessThanOrEqual(12);
+          // A label is whole, or gone when the row is too narrow for all of them.
+          for (const label of document.querySelectorAll<HTMLElement>('[data-slot="composer-context-strip"]:not([data-compact]) [data-composer-label-motion]')) {
+            expect(label.scrollWidth, `${width} ${label.textContent}`).toBeLessThanOrEqual(label.clientWidth);
+          }
+        }, { timeout: 3000 });
+      }
+    }
+  }
+  Effect.runSync(SubscriptionRef.set(repository, true));
 });
 
 it("keeps the streaming action visible over its tooltip and uses the growing answer", async () => {
