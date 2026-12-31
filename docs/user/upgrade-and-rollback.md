@@ -8,6 +8,12 @@ order: 5
 
 Every Kiroshi release bundles its verified base Kiroshi frontend build and retains the previous active build as `knownGood` inside the service state directory. Upgrading preserves your ML-DSA-44 signing key, Agent Ed25519 keys, pairings, layered settings, installed plugin pins, and per-user state.
 
+## Retire the 0.6 Codex adapter
+
+Before starting 0.7, remove the command that runs `kiroshi mcp-adapter` from each provider's MCP configuration. Remove the `mcp-adapter` section of Kiroshi's YAML, its flags and `KIROSHI_MCP_ADAPTER_*` variables. Delete the old registration and thread credentials from the `kiroshi-codex-adapter` keychain service or the dedicated keychain file you configured. Once you have finished with 0.6, remove `adapters.json` and `thread-sessions.json` from the Controller store. Keep the files for people's sessions and server pairings.
+
+Kiroshi no longer serves `POST /mcp` or accepts adapter or thread credentials. A 0.6 operation remains an operation. Its old `tool` declaration gives agents no tools. Upgrade the plugin to a version that [exports tools](agent-tools.md) and run the Agent with access to the local T3 Code installation. The Agent adds its own entry to T3 Code.
+
 ## Upgrade an npm installation
 
 1. Stop the running Kiroshi process cleanly with `SIGTERM` so workers exit and journals close cleanly.

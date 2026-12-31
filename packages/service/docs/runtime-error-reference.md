@@ -13,7 +13,7 @@ Every error crosses the runtime boundary as an `ApiError` conforming to `service
 | `invalid_input` | `400` | The request is malformed, misses or conflicts on its target, fails the operation's input JSON Schema, exceeds the input message byte limit, fails package-relative module containment or reuses a `callId` within the 15-minute retention window (`duplicate_call`). |
 | `unsupported_version` | `400` | The declared API version (`api`), operation major version (`operation`) or Agent protocol version (`agent_protocol`) is not supported. |
 | `unauthenticated` | `401` | The caller credential is missing, invalid, expired or revoked, or the page origin is not allowed. |
-| `denied` | `403` | The caller is not allowed to run the operation (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `tool_not_approved`, `not_owner`, `outside_session_scope`). |
+| `denied` | `403` | The caller is not allowed to run the operation (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `not_owner`). |
 | `unknown_operation` | `404` | No installed plugin publishes the requested operation name. |
 | `refused` | `409` | An owner configuration or placement change would break an active target or leave a reference dangling. |
 | `cancelled` | `409` | The caller cancelled the invocation before submission, while queued for a concurrency slot, while running in a worker process or while waiting on a host operation. Any crossing or late worker reply is discarded. |
@@ -31,7 +31,7 @@ Every error crosses the runtime boundary as an `ApiError` conforming to `service
 | `malformed_request` | Request JSON, backend declaration, module containment path or message byte length violates the contract. |
 | `missing_target` | The call request omits `target`. |
 | `thread_context_missing` | The call targets `thread-server` without a verified thread context. |
-| `target_conflict` | The named target conflicts with the call's thread context or tool target declaration. |
+| `target_conflict` | The named target conflicts with the call's thread context. |
 | `input_schema` | The call's `input` failed validation against the operation's declared JSON Schema. |
 | `duplicate_call` | The same caller reused `callId` within the 15-minute retention window (`CALL_RETENTION_MS`). |
 

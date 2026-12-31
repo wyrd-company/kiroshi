@@ -433,7 +433,7 @@ export const API_SCHEMA: unknown = {
         },
         "thread": {
           "$ref": "#/$defs/ThreadRef",
-          "description": "The active thread the frontend names. The Controller verifies it against the caller's pairing. A thread session carries its own thread and needs none."
+          "description": "The active thread the frontend names. The Controller verifies it against the caller's pairing."
         },
         "deadlineMs": {
           "type": "integer",
@@ -543,15 +543,13 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "DenialReason": {
-      "description": "Which check of the caller failed. `outside_session_scope`: a thread session used for anything but its approved tools and its own thread's events.",
+      "description": "Which check of the caller failed.",
       "enum": [
         "plugin_disabled",
         "grant_missing",
         "no_pairing",
         "thread_context_required",
-        "tool_not_approved",
-        "not_owner",
-        "outside_session_scope"
+        "not_owner"
       ]
     },
     "UnavailableReason": {
@@ -945,29 +943,6 @@ export const API_SCHEMA: unknown = {
         "none"
       ]
     },
-    "ToolTarget": {
-      "description": "The target an MCP tool addresses, taken from the approved session and never from model input.",
-      "enum": [
-        "controller",
-        "thread-server"
-      ]
-    },
-    "ToolDeclaration": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "$ref": "#/$defs/OperationName"
-        },
-        "target": {
-          "$ref": "#/$defs/ToolTarget"
-        }
-      },
-      "required": [
-        "name",
-        "target"
-      ],
-      "additionalProperties": false
-    },
     "OperationDescriptor": {
       "description": "A published operation, as `GET /v1/operations` lists it for the caller.",
       "type": "object",
@@ -996,9 +971,6 @@ export const API_SCHEMA: unknown = {
         },
         "thread": {
           "$ref": "#/$defs/ThreadRequirement"
-        },
-        "tool": {
-          "$ref": "#/$defs/ToolDeclaration"
         }
       },
       "required": [
@@ -1086,7 +1058,7 @@ export const API_SCHEMA: unknown = {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "The caller's Kiroshi session or thread session credential."
+          "description": "The caller's Kiroshi session credential."
         }
       },
       "required": [
@@ -3061,7 +3033,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "SignedOutPerson": {
-      "description": "API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session and thread session of the person ended at once, and their running work was interrupted with `access_revoked`.",
+      "description": "API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session of the person ended at once, and their running work was interrupted with `access_revoked`.",
       "type": "object",
       "properties": {
         "userId": {
@@ -4477,7 +4449,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "CallOrigin": {
-      "description": "API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent, with a thread session or through the MCP endpoint. `job`: a scheduled background job. `trigger`: an event on a T3 Code server.",
+      "description": "API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent in its own thread. `job`: a scheduled background job. `trigger`: an event on a T3 Code server.",
       "enum": [
         "person",
         "agent",
@@ -5196,11 +5168,10 @@ export const AGENT_SCHEMA: unknown = {
       ]
     },
     "CallerKind": {
-      "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1).",
+      "description": "The person, job or trigger behind an operation. A tool call carries its thread separately.",
       "enum": [
         "user",
         "job",
-        "thread-session",
         "trigger"
       ]
     },

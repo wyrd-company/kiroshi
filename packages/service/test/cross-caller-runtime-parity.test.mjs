@@ -2,12 +2,11 @@
 //
 // Installs two pinned versions of ONE synthetic plugin (`example.parity`) differing ONLY in
 // backend runtime (`1.0.0` JavaScript vs `2.0.0` standalone WebAssembly) and verifies identical
-// behavior across HTTP client (`POST /api/v1/calls`), MCP tool (`POST /mcp`), Codex stdio thread
-// session (`createCodexStdioAdapter`), and Controller background jobs for:
+// behavior across HTTP calls and background jobs for:
 // - success (on both Controller and Agent targets)
 // - invalid input (`invalid_input` / `input_schema`)
 // - unavailable dependency (`connection.call` failure without credential/stack leakage)
-// - cancellation (HTTP cancel, MCP abort, job disable)
+// - cancellation (HTTP cancel, job disable)
 // - expiry (idle `unauthenticated`/`expired` and mid-flight `interrupted`/`access_revoked`)
 // - revocation (mid-flight `interrupted`/`access_revoked` and post-revoke `denied`/`plugin_disabled`)
 // - stuck worker (`timeout` with service remaining responsive)
@@ -19,7 +18,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { createCodexStdioAdapter, createMemoryKeychain, formatMcpToolName, MCP_PATH } from "../src/mcp/index.mjs";
 import { signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import {
@@ -36,20 +34,6 @@ import { buildWasmModule, i32Const, I32, OP, writeEchoReply, writeStaticReply } 
 
 function makeScratch() {
   return mkdtempSync(join(tmpdir(), "kiroshi-parity-"));
-}
-
-async function mcpPost(origin, token, body, { signal } = {}) {
-  const res = await fetch(new URL(MCP_PATH, origin), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Origin: "t3code://app",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
-  return { status: res.status, body: await res.json().catch(() => null) };
 }
 
 /**
@@ -176,7 +160,6 @@ function parityOperations() {
       result: schemaOut,
       access: ["state.read", "connection.call:dep"],
       thread: "none",
-      tool: { name: "work", target: "controller" },
     },
     {
       name: "example.parity/v1/agent-work",
@@ -184,7 +167,6 @@ function parityOperations() {
       result: schemaOut,
       access: ["state.read", "connection.call:dep"],
       thread: "required",
-      tool: { name: "agent-work", target: "thread-server" },
     },
   ];
 }
@@ -299,7 +281,7 @@ export function resume(outcome) {
   return { jsDir, wasmDir, badUpgradeDir };
 }
 
-test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical results across HTTP, MCP, Codex thread session, and jobs, plus rejection of an incompatible upgrade and of an older version", async () => {
+test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical results across HTTP and jobs, plus rejection of an incompatible upgrade and of an older version", async () => {
   const scratch = makeScratch();
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -371,27 +353,6 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
     // Enable the plugin for Ana.
     await setPersonalPluginEnabled(controller, anaSession, { "example.parity": true });
 
-    // Register Codex stdio adapter and approve thread session for `work` + `agent-work`.
-    const regAdapter = await controller.api("adapters", { method: "POST", session: anaSession, body: { name: "codex-parity", environmentId: "env-a" } });
-    assert.equal(regAdapter.status, 201);
-    const keychain = createMemoryKeychain();
-    const codex = createCodexStdioAdapter({ controllerOrigin: controller.origin, adapterId: regAdapter.body.adapterId, keychain, threadId: "thread-parity" });
-    await codex.saveRegistrationToken(regAdapter.body.token);
-    const approveSession = async (ttlMs = 120_000) => {
-      const req = await codex.requestApproval({
-        tools: [
-          { pluginId: "example.parity", tool: "work" },
-          { pluginId: "example.parity", tool: "agent-work" },
-        ],
-        ttlMs,
-      });
-      await controller.api(`thread-sessions/requests/${req.body.requestId}/approve`, { method: "POST", session: anaSession, body: {} });
-      const claimed = await codex.claimApproval(req.body.requestId);
-      assert.equal(claimed.body.status, "approved");
-      return claimed.body;
-    };
-    let codexSess = await approveSession();
-
     // Bind ONLY to Controller first -> prove authorized caller sees `not_assigned` on Agent A before dispatch (no redirect!).
     await applyOwnerChange(controller, anaSession, { kind: "policy.put", policy: "parity-ctrl", plugins: ["example.parity"] });
     await applyOwnerChange(controller, anaSession, { kind: "binding.create", policy: "parity-ctrl", selector: { kind: "controller" } });
@@ -436,7 +397,6 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
     const runParitySuite = async (label) => {
       depBehavior = "ok";
 
-      // 1. Success across HTTP (Controller + Agent), MCP, Codex stdio (Controller + Agent), and Jobs (Controller + Agent)!
       const httpCtrl = await controller.v1("calls", {
         method: "POST",
         session: anaSession,
@@ -447,24 +407,6 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
         session: anaSession,
         body: { callId: `http-ok-agent-${label}`, operation: "example.parity/v1/work", target: { kind: "server", environmentId: "env-a" }, input: { mode: "ok" } },
       });
-      const mcpCtrl = await mcpPost(controller.origin, anaSession, {
-        jsonrpc: "2.0",
-        id: `mcp-ok-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "ok" } },
-      });
-      const codexCtrl = await codex.handleMessage({
-        jsonrpc: "2.0",
-        id: `codex-ok-ctrl-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "ok" } },
-      });
-      const codexAgent = await codex.handleMessage({
-        jsonrpc: "2.0",
-        id: `codex-ok-agent-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "agent-work"), arguments: { mode: "ok" } },
-      });
       nowMs += 5_000;
       await controller.extensions.jobs.tick(nowMs);
       const ctrlJobRecs = (await controller.v1(`jobs/${encodeURIComponent(ctrlJob.body.instanceId)}/records`, { session: anaSession })).body.records;
@@ -473,35 +415,17 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
       const expectedOk = { result: { key: "parity", exists: false, value: null } };
       assert.deepEqual(httpCtrl.body.result, expectedOk, `${label}: HTTP Controller ok`);
       assert.deepEqual(httpAgent.body.result, expectedOk, `${label}: HTTP Agent ok`);
-      assert.deepEqual(mcpCtrl.body.result.structuredContent.result, expectedOk, `${label}: MCP ok`);
-      assert.deepEqual(codexCtrl.result.structuredContent.result, expectedOk, `${label}: Codex Controller ok`);
-      assert.deepEqual(codexAgent.result.structuredContent.result, expectedOk, `${label}: Codex Agent ok`);
       assert.equal(ctrlJobRecs.at(-1).state, "completed", `${label}: Controller job ok`);
       assert.equal(agentJobRecs.at(-1).state, "completed", `${label}: Agent job ok`);
 
-      // 2. Invalid input (`invalid_input` / `input_schema`) across HTTP, MCP, Codex!
       const badInput = { mode: "invalid-mode" };
       const httpBad = await controller.v1("calls", {
         method: "POST",
         session: anaSession,
         body: { callId: `http-bad-${label}`, operation: "example.parity/v1/work", target: { kind: "controller" }, input: badInput },
       });
-      const mcpBad = await mcpPost(controller.origin, anaSession, {
-        jsonrpc: "2.0",
-        id: `mcp-bad-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: badInput },
-      });
-      const codexBad = await codex.handleMessage({
-        jsonrpc: "2.0",
-        id: `codex-bad-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: badInput },
-      });
       assert.equal(httpBad.body.error.code, "invalid_input");
       assert.equal(httpBad.body.error.reason, "input_schema");
-      assert.equal(mcpBad.body.result.structuredContent.error.reason, "input_schema");
-      assert.equal(codexBad.result.structuredContent.error.reason, "input_schema");
 
       // 3. Unavailable dependency (`connection.call:dep` fails -> caller-safe `backend_failed`, zero secret leakage)!
       depBehavior = "fail";
@@ -510,19 +434,7 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
         session: anaSession,
         body: { callId: `http-dep-${label}`, operation: "example.parity/v1/work", target: { kind: "controller" }, input: { mode: "dep?" } },
       });
-      const mcpDep = await mcpPost(controller.origin, anaSession, {
-        jsonrpc: "2.0",
-        id: `mcp-dep-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "dep?" } },
-      });
-      const codexDep = await codex.handleMessage({
-        jsonrpc: "2.0",
-        id: `codex-dep-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "dep?" } },
-      });
-      for (const res of [httpDep.body.result, mcpDep.body.result.structuredContent.result, codexDep.result.structuredContent.result]) {
+      for (const res of [httpDep.body.result]) {
         assert.equal(res.error.code, "backend_failed");
         assert.ok(!JSON.stringify(res).includes("INTERNAL_UPSTREAM_SECRET_500"));
         assert.ok(!JSON.stringify(res).includes("secret-dep-tok"));
@@ -567,30 +479,11 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
         session: anaSession,
         body: { callId: `rev-http-${label}`, operation: "example.parity/v1/work", target: { kind: "controller" }, input: { mode: "ok" } },
       });
-      const revMcp = await mcpPost(controller.origin, anaSession, {
-        jsonrpc: "2.0",
-        id: `rev-mcp-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "ok" } },
-      });
-      const revCodexList = await codex.handleMessage({ jsonrpc: "2.0", id: `rev-codex-list-${label}`, method: "tools/list" });
-      assert.deepEqual(revCodexList.result.tools, [], `${label}: Codex discovery stays filtered after disabling the plugin`);
-      const revCodexCall = await codex.handleMessage({
-        jsonrpc: "2.0",
-        id: `rev-codex-call-${label}`,
-        method: "tools/call",
-        params: { name: formatMcpToolName("example.parity", "work"), arguments: { mode: "ok" } },
-      });
       nowMs += 5_000;
       await controller.extensions.jobs.tick(nowMs);
       const revJobRec = (await controller.v1(`jobs/${encodeURIComponent(ctrlJob.body.instanceId)}/records`, { session: anaSession })).body.records.at(-1);
       assert.equal(revHttp.body.error.code, "denied");
       assert.equal(revHttp.body.error.reason, "plugin_disabled");
-      assert.equal(revMcp.body.result.structuredContent.error.code, "denied");
-      assert.equal(revMcp.body.result.structuredContent.error.reason, "plugin_disabled");
-      assert.equal(revCodexCall.result.isError, true, `${label}: Codex call fails after disabling the plugin`);
-      assert.equal(revCodexCall.result.structuredContent.error.code, "denied", `${label}: Codex error code parity`);
-      assert.equal(revCodexCall.result.structuredContent.error.reason, "plugin_disabled", `${label}: Codex error reason parity`);
       assert.equal(revJobRec.state, "denied");
       assert.equal(revJobRec.error.reason, "plugin_disabled");
 
@@ -652,24 +545,6 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
     // Run identical parity matrix on pinned Wasm 2.0.0 and assert exact runtime parity!
     const wasmSummary = await runParitySuite("wasm-2.0.0");
     assert.deepEqual(wasmSummary, jsSummary);
-
-    // 8. Expiry check (session expires -> `unauthenticated` / `expired` across HTTP & MCP)!
-    const shortTs = await controller.api("thread-sessions", {
-      method: "POST",
-      session: anaSession,
-      body: { environmentId: "env-a", threadId: "thread-parity", tools: [{ pluginId: "example.parity", tool: "work" }], ttlMs: 1_000 },
-    });
-    nowMs += 2_000;
-    const expHttp = await controller.v1("calls", {
-      method: "POST",
-      session: shortTs.body.token,
-      body: { callId: "exp-http", operation: "example.parity/v1/work", target: { kind: "controller" }, input: { mode: "ok" } },
-    });
-    const expMcp = await mcpPost(controller.origin, shortTs.body.token, { jsonrpc: "2.0", id: "exp-mcp", method: "tools/list" });
-    assert.equal(expHttp.status, 401);
-    assert.equal(expHttp.body.error.reason, "expired");
-    assert.equal(expMcp.status, 401);
-    assert.equal(expMcp.body.error.reason, "expired");
 
     // 9. Rejected incompatible upgrade (`3.0.0`, `os: ["plan9"]`) refuses with `incompatible_upgrade`
     //    and keeps working `2.0.0` Wasm pin intact!

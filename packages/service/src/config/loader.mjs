@@ -639,7 +639,7 @@ export function validateLayerObject(
             });
             continue;
           }
-        } else if (fieldPath === "agent.server" || fieldPath === "mcp-adapter.controller") {
+        } else if (fieldPath === "agent.server") {
           const parsedUrl = URL.parse(value);
           if (!parsedUrl || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") || parsedUrl.username || parsedUrl.password || parsedUrl.port === "0") {
             issues.push({
@@ -941,9 +941,6 @@ function buildDefaults(schema) {
       "backoff-max": schema.properties.supervisor.properties["backoff-max"].default,
       "max-restarts": schema.properties.supervisor.properties["max-restarts"].default,
       "restart-window": schema.properties.supervisor.properties["restart-window"].default,
-    },
-    "mcp-adapter": {
-      "wait-approval": schema.properties["mcp-adapter"].properties["wait-approval"].default,
     },
     staging: {
       "hold-listen": schema.properties.staging.properties["hold-listen"].default,

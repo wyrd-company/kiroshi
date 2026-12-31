@@ -139,8 +139,6 @@ test("nobody but the Controller can start a check", async (t) => {
     assert.equal((await call({ operation: `${caller}/v1/call`, input: { operation: `${PLUGIN}/v1/where` } })).body.result.result.state, "answered", "which calls another operation");
     assert.equal((await dispatcher.invokeJob({ userId, operation, target, input: {} })).error?.code, "unknown_operation", "a job");
     assert.equal((await dispatcher.invokeForThread({ origin: "trigger", thread: { environmentId: "env-a", threadId: "thread-1" }, operation, target, input: {} })).error?.code, "unknown_operation", "a trigger");
-    const thread = await controller.api("thread-sessions", { method: "POST", session: owner, body: { environmentId: "env-a", threadId: "thread-1", tools: [{ pluginId: PLUGIN, tool: "left" }] } });
-    assert.equal((await call({ operation }, thread.body.token)).body.error?.code, "unknown_operation", "a tool");
   }
   assert.ok(!(await controller.v1("operations", { session: owner })).body.operations.some(({ name }) => name === operation), "and nobody reads of it");
 
@@ -149,7 +147,6 @@ test("nobody but the Controller can start a check", async (t) => {
   for (const backend of [
     { jobs: [{ name: "sweep", operation, scope: "user", target: "controller", schedule: { intervalMs: 60_000 } }] },
     { triggers: [{ name: "on-new-thread", event: "thread.created", operation, target: "controller" }] },
-    { operations: [where, { ...checked, tool: { name: "left", target: "controller" } }] },
   ]) {
     const refused = await controller.api("plugins/stage", { method: "POST", session: owner, body: { kind: "local", directory: writeChecked(scratch, PLUGIN, { backend }) } });
     assert.ok(refused.status >= 400, JSON.stringify(backend));

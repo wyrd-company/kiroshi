@@ -203,5 +203,4 @@ export const updateCases: readonly UpdateCase[] = [
   { name: "a team base that changed is refused", state: everywhere, request, context: { baseRevision: 4 }, expect: refused("revision_conflict", ["team-base"]) },
   { name: "an unknown Agent is refused", state: everywhere, request: { ...request, places: [{ kind: "agent", agentId: "agent-z" }] }, expect: refused("unknown_agent", ["agent-z"]) },
   { name: "a user who is not a service owner updates nothing", state: everywhere, actor: { userId: "ben" }, request, expect: { error: { code: "denied", reason: "not_owner" } } },
-  { name: "an owner's thread session updates nothing", state: everywhere, actor: { userId: "ana", kind: "thread-session" }, request, expect: { error: { code: "denied", reason: "outside_session_scope" } } },
 ];

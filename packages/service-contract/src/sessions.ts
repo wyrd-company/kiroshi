@@ -119,7 +119,7 @@ export type SessionMarking = { readonly outcome: "recorded"; readonly session: R
 
 /**
  * Records that a server's owner revoked a recorded session or found it gone from the stock list.
- * A service owner, or the user whose session it was, records it; a thread session cannot.
+ * A service owner or the user whose session it was records it.
  */
 export function markSessionRevoked(
   sessions: readonly RecordedSession[],
@@ -127,7 +127,6 @@ export function markSessionRevoked(
   actor: { readonly userId: Identifier; readonly kind: CallerKind },
   request: SessionMark,
 ): SessionMarking {
-  if (actor.kind === "thread-session") return { outcome: "error", error: { code: "denied", message: "A thread session reaches only its approved tools and its own thread's events.", reason: "outside_session_scope" } };
   const session = sessions.find((candidate) => candidate.environmentId === request.environmentId && candidate.sessionId === request.sessionId);
   if (session === undefined) return { outcome: "error", error: { code: "refused", message: "No ended pairing recorded that session.", reason: "unknown_session", names: [request.sessionId] } };
   if (!owners.includes(actor.userId) && session.userId !== actor.userId) return { outcome: "error", error: { code: "denied", message: "Only a service owner or the session's user records it.", reason: "not_owner" } };

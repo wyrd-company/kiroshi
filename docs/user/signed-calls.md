@@ -57,7 +57,7 @@ The Controller sends a `POST` with this JSON. Only the `payload` and the choice 
 | --- | --- |
 | `connection` | The full name of the connection |
 | `sentAt` | When the Controller signed the call |
-| `caller.origin` | What began the call: `person`, `agent` or `job`. Kiroshi before 0.7.0 could also send `trigger` |
+| `caller.origin` | A person (`person`) or their background job (`job`). Calls from a thread have no person and cannot use a signed connection. |
 | `caller.place` | `controller`, or `server` when the plugin ran on a T3 Code server. For a call that one plugin made to another, `server` when any of them did |
 | `caller.pluginId` | The plugin that makes the call |
 | `caller.user` | The person with whose access the call runs. **They began it themselves only when `origin` is `person`.** `issuer` and `subject` together identify them, and `name` is `null` when the sign-in provider gives none |
@@ -153,8 +153,6 @@ KIROSHI_URL=https://kiroshi.example.com PORT=8080 node service.mjs
 | What began the call | `caller.origin` |
 | --- | --- |
 | A plugin's page or widget in the person's T3 Code window, or a program with the person's own Kiroshi session | `person` |
-| A coding agent's tool, through a thread session that the person approved | `agent` |
-| Anything that reaches Kiroshi's [MCP endpoint](mcp-and-codex.md), also with a person's own session, because coding agents connect there | `agent` |
 | A person's own background job, with `"scope": "user"` | `job` |
 
 - **It does not show that the person pressed something.** A plugin's page runs with the person's session and can call by itself. Install plugins that you trust.

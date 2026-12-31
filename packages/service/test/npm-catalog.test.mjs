@@ -119,11 +119,6 @@ test("owners can list and statically stage npm releases through API 1.2", async 
 
   await t.test("checks session scope, ownership and version before registry access", async () => {
     assert.equal((await list("", null)).status, 401);
-    const issued = controller.extensions.accounts.issueThreadSession(controller.extensions.accounts.verify(owner).user, {
-      environmentId: "example-env", threadId: "example-thread", tools: [{ pluginId: "example.links", tool: "example" }],
-    });
-    assert.equal((await list("", issued.token)).body.error.reason, "outside_session_scope");
-    assert.equal((await stage(NAME, VERSION, issued.token)).body.error.reason, "outside_session_scope");
     assert.equal((await list("", member)).body.error.reason, "not_owner");
     assert.equal((await stage(NAME, VERSION, member)).body.error.reason, "not_owner");
     assert.equal((await list("", owner, { "Kiroshi-Api-Version": "1.1" })).body.error.code, "unsupported_version");

@@ -188,7 +188,7 @@ test("the signed configuration requires sign-in whenever an identity provider is
   assert.equal(JSON.parse((await fetchAsset(controller.origin, "/kiroshi-config.json", next.identity)).body).signInRequired, true);
 });
 
-test("turning a plugin off for one person leaves another person's views, tools and background work, and a requirement brings back both", async (t) => {
+test("turning a plugin off for one person leaves another person's views and background work, and a requirement brings back both", async (t) => {
   const here = await world(t);
   let time = Date.now();
   const controller = await here.start({ clock: () => time, jobOptions: { tickIntervalMs: 0 } });
@@ -209,7 +209,7 @@ test("turning a plugin off for one person leaves another person's views, tools a
           runtime: "javascript",
           module: "backend.mjs",
           backendContract: "1.0",
-          operations: [{ name: operation, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none", tool: { name: "digest", target: "controller" } }],
+          operations: [{ name: operation, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" }],
           jobs: [{ name: "daily", operation, schedule: { intervalMs: 5_000 }, scope: "user", target: "controller", input: {} }],
         },
       },
@@ -232,12 +232,11 @@ test("turning a plugin off for one person leaves another person's views, tools a
     await controller.extensions.jobs.tick(time);
     return Promise.all([ben, eva].map(async (session) => {
       const views = (await controller.api("frontend/activation", { session })).body.plugins;
-      const listed = await fetch(new URL("/mcp", controller.origin), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
       const { records } = (await controller.v1(`jobs/${encodeURIComponent(jobs.get(session))}/records`, { session })).body;
-      return [views.length, (await listed.json()).result.tools.length, records.toSorted((a, b) => a.dueAt.localeCompare(b.dueAt)).at(-1).state];
+      return [views.length, records.toSorted((a, b) => a.dueAt.localeCompare(b.dueAt)).at(-1).state];
     }));
   };
-  const [works, off] = [[1, 1, "completed"], [0, 0, "denied"]];
+  const [works, off] = [[1, "completed"], [0, "denied"]];
   assert.deepEqual(await has(), [works, works]);
   assert.equal((await save(ben, { "example.digest": { enabled: false } })).status, 200);
   assert.deepEqual(await has(), [off, works]);

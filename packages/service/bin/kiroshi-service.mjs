@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // kiroshi / kiroshi-service: serves a Kiroshi frontend build to T3 Code Desktop as signed
-// assets, runs Kiroshi Controller / Agent / combined roles, provides the Codex MCP stdio
-// adapter, supervises single-instance installations, and validates/inspects runtime config.
+// assets, runs service roles, supervises installations and validates runtime config.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -47,12 +46,6 @@ const USAGE = `Usage:
                 [--supervisor-stop-timeout <duration>] [--supervisor-backoff-base <duration>]
                 [--supervisor-backoff-max <duration>] [--supervisor-max-restarts <n>]
                 [--supervisor-restart-window <duration>] [-- <service args...>]
-  kiroshi mcp-adapter [--config <file>] [--mcp-adapter-controller <origin>]
-                [--mcp-adapter-adapter-id <id>] [--mcp-adapter-keychain <file>]
-                [--request-tools <json>] [--mcp-adapter-ttl <duration>]
-                [--mcp-adapter-wait-approval <duration>] [--renew] [--renew-only]
-  kiroshi mcp-adapter store-registration [--config <file>] [--mcp-adapter-adapter-id <id>]
-                [--mcp-adapter-keychain <file>] [--token-file <file>]
   kiroshi fingerprint [--config <file>] [--state <dir>]
   kiroshi status [--config <file>] [--state <dir>]
   kiroshi version [--json]
@@ -114,10 +107,6 @@ try {
       rollback: { type: "boolean" },
       "enroll-only": { type: "boolean" },
       "retry-enroll": { type: "boolean" },
-      "token-file": { type: "string" },
-      "request-tools": { type: "string" },
-      renew: { type: "boolean" },
-      "renew-only": { type: "boolean" },
     },
   });
 } catch (error) {
@@ -405,114 +394,6 @@ if (command === "fingerprint" || command === "status") {
   } else {
     await runServeCommand(loaded, { forbidLocalAgent: false });
   }
-} else if (command === "mcp-adapter") {
-  const subcommand = positionals[1];
-  const mcpCfg = loaded.config["mcp-adapter"] ?? {};
-  const adapterId = mcpCfg["adapter-id"];
-  const keychainFile = mcpCfg.keychain;
-  const { createCodexStdioAdapter, createFileKeychain, createOsKeychain } = await import("../src/mcp/index.mjs");
-  const keychain = keychainFile ? createFileKeychain(keychainFile) : createOsKeychain();
-
-  if (subcommand === "store-registration") {
-    if (!adapterId) fail(2, "Set mcp-adapter.adapter-id (--mcp-adapter-adapter-id or KIROSHI_MCP_ADAPTER_ADAPTER_ID).");
-    const tokenFile = options["token-file"];
-    let rawToken = "";
-    if (tokenFile) {
-      rawToken = readFileSync(tokenFile, "utf8").trim();
-    } else {
-      const chunks = [];
-      for await (const chunk of process.stdin) chunks.push(chunk);
-      rawToken = Buffer.concat(chunks).toString("utf8").trim();
-    }
-    if (!rawToken) fail(2, "Provide the adapter registration token via --token-file or stdin (never argv).");
-    const setupAdapter = createCodexStdioAdapter({
-      controllerOrigin: mcpCfg.controller ?? "http://127.0.0.1:3780",
-      adapterId,
-      keychain,
-      threadId: "",
-    });
-    await setupAdapter.saveRegistrationToken(rawToken);
-    process.stderr.write(`${JSON.stringify({ event: "registration-stored", adapterId, keychain: keychain.kind })}\n`);
-    process.exit(0);
-  }
-
-  const controllerOrigin = mcpCfg.controller;
-  if (!controllerOrigin || !adapterId) {
-    fail(2, "Set mcp-adapter.controller and mcp-adapter.adapter-id (--mcp-adapter-controller and --mcp-adapter-adapter-id).");
-  }
-
-  const adapter = createCodexStdioAdapter({
-    controllerOrigin,
-    adapterId,
-    keychain,
-    threadId: process.env.T3CODE_THREAD_ID ?? "",
-  });
-
-  const existing = await adapter.loadSession();
-  const rawTools = options["request-tools"];
-  const ttlMs = mcpCfg.ttl ? parseDurationMs(mcpCfg.ttl) : undefined;
-  const waitMs = parseDurationMs(mcpCfg["wait-approval"] ?? "2m") ?? 120_000;
-
-  if (!existing && rawTools !== undefined) {
-    let parsedTools;
-    try {
-      parsedTools = JSON.parse(rawTools);
-    } catch {
-      fail(2, "--request-tools must be a JSON array of { pluginId, tool } entries.");
-    }
-    const approval = await adapter.ensureApprovedSession({
-      tools: parsedTools,
-      ttlMs,
-      timeoutMs: waitMs,
-      onPending(request) {
-        process.stderr.write(
-          `${JSON.stringify({
-            event: "approval-requested",
-            requestId: request.requestId,
-            environmentId: request.environmentId,
-            threadId: request.threadId,
-            proposedExpiresAt: request.proposedExpiresAt,
-          })}\n`,
-        );
-      },
-    });
-    if (approval.status === "approved") {
-      process.stderr.write(
-        `${JSON.stringify({
-          event: "session-approved",
-          sessionId: approval.session.sessionId,
-          expiresAt: approval.session.expiresAt,
-          approvedExpiresAt: approval.session.approvedExpiresAt,
-        })}\n`,
-      );
-    } else if (approval.status === "denied" || approval.status === "expired" || approval.status === "timeout") {
-      fail(3, `Thread session approval ${approval.status}.`);
-    } else {
-      fail(3, `Thread session approval failed: ${approval.response?.body?.error?.message ?? "unknown error"}`);
-    }
-  } else if (existing && (options.renew || options["renew-only"])) {
-    const renewed = await adapter.renewSession({ ttlMs });
-    if (renewed.status !== 200) {
-      fail(3, `Thread session renewal failed: ${renewed.body?.error?.message ?? renewed.status}`);
-    }
-    process.stderr.write(
-      `${JSON.stringify({
-        event: "session-renewed",
-        sessionId: renewed.body.sessionId,
-        expiresAt: renewed.body.expiresAt,
-        approvedExpiresAt: renewed.body.approvedExpiresAt,
-      })}\n`,
-    );
-    if (options["renew-only"]) process.exit(0);
-  } else if (options["renew-only"]) {
-    fail(3, "No active thread session found in keychain to renew.");
-  }
-
-  const handle = adapter.attachStdio(process.stdin, process.stdout);
-  process.stdin.on("end", () => {
-    handle.close();
-    process.exit(0);
-  });
 } else if (command === "agent") {
   await runAgentCommand(loaded, process.env);
 } else if (command === "serve") {

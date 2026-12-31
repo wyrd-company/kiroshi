@@ -5,7 +5,7 @@
 //   2. the caller's credential                                 unauthenticated
 //   3. the request against the declared version's schema       invalid_input (missing_target, malformed_request)
 //   4. the operation's published name                          unknown_operation, unsupported_version (operation)
-//   5. the target the call names, and a thread session's tool    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
+//   5. the target the call names    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
 //   6. the caller: enabled, tool, pairing, thread      denied
 //      (for a call without a person only the thread counts)
 //   7. the target: assigned, compatible, reach, ready, active  unavailable
@@ -71,18 +71,16 @@ const MESSAGES: Readonly<Record<string, string>> = {
   target_conflict: "The call's server differs from the server of its thread.",
   input_schema: "The input does not match the operation's input schema.",
   plugin_disabled: "The plugin is not enabled for you.",
-  tool_not_approved: "This tool is not approved for the thread session.",
   no_pairing: "You have not paired this server through its Agent.",
   thread_context_required: "This operation needs a verified thread context.",
-  outside_session_scope: "A thread session reaches only its approved tools and its own thread's events.",
 };
 
 const message = (key: string): string => MESSAGES[key] ?? `Unavailable: ${key.replaceAll("_", " ")}.`;
 const fail = (error: ApiError): CallDecision => ({ outcome: "error", error });
 
-/** The verified thread context of a call: the thread that a thread session, an agent or a trigger acts for, or the thread the frontend names when the caller holds a pairing with its server. */
+/** The verified thread context of a call: the thread that an agent or a trigger acts for, or the thread the frontend names when the caller holds a pairing with its server. */
 export function verifiedThread(caller: CallerModel, named: ThreadRef | undefined): { readonly thread?: ThreadRef; readonly conflict: boolean } {
-  if (caller.kind === "thread-session" || caller.userId === undefined) {
+  if (caller.userId === undefined) {
     if (caller.thread === undefined) return { conflict: false };
     const conflict = named !== undefined && (named.environmentId !== caller.thread.environmentId || named.threadId !== caller.thread.threadId);
     return { thread: caller.thread, conflict };
@@ -164,9 +162,7 @@ export function decideCall(state: ControllerModel, caller: CallerModel, decoded:
   const { plugin, operation } = found;
 
   const { thread, conflict } = verifiedThread(caller, request.thread);
-  // A thread session calls a registered tool, whose declaration fixes the target it addresses.
-  const toolConflict = caller.kind === "thread-session" && operation.tool !== undefined && request.target !== undefined && request.target.kind !== operation.tool.target;
-  const resolution = resolveTarget(state, request.target, thread, conflict || toolConflict);
+  const resolution = resolveTarget(state, request.target, thread, conflict);
   if (resolution.outcome === "error") return fail(resolution.error);
   const { target, named, agent } = resolution;
 
@@ -174,12 +170,6 @@ export function decideCall(state: ControllerModel, caller: CallerModel, decoded:
   // team use a plugin wherever an owner placed it, which the next step checks.
   const isPersons = caller.userId !== undefined;
   if (isPersons && !caller.enabled.includes(plugin.pluginId)) return fail({ code: "denied", message: message("plugin_disabled"), reason: "plugin_disabled" });
-  if (caller.kind === "thread-session") {
-    const tool = operation.tool;
-    if (tool === undefined || !(caller.tools ?? []).some((grant) => grant.pluginId === plugin.pluginId && grant.tool === tool.name)) {
-      return fail({ code: "denied", message: message("tool_not_approved"), reason: "tool_not_approved" });
-    }
-  }
   if (isPersons && agent !== undefined && pairingThrough(caller.pairings, agent) === undefined) return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
   if (operation.thread === "required") {
     if (thread === undefined) return fail({ code: "denied", message: message("thread_context_required"), reason: "thread_context_required" });
@@ -213,11 +203,6 @@ export function decideSubscription(
   options: { readonly apiVersion: string } = { apiVersion: API_VERSION },
 ): SubscriptionDecision {
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
-  if (caller.kind === "thread-session") {
-    const own = caller.thread;
-    const inside = request.topic === "thread" && own !== undefined && request.environmentId === own.environmentId && request.threadId === own.threadId;
-    if (!inside) return { outcome: "error", error: { code: "denied", message: message("outside_session_scope"), reason: "outside_session_scope" } };
-  }
   const since = request.topic === "configuration" ? "1.1" : request.topic === "plugins" ? "1.3" : "1.0";
   if (!acceptsVersion(options.apiVersion, since)) {
     return { outcome: "error", error: { code: "invalid_input", message: `The \`${request.topic}\` topic needs API ${since}.`, reason: "malformed_request" } };

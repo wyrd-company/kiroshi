@@ -1,7 +1,7 @@
 // Access decisions for calls, on the walkthrough's bound state: qualified names and versions,
 // authentication, every target form, every denial and every unavailability the Controller
 // answers before dispatch, and the calls that reach exactly their intended target.
-import type { CallDecision, CallerModel, CallInput, ControllerModel, PersonCallerModel, Target } from "../src/index.ts";
+import type { CallDecision, CallerModel, CallInput, ControllerModel, Target } from "../src/index.ts";
 import { ana, ben, bound, change, withAgent } from "./world.ts";
 
 export interface CallCase {
@@ -33,36 +33,19 @@ const unavailable = (reason: string, environmentId?: string) => ({ outcome: "err
 const denied = (reason: string) => ({ outcome: "error", error: { code: "denied", reason } }) as const;
 const invalid = (reason: string) => ({ outcome: "error", error: { code: "invalid_input", reason } }) as const;
 
-export const threadSession: PersonCallerModel = { ...ana, kind: "thread-session", sessionId: "tsession-1", thread: { environmentId: "env-a", threadId: "thread-1" }, tools: [{ pluginId: "example.probe", tool: "inspect" }] };
+const removedTag = change(bound, { kind: "agent.tags", agentId: "agent-b", tags: [] });
 
 /** A coding agent's call from thread-1 on env-a. Nobody enabled, allowed or paired anything for it. */
 export const agentCall: CallerModel = { kind: "agent", thread: { environmentId: "env-a", threadId: "thread-1" }, authentication: "ok", enabled: [], pairings: [] };
 /** A shared job, which the team owns. */
 export const teamJob: CallerModel = { kind: "job", authentication: "ok", enabled: [], pairings: [] };
 
-/** `bound` with `example.probe`'s inspect operation registered as the tool `inspect-tool`, or with no tool at all. */
-const retooled = (tool: { readonly name: string; readonly target: "controller" | "thread-server" } | undefined): ControllerModel => ({
-  ...bound,
-  plugins: bound.plugins.map((plugin) =>
-    plugin.pluginId !== "example.probe"
-      ? plugin
-      : {
-          ...plugin,
-          releases: plugin.releases.map((release) => ({
-            ...release,
-            operations: release.operations.map(({ tool: _tool, ...operation }) => (tool === undefined ? operation : { ...operation, tool })),
-          })),
-        },
-  ),
-});
-const removedTag = change(bound, { kind: "agent.tags", agentId: "agent-b", tags: [] });
 
 export const callCases: readonly CallCase[] = [
   // The intended target, and only it.
   { name: "a call addressed to env-a runs on agent-a", state: bound, caller: ana, request: probe({ kind: "server", environmentId: "env-a" }), expect: probeOn(agentA) },
   { name: "a call addressed to env-b runs on agent-b", state: bound, caller: ana, request: probe({ kind: "server", environmentId: "env-b" }, { thread: { environmentId: "env-b", threadId: "thread-9" } }), expect: probeOn(agentB) },
   { name: "thread-server resolves to the Agent of the thread's server", state: bound, caller: ana, request: probe({ kind: "thread-server" }), expect: probeOn(agentA) },
-  { name: "a thread session's own thread decides thread-server", state: bound, caller: threadSession, request: bare(probe({ kind: "thread-server" })), expect: probeOn(agentA) },
   {
     name: "a Controller call runs on the Controller",
     state: bound,
@@ -112,7 +95,6 @@ export const callCases: readonly CallCase[] = [
 
   // Authentication.
   { name: "an expired session is unauthenticated", state: bound, caller: { ...ana, authentication: "expired" }, request: notes({ kind: "controller" }), expect: { outcome: "error", error: { code: "unauthenticated", reason: "expired" } } },
-  { name: "a revoked thread session is unauthenticated", state: bound, caller: { ...threadSession, authentication: "revoked" }, request: probe({ kind: "thread-server" }), expect: { outcome: "error", error: { code: "unauthenticated", reason: "revoked" } } },
 
   // Resolving the target.
   { name: "a call without a target is invalid", state: bound, caller: ana, request: { callId: "call-3", operation: "example.notes/v1/summarize", input: {} }, expect: invalid("missing_target") },
@@ -125,13 +107,6 @@ export const callCases: readonly CallCase[] = [
     expect: invalid("thread_context_missing"),
   },
   { name: "a named server that differs from the thread's server is invalid", state: bound, caller: ana, request: probe({ kind: "server", environmentId: "env-b" }), expect: invalid("target_conflict") },
-  {
-    name: "a thread session cannot name another thread",
-    state: bound,
-    caller: threadSession,
-    request: probe({ kind: "thread-server" }, { thread: { environmentId: "env-b", threadId: "thread-9" } }),
-    expect: invalid("target_conflict"),
-  },
   { name: "a server with no Agent is unavailable", state: bound, caller: ana, request: bare(probe({ kind: "server", environmentId: "env-z" })), expect: unavailable("no_agent", "env-z") },
   {
     name: "a server whose Agent is pending approval is unavailable",
@@ -150,37 +125,6 @@ export const callCases: readonly CallCase[] = [
 
   // The caller. A binding never grants access.
   { name: "a plugin disabled in the caller's configuration is denied", state: bound, caller: { ...ana, enabled: ["example.notes"] }, request: probe({ kind: "server", environmentId: "env-a" }), expect: denied("plugin_disabled") },
-  { name: "a thread session may call only its approved tools", state: bound, caller: { ...threadSession, tools: [] }, request: probe({ kind: "thread-server" }), expect: denied("tool_not_approved") },
-  {
-    name: "a thread session calls a tool by the name the operation registered for it",
-    state: retooled({ name: "inspect-tool", target: "thread-server" }),
-    caller: { ...threadSession, tools: [{ pluginId: "example.probe", tool: "inspect-tool" }] },
-    request: bare(probe({ kind: "thread-server" })),
-    expect: probeOn(agentA),
-  },
-  {
-    name: "approving the operation's own name does not approve a tool registered under another name",
-    state: retooled({ name: "inspect-tool", target: "thread-server" }),
-    caller: threadSession,
-    request: bare(probe({ kind: "thread-server" })),
-    expect: denied("tool_not_approved"),
-  },
-  { name: "an operation that declares no tool cannot be called by a thread session", state: retooled(undefined), caller: threadSession, request: bare(probe({ kind: "thread-server" })), expect: denied("tool_not_approved") },
-  {
-    name: "a tool of the same name from another plugin is not approved",
-    state: bound,
-    caller: { ...threadSession, tools: [{ pluginId: "example.notes", tool: "inspect" }] },
-    request: bare(probe({ kind: "thread-server" })),
-    expect: denied("tool_not_approved"),
-  },
-  { name: "a thread session addresses only the target its tool declares", state: bound, caller: threadSession, request: bare(probe({ kind: "server", environmentId: "env-a" })), expect: invalid("target_conflict") },
-  {
-    name: "a tool that addresses the Controller cannot be pointed at a server",
-    state: retooled({ name: "inspect", target: "controller" }),
-    caller: threadSession,
-    request: bare(probe({ kind: "thread-server" })),
-    expect: invalid("target_conflict"),
-  },
   { name: "Ben has no pairing with env-a, so his call there is denied", state: bound, caller: ben, request: bare(probe({ kind: "server", environmentId: "env-a" })), expect: denied("no_pairing") },
   {
     name: "a pairing the Controller holds does not serve an Agent target",
@@ -190,13 +134,6 @@ export const callCases: readonly CallCase[] = [
     expect: denied("no_pairing"),
   },
   { name: "an operation that needs a thread is denied without one", state: bound, caller: ana, request: bare(probe({ kind: "server", environmentId: "env-a" })), expect: denied("thread_context_required") },
-  {
-    name: "a thread-required Controller tool is denied once the user removes their pairing for its environment",
-    state: retooled({ name: "inspect", target: "controller" }),
-    caller: { ...threadSession, pairings: [] },
-    request: bare(probe({ kind: "controller" })),
-    expect: denied("no_pairing"),
-  },
 
   // The target. The call never moves elsewhere.
   { name: "an operation that needs a thread is denied on the Controller before assignment is checked", state: bound, caller: ana, request: bare(probe({ kind: "controller" })), expect: { outcome: "error", error: { code: "denied", reason: "thread_context_required" } } },

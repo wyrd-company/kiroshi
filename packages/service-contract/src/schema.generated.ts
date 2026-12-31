@@ -119,7 +119,7 @@ export interface CallRequest {
   readonly operation: QualifiedOperationName;
   readonly target: Target;
   readonly input: JsonValue;
-  /** The active thread the frontend names. The Controller verifies it against the caller's pairing. A thread session carries its own thread and needs none. */
+  /** The active thread the frontend names. The Controller verifies it against the caller's pairing. */
   readonly thread?: ThreadRef;
   /** A deadline shorter than the operation's own, in milliseconds. */
   readonly deadlineMs?: number;
@@ -155,8 +155,8 @@ export type AuthenticationReason = (typeof AUTHENTICATION_REASONS)[number];
 export const VERSION_REASONS = ["api", "operation", "agent_protocol"] as const;
 export type VersionReason = (typeof VERSION_REASONS)[number];
 
-/** Which check of the caller failed. `outside_session_scope`: a thread session used for anything but its approved tools and its own thread's events. */
-export const DENIAL_REASONS = ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner", "outside_session_scope"] as const;
+/** Which check of the caller failed. */
+export const DENIAL_REASONS = ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "not_owner"] as const;
 export type DenialReason = (typeof DENIAL_REASONS)[number];
 
 /** Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package and, since API 1.3, a newer version and adding a source. API 1.3 adds `secrets_unreachable`, which answers entering and removing a secret, when OpenBao or Vault does not answer. A caller of an earlier version receives `server_unavailable` in its place. Each names the Controller as the target. */
@@ -264,14 +264,6 @@ export type BackendRuntime = (typeof BACKEND_RUNTIMES)[number];
 /** Whether an operation needs a verified thread context. */
 export type ThreadRequirement = "required" | "none";
 
-/** The target an MCP tool addresses, taken from the approved session and never from model input. */
-export type ToolTarget = "controller" | "thread-server";
-
-export interface ToolDeclaration {
-  readonly name: OperationName;
-  readonly target: ToolTarget;
-}
-
 /** A published operation, as `GET /v1/operations` lists it for the caller. */
 export interface OperationDescriptor {
   readonly name: QualifiedOperationName;
@@ -281,7 +273,6 @@ export interface OperationDescriptor {
   readonly result: JsonSchemaObject;
   readonly access: readonly AccessName[];
   readonly thread: ThreadRequirement;
-  readonly tool?: ToolDeclaration;
 }
 
 /** `GET /v1/operations`. */
@@ -306,7 +297,7 @@ export interface Availability {
 export interface ClientHello {
   readonly type: "hello";
   readonly apiVersion: ApiVersion;
-  /** The caller's Kiroshi session or thread session credential. */
+  /** The caller's Kiroshi session credential. */
   readonly session: string;
 }
 
@@ -871,7 +862,7 @@ export interface PersonList {
   }[];
 }
 
-/** API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session and thread session of the person ended at once, and their running work was interrupted with `access_revoked`. */
+/** API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session of the person ended at once, and their running work was interrupted with `access_revoked`. */
 export interface SignedOutPerson {
   readonly userId: Identifier;
   /** How many sessions ended. */
@@ -1284,7 +1275,7 @@ export interface PluginConnectionSet {
   readonly credential?: SecretEntry | null;
 }
 
-/** API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent, with a thread session or through the MCP endpoint. `job`: a scheduled background job. `trigger`: an event on a T3 Code server. */
+/** API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent in its own thread. `job`: a scheduled background job. `trigger`: an event on a T3 Code server. */
 export type CallOrigin = "person" | "agent" | "job" | "trigger";
 
 /** API 1.4. Who began a signed call, as the Controller states it. No plugin can set or change it. */
@@ -1478,8 +1469,8 @@ export type Integrity = string;
 export const HOST_OPERATIONS = ["config.read", "state.read", "state.write", "shared.list", "shared.read", "shared.write", "shared.delete", "thread.read", "thread.command", "connection.call", "plugin.invoke", "setup.changed"] as const;
 export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 
-/** Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1). */
-export const CALLER_KINDS = ["user", "job", "thread-session", "trigger"] as const;
+/** The person, job or trigger behind an operation. A tool call carries its thread separately. */
+export const CALLER_KINDS = ["user", "job", "trigger"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
 
 /** Protocol 1.6 assigned plugin's effective team settings for listing tools on this server. */

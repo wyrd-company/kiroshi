@@ -8,7 +8,7 @@ set -eu
 
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    run|serve|agent|config|supervise|mcp-adapter|fingerprint|status|version|--version|-v|--help|-h)
+    run|serve|agent|config|supervise|fingerprint|status|version|--version|-v|--help|-h)
       exec kiroshi-service "$@"
       ;;
   esac

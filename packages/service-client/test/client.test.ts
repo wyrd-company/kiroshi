@@ -72,11 +72,6 @@ describe("the client", () => {
     assert.deepEqual([notes.target, notes.result.summary], [{ kind: "controller" }, "Notes on release."]);
   });
 
-  it("calls a thread tool with a thread session, whose target comes from the session", async () => {
-    const result = await client("session-thread").call("example.probe/v1/inspect", { target: { kind: "thread-server" }, input: {} });
-    assert.deepEqual(result.target, { kind: "agent", agentId: "agent-a", environmentId: "env-a" });
-  });
-
   it("reports a denied call with its reason, before anything is dispatched", async () => {
     const error = await rejection(client("session-ben").call("example.probe/v1/inspect", { target: { kind: "server", environmentId: "env-a" }, input: {} }));
     assert.deepEqual([error.status, error.code, error.reason], [403, "denied", "no_pairing"]);
@@ -149,14 +144,6 @@ describe("the client", () => {
     assert.deepEqual((await client("session-ana").sessions()).sessions.map((session) => session.sessionId), ["session-old", "session-ana-old"]);
     assert.deepEqual(await ben.jobRecords("job-ben"), { records: [] });
     assert.equal((await rejection(ben.jobRecords("job-ana"))).reason, "not_owner");
-    const thread = client("session-thread");
-    assert.deepEqual((await thread.operations()).operations.map((operation) => operation.name), ["example.probe/v1/inspect"]);
-    for (const read of [() => thread.agents(), () => thread.sessions(), () => thread.policies(), () => thread.assignment(), () => thread.availability(), () => thread.jobRecords("job-ana")]) {
-      const error = await rejection(read());
-      assert.deepEqual([error.code, error.reason], ["denied", "outside_session_scope"]);
-    }
-    const change = await rejection(thread.change({ change: { kind: "policy.put", policy: "team", plugins: [] } }));
-    assert.deepEqual([change.code, change.reason], ["denied", "outside_session_scope"], "an owner's thread session changes nothing");
   });
 
   it("records a session marked revoked for its owner or a service owner, and lists it no more", async () => {
@@ -168,8 +155,6 @@ describe("the client", () => {
     const marked = await ben.markSessionRevoked({ environmentId: "env-b", sessionId: "session-old" });
     assert.equal(marked.state, "marked_revoked");
     assert.deepEqual((await ben.sessions()).sessions, []);
-    const thread = await rejection(client("session-thread").markSessionRevoked({ environmentId: "env-a", sessionId: "session-ana-old" }));
-    assert.deepEqual([thread.code, thread.reason], ["denied", "outside_session_scope"]);
   });
 
   it("approves a changed server identity only from a service owner, after confirmation", async () => {
@@ -185,16 +170,6 @@ describe("the client", () => {
     const agentA = (await ana.agents()).agents.find((agent) => agent.agentId === "agent-a");
     assert.deepEqual([agentA?.server.environmentId, agentA?.ready], ["env-a2", false]);
     assert.ok((await ana.sessions()).sessions.some((session) => session.sessionId === "session-ana-a" && session.state === "deletion_unconfirmed"), "the old server's session is recorded");
-  });
-
-  it("limits a thread session's events to its own thread", async () => {
-    const thread = client("session-thread");
-    const own = thread.subscribe({ topic: "thread", environmentId: "env-a", threadId: "thread-1" }, { event: () => {} });
-    await own.ready;
-    for (const request of [{ topic: "thread", environmentId: "env-a", threadId: "thread-2" }, { topic: "thread", environmentId: "env-a" }, { topic: "availability" }, { topic: "configuration" }, { topic: "plugins" }] as const) {
-      const end = await thread.subscribe(request, { event: () => assert.fail("no event") }).ended;
-      assert.deepEqual(end.kind === "error" && [end.error.code, "reason" in end.error && end.error.reason], ["denied", "outside_session_scope"]);
-    }
   });
 
   it("subscribes a user to configuration changes", async () => {

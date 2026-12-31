@@ -40,7 +40,7 @@ kiroshi run --role combined \
 kiroshi run --role controller --state ~/.kiroshi/service --origin http://127.0.0.1:3780
 ```
 
-- **Controller alone:** runs the signed frontend, configuration web UI, extension API, MCP server, and scheduler without a local Agent. Passing `--agent-server` with `--role controller` is refused.
+- **Controller alone:** runs the signed frontend, configuration web UI, extension API, and scheduler without a local Agent. Passing `--agent-server` with `--role controller` is refused.
 
 ```sh
 kiroshi run --role controller \

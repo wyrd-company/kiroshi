@@ -528,7 +528,7 @@ describe("plugin package schema and rules", () => {
     assert.deepEqual(places(job("controller")), ["controller"]);
     assert.deepEqual(places(job("server")), ["controller", "server"]);
     assert.deepEqual(places({ backend: { ...backend, backendContract: "1.1", triggers: [{ name: "greet", event: "thread.created", operation: operation!.name, target: "thread-server" }] } }), ["controller", "server"]);
-    assert.deepEqual(places({ backend: { ...backend, operations: [{ ...operation, tool: { name: "echo", target: "thread-server" } }] } }), ["controller", "server"]);
+    assert.deepEqual(places({ backend: { ...backend, operations: [{ ...operation, tool: { name: "echo", target: "thread-server" } }] } }), ["controller"], "a legacy tool declaration has no effect");
     const current = { backend: { ...backend, backendContract: "1.3" } };
     assert.deepEqual(places({ ...current, places: ["server"] }), ["server"], "what the manifest says wins");
     const bundle = validatePluginManifest({ ...pkg, kiroshi: { pluginId: "example.notes", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } });
@@ -649,7 +649,6 @@ describe("plugin package schema and rules", () => {
     for (const refused of [
       checks({ ...helper, access: ["state.read"] }),
       checks({ ...helper, thread: "required" }),
-      checks({ ...helper, tool: { name: "helper", target: "controller" } }),
       checks(helper, { check: "example.notes/v1/other" }),
       checks(helper, { check: true }),
       checks(helper, { jobs: [{ name: "hourly", operation: helper.name, schedule: { intervalMs: 3_600_000 }, scope: "shared", target: "controller" }] }),

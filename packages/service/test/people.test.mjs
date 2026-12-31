@@ -73,14 +73,12 @@ test("a service owner signs a person out everywhere at once, running work and jo
     const socket = await openEvents(controller);
     socket.send({ type: "hello", apiVersion: "1.1", session: second.session });
     await socket.next((message) => message.type === "welcome");
-    const threads = controller.extensions.accounts;
-    const thread = threads.issueThreadSession({ userId: aliceId }, { environmentId: "env-a", threadId: "th-1", tools: [{ pluginId: "example.waits", tool: "wait" }] });
+    const accounts = controller.extensions.accounts;
 
     // Only an owner reads the people and signs them out.
     const denied = await outside(`people/${owner.user.userId}/sign-out`, { method: "POST", session: first.session, body: {} });
     assert.deepEqual([denied.status, denied.body.error.reason], [403, "not_owner"]);
     assert.equal((await outside("people", { session: first.session })).body.error.reason, "not_owner");
-    assert.equal((await outside("people", { session: thread.token })).body.error.reason, "outside_session_scope");
     assert.equal((await controller.api("people", { session: owner.session, headers: { [API_VERSION_HEADER]: "1.1" } })).body.error.code, "unsupported_version");
     const unknown = await outside("people/user-unknown/sign-out", { method: "POST", session: owner.session, body: {} });
     assert.deepEqual([unknown.status, unknown.body.error.reason], [409, "unknown_user"]);
@@ -92,13 +90,13 @@ test("a service owner signs a person out everywhere at once, running work and jo
 
     const ended = await outside(`people/${aliceId}/sign-out`, { method: "POST", session: owner.session, body: {} });
     valid("SignedOutPerson", ended.body);
-    assert.deepEqual([ended.status, ended.body], [200, { userId: aliceId, ended: 3 }]);
+    assert.deepEqual([ended.status, ended.body], [200, { userId: aliceId, ended: 2 }]);
     const [hers] = await Promise.all([calls[0], socket.closed]);
     assert.deepEqual([hers.status, hers.body.error.code, hers.body.error.reason], [502, "interrupted", "access_revoked"]);
     const jobEnd = await job;
     assert.deepEqual([jobEnd.outcome, jobEnd.error.code, jobEnd.error.reason], ["error", "interrupted", "access_revoked"], "a background job stops too, though it runs without a session");
     assert.equal(socket.messages.at(-1).error.reason, "revoked");
-    for (const token of [first.session, second.session, thread.token]) assert.equal(threads.verify(token).reason, "revoked");
+    for (const token of [first.session, second.session]) assert.equal(accounts.verify(token).reason, "revoked");
 
     for (const finish of waiting) finish({ ok: true });
     assert.deepEqual((await calls[1]).body.result, { finished: true }, "another person's work goes on");
@@ -124,21 +122,6 @@ async function hold(service, path, { session, headers = {} }) {
     return { status: response.status, body: await response.json() };
   };
 }
-
-test("a session that ends while a request for a thread session arrives starts none", async () => {
-  const service = await startController({ scratch, provider });
-  try {
-    for (const path of ["thread-sessions", "thread-sessions/requests/treq-1/approve"]) {
-      const { session } = (await signIn(service, provider)).done.body;
-      const finish = await hold(service, path, { session });
-      await service.api("auth/sign-out", { method: "POST", session });
-      const answer = await finish(`"environmentId":"env-a","threadId":"th-1","tools":[{"pluginId":"example.waits","tool":"wait"}]}`);
-      assert.deepEqual([answer.status, answer.body.error.reason], [401, "revoked"], path);
-    }
-  } finally {
-    await service.stop();
-  }
-});
 
 test("an owner whose own session ends while their request arrives signs nobody out", async () => {
   const service = await startController({ scratch, provider, owners: ["owner-1"] });

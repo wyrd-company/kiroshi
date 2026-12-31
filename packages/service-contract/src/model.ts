@@ -12,7 +12,6 @@ import type {
   Identifier,
   Name,
   OperationDescriptor,
-  OperationName,
   PluginId,
   PackageVersion,
   PlaceKind,
@@ -107,29 +106,19 @@ export interface PairingModel {
   readonly holder: "controller" | Name;
 }
 
-/** A tool a thread session is approved for: one plugin's registered MCP tool, by the name its operation declares. */
-export interface ToolGrant {
-  readonly pluginId: PluginId;
-  readonly tool: OperationName;
-}
-
 /** An authenticated (or not) caller, with what the Controller knows of it when it decides a call. */
 export interface CallerModel {
   /** `agent` is a coding agent's call from its thread, which has no person. */
   readonly kind: CallerKind | "agent";
   /** The person who began the call, or whose job it is. Absent for what a thread or the team does by itself. */
   readonly userId?: Identifier;
-  /** A thread session's own ID. Calls are keyed by it, so a thread session cannot reach its user's other calls. */
-  readonly sessionId?: Identifier;
   /** `ok`, or why the credential was not accepted. */
   readonly authentication: "ok" | AuthenticationReason;
   /** Plugins enabled in the caller's effective configuration. */
   readonly enabled: readonly PluginId[];
   readonly pairings: readonly PairingModel[];
-  /** A thread session's approved thread, or the thread that an agent or a trigger acts for. */
+  /** The thread that an agent or a trigger acts for. */
   readonly thread?: ThreadRef;
-  /** A thread session's approved tools. */
-  readonly tools?: readonly ToolGrant[];
 }
 
 /** A caller that is a person, or acts with a person's session. */

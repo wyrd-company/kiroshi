@@ -19,10 +19,10 @@ const USER_DOCS_DIR = join(REPO_ROOT, "docs", "user");
 const SPEC_DIR = join(REPO_ROOT, "docs", "specifications");
 
 const SCHEMA_DESCRIPTIONS = {
-  "configuration.schema.v1.json": "Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings, and MCP adapter settings",
+  "configuration.schema.v1.json": "Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings",
   "frontend-extensions.schema.v1.json": "Frontend plugin declarations, Desktop extension points through 1.4, settings section scopes, lifecycle payloads, and thread field values",
   "layered-configuration.schema.v1.json": "Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics",
-  "plugin-packages.schema.v1.json": "Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions",
+  "plugin-packages.schema.v1.json": "Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, and background job definitions",
   "service-contract.api.schema.v1.json": "Versioned API requests and responses (`Kiroshi-Api-Version: 1.6`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records",
   "service-contract.agent.schema.v1.json": "Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports",
 };
@@ -31,8 +31,8 @@ const ERROR_DESCRIPTIONS = {
   invalid_input: "Malformed request, missing or conflicting target, input JSON Schema violation, oversized message, invalid module path, or reused `callId` within the 15-minute retention window (`duplicate_call`)",
   unsupported_version: "Unsupported API, operation major, or Agent protocol version",
   unauthenticated: "Missing, invalid, expired, or revoked credential, or disallowed page origin",
-  denied: "Caller lacks permission (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `tool_not_approved`, `not_owner`, `outside_session_scope`)",
-  unknown_operation: "No installed plugin publishes the requested operation (or the operation is not registered as an MCP tool)",
+  denied: "Caller lacks permission (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `not_owner`)",
+  unknown_operation: "No installed plugin publishes the requested operation",
   refused: "Owner change would break an active target or leave a dangling reference (`plugin_in_policy`, `incompatible_upgrade`)",
   cancelled: "Caller cancelled before submission, while queued, while executing, or while waiting on a host operation",
   unavailable: "Target cannot run the operation now (`not_assigned`, `incompatible`, `exposure_unconfirmed`, `no_agent`, `agent_pending`, `agent_disconnected`, `agent_revoked`, `server_unavailable`, `server_unconfirmed`, `server_changed`, `reconciling`)",
@@ -228,7 +228,7 @@ function generateContractsReference() {
     "| `POST /api/auth/sign-in` | Public, API version `1.2` | Start a sign-in with `{ client }`, `desktop` or `page`, and get its secret and the identity provider's address |",
     "| `POST /api/auth/sign-in/<attemptId>` | Public, API version `1.2` | Present the secret with what the browser brought back, and get the session once |",
     "| `GET /api/auth/session` | User session | Current signed-in user identity and expiry |",
-    "| `GET /api/people`, `POST /api/people/<userId>/sign-out` | Owner + API version `1.2` | List who has an account and when each was last seen; end every session, thread session and running call of one person |",
+    "| `GET /api/people`, `POST /api/people/<userId>/sign-out` | Owner + API version `1.2` | List who has an account and when each was last seen; end every session and running call of one person |",
     "| `GET /api/pairings`, `POST /api/pairings` | User session | List or create T3 Code server pairings |",
     "| `GET /api/configuration`, `POST /api/configuration/base`, `PUT /api/configuration/personal` | User / Owner | Read effective settings and their sources, publish team settings or save personal layers. A refused setup returns HTTP 422 with `error.pluginId` and `error.setup`. The last saved revision stays in force |",
     "| `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |",
@@ -247,7 +247,6 @@ function generateContractsReference() {
     "| `GET /api/v1/sessions`, `POST /api/v1/sessions/mark-revoked` | Session + API version | Track ended T3 Code server pairings and mark revoked stock sessions |",
     "| `GET /api/v1/jobs/<instanceId>/records` | Session + API version | Inspect durable background job occurrence history |",
     "| `GET /api/v1/signing-key` | Public, API version `1.4` | The public key that outside services check [signed calls](signed-calls.md) with |",
-    "| `POST /mcp` | User or thread session | Streamable HTTP MCP JSON-RPC 2.0 endpoint (`tools/list`, `tools/call`) |",
     "",
   ].join("\n");
 }

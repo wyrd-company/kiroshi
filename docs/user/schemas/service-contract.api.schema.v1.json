@@ -234,7 +234,7 @@
         "operation": { "$ref": "#/$defs/QualifiedOperationName" },
         "target": { "$ref": "#/$defs/Target" },
         "input": { "$ref": "#/$defs/JsonValue" },
-        "thread": { "$ref": "#/$defs/ThreadRef", "description": "The active thread the frontend names. The Controller verifies it against the caller's pairing. A thread session carries its own thread and needs none." },
+        "thread": { "$ref": "#/$defs/ThreadRef", "description": "The active thread the frontend names. The Controller verifies it against the caller's pairing." },
         "deadlineMs": { "type": "integer", "minimum": 1, "maximum": 3600000, "description": "A deadline shorter than the operation's own, in milliseconds." }
       },
       "required": ["callId", "operation", "target", "input"],
@@ -279,8 +279,8 @@
       "enum": ["api", "operation", "agent_protocol"]
     },
     "DenialReason": {
-      "description": "Which check of the caller failed. `outside_session_scope`: a thread session used for anything but its approved tools and its own thread's events.",
-      "enum": ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "tool_not_approved", "not_owner", "outside_session_scope"]
+      "description": "Which check of the caller failed.",
+      "enum": ["plugin_disabled", "grant_missing", "no_pairing", "thread_context_required", "not_owner"]
     },
     "UnavailableReason": {
       "description": "Why a call cannot run on its target. Nothing ran, and the caller can retry once the reason clears. API 1.2 adds `identity_provider_unreachable` and `too_many_sign_ins`, which answer only the start of a sign-in, and `source_unreachable`, which answers only staging a listed package and, since API 1.3, a newer version and adding a source. API 1.3 adds `secrets_unreachable`, which answers entering and removing a secret, when OpenBao or Vault does not answer. A caller of an earlier version receives `server_unavailable` in its place. Each names the Controller as the target.",
@@ -419,16 +419,6 @@
       "description": "Whether an operation needs a verified thread context.",
       "enum": ["required", "none"]
     },
-    "ToolTarget": {
-      "description": "The target an MCP tool addresses, taken from the approved session and never from model input.",
-      "enum": ["controller", "thread-server"]
-    },
-    "ToolDeclaration": {
-      "type": "object",
-      "properties": { "name": { "$ref": "#/$defs/OperationName" }, "target": { "$ref": "#/$defs/ToolTarget" } },
-      "required": ["name", "target"],
-      "additionalProperties": false
-    },
     "OperationDescriptor": {
       "description": "A published operation, as `GET /v1/operations` lists it for the caller.",
       "type": "object",
@@ -439,8 +429,7 @@
         "input": { "$ref": "#/$defs/JsonSchemaObject" },
         "result": { "$ref": "#/$defs/JsonSchemaObject" },
         "access": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/AccessName" } },
-        "thread": { "$ref": "#/$defs/ThreadRequirement" },
-        "tool": { "$ref": "#/$defs/ToolDeclaration" }
+        "thread": { "$ref": "#/$defs/ThreadRequirement" }
       },
       "required": ["name", "pluginId", "version", "input", "result", "access", "thread"],
       "additionalProperties": false
@@ -469,7 +458,7 @@
     "ClientHello": {
       "description": "The first message on the event WebSocket.",
       "type": "object",
-      "properties": { "type": { "const": "hello" }, "apiVersion": { "$ref": "#/$defs/ApiVersion" }, "session": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "The caller's Kiroshi session or thread session credential." } },
+      "properties": { "type": { "const": "hello" }, "apiVersion": { "$ref": "#/$defs/ApiVersion" }, "session": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "The caller's Kiroshi session credential." } },
       "required": ["type", "apiVersion", "session"],
       "additionalProperties": false
     },
@@ -1224,7 +1213,7 @@
       "additionalProperties": false
     },
     "SignedOutPerson": {
-      "description": "API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session and thread session of the person ended at once, and their running work was interrupted with `access_revoked`.",
+      "description": "API 1.2. `POST /people/{userId}/sign-out` with `{}`, for a service owner: every Kiroshi session of the person ended at once, and their running work was interrupted with `access_revoked`.",
       "type": "object",
       "properties": { "userId": { "$ref": "#/$defs/Identifier" }, "ended": { "type": "integer", "minimum": 0, "description": "How many sessions ended." } },
       "required": ["userId", "ended"],
@@ -1733,7 +1722,7 @@
       "additionalProperties": false
     },
     "CallOrigin": {
-      "description": "API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent, with a thread session or through the MCP endpoint. `job`: a scheduled background job. `trigger`: an event on a T3 Code server.",
+      "description": "API 1.4. What began a call, which every call nested in it keeps. `person`: a person's own Kiroshi session called the API. `agent`: a coding agent in its own thread. `job`: a scheduled background job. `trigger`: an event on a T3 Code server.",
       "enum": ["person", "agent", "job", "trigger"]
     },
     "SignedCaller": {

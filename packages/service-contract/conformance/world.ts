@@ -46,7 +46,6 @@ const inspect = (version: string): OperationDescriptor => ({
   result: { type: "object", properties: { files: { type: "integer" } }, required: ["files"], additionalProperties: false },
   access: ["thread.read"],
   thread: "required",
-  tool: { name: "inspect", target: "thread-server" },
 });
 
 const probeRelease = (version: string, os?: readonly string[]): PluginRelease => ({

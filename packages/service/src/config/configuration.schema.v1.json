@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://wyrd.foo/docs/kiroshi/schemas/configuration.schema.v1.json",
   "title": "Kiroshi runtime configuration",
-  "description": "Runtime configuration contract for the Kiroshi Controller, Agent, combined service, supervisor, and MCP adapter. Loaded from YAML configuration files, environment variables, and CLI flags.",
+  "description": "Runtime configuration contract for the Kiroshi Controller, Agent, combined service, and supervisor. Loaded from YAML configuration files, environment variables, and CLI flags.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -62,7 +62,7 @@
     "session-ttl": {
       "$ref": "#/$defs/positiveDuration",
       "default": "30d",
-      "description": "How long a sign-in to Kiroshi lasts, with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). A session on the Controller's page and a coding agent's thread session last `12h` at most."
+      "description": "How long a sign-in to Kiroshi lasts, with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). A session on the Controller's page lasts `12h` at most."
     },
     "tls": {
       "type": "object",
@@ -178,38 +178,6 @@
           "$ref": "#/$defs/positiveDuration",
           "default": "60s",
           "description": "Sliding window used to count recent crash restarts against `supervisor.max-restarts`."
-        }
-      }
-    },
-    "mcp-adapter": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Settings for the local Codex MCP stdio adapter (`mcp-adapter` command).",
-      "properties": {
-        "controller": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Kiroshi Controller origin the MCP stdio adapter connects to."
-        },
-        "adapter-id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Registered adapter identifier issued by the Kiroshi Controller."
-        },
-        "keychain": {
-          "type": "string",
-          "minLength": 1,
-          "x-path": true,
-          "description": "Optional mode-`0600` file keychain path instead of the OS keychain."
-        },
-        "ttl": {
-          "$ref": "#/$defs/positiveDuration",
-          "description": "Requested thread session lifetime when requesting or renewing an MCP thread session."
-        },
-        "wait-approval": {
-          "$ref": "#/$defs/positiveDuration",
-          "default": "2m",
-          "description": "Maximum time to wait for interactive user approval of a new thread session."
         }
       }
     },

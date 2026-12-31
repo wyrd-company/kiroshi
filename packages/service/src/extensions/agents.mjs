@@ -1300,9 +1300,6 @@ export function createAgents({
 
     /** Contract `GET /v1/agents`: all Agents for an owner, paired Agents for other users. */
     listForUser(user, callerKind = "user") {
-      if (callerKind === "thread-session") {
-        throw new AgentApiError(403, { code: "denied", message: "A thread session reads only its approved tools.", reason: "outside_session_scope" });
-      }
       const owners = user.owner ? [user.userId] : [];
       const model = controllerModel(owners);
       const callerPairings = pairingsBridge ? pairingsBridge.contractPairingsForUser(user.userId) : [];

@@ -60,7 +60,7 @@ import type {
   PluginsEvent,
   PluginsSubscription,
 } from "@wyrd-company/kiroshi-service-contract";
-import { ana, ben, bound, pairings, settle, threadSession } from "@wyrd-company/kiroshi-service-contract/conformance";
+import { ana, ben, bound, pairings, settle } from "@wyrd-company/kiroshi-service-contract/conformance";
 
 const schema = (name: string): { readonly $id: string } => JSON.parse(readFileSync(new URL(`../../../../docs/specifications/${name}.schema.v1.json`, import.meta.url), "utf8"));
 const api = schema("service-contract.api");
@@ -122,11 +122,9 @@ export interface FakeOptions {
   readonly welcomeVersion?: string;
 }
 
-/** Sessions the fake accepts: Ana is a service owner, Ben a user, and one thread session of Ana's approved for `inspect` on thread-1. */
 export const SESSIONS: Readonly<Record<string, PersonCallerModel>> = {
   "session-ana": ana,
   "session-ben": ben,
-  "session-thread": threadSession,
 };
 
 /** Job instances the fake knows, with the user who enabled each. */

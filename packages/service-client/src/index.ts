@@ -46,7 +46,7 @@ export interface ClientOptions {
   readonly apiUrl: string;
   /** The absolute WebSocket URL of the Controller's event endpoint. */
   readonly eventsUrl: string;
-  /** Returns the caller's Kiroshi session or thread session credential for each request. */
+  /** Returns the caller's Kiroshi session credential for each request. */
   readonly session: () => string | Promise<string>;
   readonly fetch?: typeof fetch;
   readonly webSocket?: (url: string) => WebSocketLike;
@@ -80,7 +80,7 @@ export class KiroshiError extends Error {
 export interface CallOptions {
   readonly target: Target;
   readonly input: unknown;
-  /** The active thread, for a frontend caller. A thread session needs none. */
+  /** The active thread, for a frontend caller. */
   readonly thread?: ThreadRef;
   readonly deadlineMs?: number;
   /**

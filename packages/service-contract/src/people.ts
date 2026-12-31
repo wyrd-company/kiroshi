@@ -1,10 +1,9 @@
-// Signing a person out everywhere, which only a service owner does: every Kiroshi session and
-// thread session of that person ends at once, and nobody else's.
+// An owner can end all of a person's Kiroshi sessions at once.
 import { denyUnlessOwner, refusal } from "./changes.ts";
 import type { ChangeActor } from "./changes.ts";
 import type { ApiError, Identifier, SignedOutPerson } from "./schema.generated.ts";
 
-/** A Kiroshi session or thread session that has not ended. */
+/** A Kiroshi session that has not ended. */
 export interface LiveSession {
   readonly userId: Identifier;
   readonly sessionId: Identifier;

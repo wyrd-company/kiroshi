@@ -42,7 +42,6 @@ import type {
   Store,
   ThreadRequirement,
   Timestamp,
-  ToolDeclaration,
   VersionRange,
 } from "./schema.generated.ts";
 import { earlierConfigurationSchema, pluginConfigurationSchemaProblems } from "./configuration.ts";
@@ -635,7 +634,6 @@ export function validatePluginManifest(
           const thread = rawOp.thread === "required" || rawOp.thread === "none" ? (rawOp.thread as ThreadRequirement) : null;
           if (!thread) issues.push({ field: `${prefix}.thread`, message: "Operation `thread` must be `required` or `none`." });
 
-          let tool: ToolDeclaration | undefined;
           if (rawOp.tool !== undefined) {
             if (k.uses !== undefined) issues.push({ field: `${prefix}.tool`, message: "A plugin with uses exports its tools from the backend." });
             if (!isRecord(rawOp.tool)) {
@@ -650,7 +648,6 @@ export function validatePluginManifest(
               if (!isRecord(rawOp.input) || rawOp.input.type !== "object") {
                 issues.push({ field: `${prefix}.input`, message: "MCP tool `input` schema must declare `type: \"object\"` at its root." });
               }
-              if (tName && tTarget) tool = { name: tName, target: tTarget };
             }
           }
 
@@ -663,7 +660,6 @@ export function validatePluginManifest(
               result: rawOp.result as JsonSchemaObject,
               access: opAccess,
               thread,
-              ...(tool ? { tool } : {}),
             });
           }
         }
@@ -788,8 +784,8 @@ export function validatePluginManifest(
         if (operation === undefined) issues.push({ field: "kiroshi.backend.check", message: "`kiroshi.backend.check` must name a declared operation of this plugin." });
         else {
           check = operation.name;
-          if (operation.access.length > 0 || operation.thread !== "none" || operation.tool !== undefined || jobs.some((job) => job.operation === check) || triggers.some((trigger) => trigger.operation === check)) {
-            issues.push({ field: "kiroshi.backend.check", message: "The operation that checks a target must have no `access`, no `tool` and `thread` `none`, and no job or trigger can name it, because the Controller alone runs it." });
+          if (operation.access.length > 0 || operation.thread !== "none" || jobs.some((job) => job.operation === check) || triggers.some((trigger) => trigger.operation === check)) {
+            issues.push({ field: "kiroshi.backend.check", message: "The operation that checks a target must have no `access` and `thread` `none`, and no job or trigger can name it, because the Controller alone runs it." });
           }
         }
       }
@@ -851,7 +847,7 @@ export function placeKinds({ places, backend, uses }: Pick<ParsedPluginManifest,
   if (backend?.requires.includes("server-host")) return ["server"];
   const addressesServers =
     backend !== undefined &&
-    (uses.includes("agent.tools") || (backend.jobs ?? []).some((job) => job.target !== "controller") || (backend.triggers ?? []).some((trigger) => trigger.target === "thread-server") || backend.operations.some((operation) => operation.tool?.target === "thread-server"));
+    (uses.includes("agent.tools") || (backend.jobs ?? []).some((job) => job.target !== "controller") || (backend.triggers ?? []).some((trigger) => trigger.target === "thread-server"));
   return addressesServers ? ["controller", "server"] : ["controller"];
 }
 

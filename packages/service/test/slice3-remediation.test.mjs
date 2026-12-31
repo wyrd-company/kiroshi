@@ -1,7 +1,7 @@
 // Focused regression tests for Slice 3 Round 1 review findings (all 10 P1s + 1 P3):
 // 1. Production `createLibraryConnector().open().readThread` & `threadCommand` against pinned
 //    `@wyrd-company/t3code-lib` 0.11.0 with a real synthetic HTTP+WebSocket Effect-RPC server.
-// 2. Session loss (user sign-out & short-lived thread-session expiry) immediately interrupts only
+// 2. Session loss (user sign-out) immediately interrupts only
 //    that session's active invocations (and nested calls) on Controller and Agents.
 // 3. Controller-executed plugin invocation reading/commanding a thread paired through a healthy
 //    Agent (`thread_perform` -> `thread_outcome`) and clean unavailability when the Agent is down.
@@ -104,7 +104,7 @@ function createSampleThreadProjection(threadId) {
   };
 }
 
-function makeRemPlugin(dir, { pluginId, version = "1.0.0", extraOp = "", toolName = null, access = ["state.read", "state.write", "thread.read", "thread.command", "connection.call:ext", "plugin.invoke"] } = {}) {
+function makeRemPlugin(dir, { pluginId, version = "1.0.0", extraOp = "", access = ["state.read", "state.write", "thread.read", "thread.command", "connection.call:ext", "plugin.invoke"] } = {}) {
   const opInput = {
     type: "object",
     properties: {
@@ -147,7 +147,6 @@ function makeRemPlugin(dir, { pluginId, version = "1.0.0", extraOp = "", toolNam
               result: { type: "object" },
               access: [],
               thread: "required",
-              ...(toolName ? { tool: { name: toolName, target: "thread-server" } } : {}),
             },
           ],
         },
@@ -374,7 +373,7 @@ test("Findings 2, 3, 6, 7, 8: session sign-out/expiry interruption, Controller->
     assert.equal(pairB.status, 201);
 
     // Install plugins: rem.alpha (tool + JS), rem.beta (Controller helper), rem.stuck (Wasm stuck).
-    const alphaDir = makeRemPlugin(join(scratch, "rem-alpha"), { pluginId: "rem.alpha", toolName: "alpha-tool" });
+    const alphaDir = makeRemPlugin(join(scratch, "rem-alpha"), { pluginId: "rem.alpha" });
     const betaDir = makeRemPlugin(join(scratch, "rem-beta"), { pluginId: "rem.beta" });
     const stuckDir = writePluginPackage(
       join(scratch, "rem-stuck"),
@@ -488,18 +487,11 @@ test("Findings 2, 3, 6, 7, 8: session sign-out/expiry interruption, Controller->
     ws.close();
 
     // --- Finding 3: Controller-executed backend reads & commands a thread paired through healthy Agent A ---
-    const tsessRes = await controller.api("thread-sessions", {
-      method: "POST",
-      session: aliceSession1,
-      body: { environmentId: "env-a", threadId: "th-agent-a", tools: [{ pluginId: "rem.alpha", tool: "alpha-tool" }] },
-    });
-    assert.equal(tsessRes.status, 201);
-
-    // Approved tool on Agent A invokes nested rem.beta/v1/thread-op on the CONTROLLER with mode: "thread-read"!
     const ctrlThreadRead = await controller.v1("calls", {
       method: "POST",
-      session: tsessRes.body.token,
+      session: aliceSession1,
       body: {
+        thread: { environmentId: "env-a", threadId: "th-agent-a" },
         callId: "f3-read",
         operation: "rem.alpha/v1/thread-op",
         target: { kind: "thread-server" },
@@ -518,8 +510,9 @@ test("Findings 2, 3, 6, 7, 8: session sign-out/expiry interruption, Controller->
     // Also verify thread.command from Controller backend routed to Agent A!
     const ctrlThreadCmd = await controller.v1("calls", {
       method: "POST",
-      session: tsessRes.body.token,
+      session: aliceSession1,
       body: {
+        thread: { environmentId: "env-a", threadId: "th-agent-a" },
         callId: "f3-cmd",
         operation: "rem.alpha/v1/thread-op",
         target: { kind: "thread-server" },
@@ -588,40 +581,6 @@ test("Findings 2, 3, 6, 7, 8: session sign-out/expiry interruption, Controller->
     const res2 = await callSess2;
     assert.equal(res2.status, 200);
     assert.deepEqual(res2.body.result.conn, { ok: "session2-alive" });
-
-    // --- Finding 2B: 1-second thread session expiring on an Agent sends cancel(access_revoked) immediately ---
-    pendingConns.length = 0;
-    const shortTsess = await controller.api("thread-sessions", {
-      method: "POST",
-      session: aliceSession2,
-      body: { environmentId: "env-a", threadId: "th-expire", tools: [{ pluginId: "rem.alpha", tool: "alpha-tool" }], ttlMs: 1_000 },
-    });
-    assert.equal(shortTsess.status, 201);
-    const startedAt = Date.now();
-    const expiringCall = controller.v1("calls", {
-      method: "POST",
-      session: shortTsess.body.token,
-      body: {
-        callId: "f2-agent-expire",
-        operation: "rem.alpha/v1/thread-op",
-        target: { kind: "thread-server" },
-        input: { mode: "conn", connection: "ext", action: "ping" },
-        deadlineMs: 6_000,
-      },
-    });
-    await waitFor(() => pendingConns.length >= 1, { label: "Agent pending connection call started" });
-    const expiredRes = await expiringCall;
-    const elapsedMs = Date.now() - startedAt;
-    assert.equal(expiredRes.status, 502);
-    assert.equal(expiredRes.body.error.code, "interrupted");
-    assert.equal(expiredRes.body.error.reason, "access_revoked");
-    assert.ok(elapsedMs < 3_500, `Expected interruption right at ~1s session expiry, took ${elapsedMs}ms`);
-    const agentCancelFrames = controller.extensions.agents
-      .transcripts()
-      .filter((t) => t.agentId === agentAId)
-      .flatMap((t) => t.frames)
-      .filter((f) => f.from === "controller" && f.message.type === "cancel" && f.message.reason === "access_revoked");
-    assert.ok(agentCancelFrames.length >= 1, "Expected cancel(access_revoked) sent to Agent on thread session expiry");
 
     // --- Finding 6: revoke-trust keeps assignment/availability/plugins reads 200 while stopping revoked plugin ---
     const revTrust = await controller.api("plugins/rem.alpha/revoke-trust", {

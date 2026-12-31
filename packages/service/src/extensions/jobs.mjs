@@ -873,7 +873,7 @@ export function createJobScheduler({
       }
       if (!mayReadJob(model, callerModel, inst.userId)) {
         throw new JobError(403, "denied", "Only a service owner or the job's owner reads these records.", {
-          reason: callerModel.kind === "thread-session" ? "outside_session_scope" : "not_owner",
+          reason: "not_owner",
         });
       }
       return {

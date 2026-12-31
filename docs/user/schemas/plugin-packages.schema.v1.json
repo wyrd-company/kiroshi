@@ -144,6 +144,7 @@
           "enum": ["required", "none"]
         },
         "tool": {
+          "description": "Accepted on older manifests for compatibility. Ignored by the Agent. Use agent.tools and a backend export instead.",
           "type": "object",
           "properties": {
             "name": { "$ref": "#/$defs/OperationName" },
@@ -257,7 +258,7 @@
         },
         "check": {
           "$ref": "#/$defs/QualifiedOperationName",
-          "description": "Backend contract 1.4. The operation that answers what is left to do on a target's host, as a `CheckAnswer` of the service API. It is one of `operations`, with no access, no thread and no tool, and no job or trigger names it. The Controller alone runs it, with `{}`."
+          "description": "Backend contract 1.4. The operation that answers what is left to do on a target's host, as a `CheckAnswer` of the service API. It is one of `operations`, with no access and no thread, and no job or trigger names it. The Controller alone runs it, with `{}`."
         }
       },
       "dependentSchemas": {
@@ -311,7 +312,7 @@
           "description": "The plugin's named settings and cross-setting constraints, which `Settings → Plugins` renders and the Controller validates."
         },
         "places": {
-          "description": "Where the plugin is meant to run. A backend beside it needs `backendContract` 1.3 or a later minor version, because an Agent of an earlier one rejects this member. Without it, a backend that requires `server-host` runs on servers, a plugin whose jobs, triggers or tools address a server runs on both, and any other plugin runs on the Controller.",
+          "description": "Where the plugin is meant to run. A backend beside it needs `backendContract` 1.3 or a later minor version, because an Agent of an earlier one rejects this member. Without it, a backend that requires `server-host` runs on servers, a tools-only backend runs on servers, a plugin whose jobs or triggers address a server runs on both, and any other plugin runs on the Controller.",
           "type": "array",
           "items": { "$ref": "#/$defs/PlaceKind" },
           "minItems": 1,

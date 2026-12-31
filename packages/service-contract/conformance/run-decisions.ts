@@ -65,7 +65,7 @@ import { emptyLedger } from "../src/index.ts";
 import { addCases, addContext, confirmationStates, placeOptionCases, stagedPlugin } from "./adding.ts";
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
-import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
+import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, viewCases } from "./scope.ts";
 import { configRead, configReadCases, decidedBase, identitySchema, setupCases } from "./team.ts";
 import { earlierConnectionCases, earlierPluginsCases, earlierReasons, earlierRequests, signedConnection, sourceRefusals, teamCatalog } from "./sources.ts";
 import { blockedCases, offerCases, offerReleases, offerStates, updateCases, updateContext } from "./updates.ts";
@@ -318,11 +318,6 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
     for (const { caller, expect } of viewCases.agents) assert.deepEqual(implementation.visibleAgents(viewCases.state, caller).map((agent) => agent.agentId), expect);
     for (const { caller, sessions } of viewCases.sessions.expect) assert.deepEqual(implementation.visibleSessions(viewCases.state, caller, viewCases.sessions.records).map((session) => session.sessionId), sessions);
     for (const { caller, instanceUser, expect } of viewCases.jobs) assert.equal(implementation.mayReadJob(viewCases.state, caller, instanceUser), expect);
-  });
-  register("change: an owner's thread session changes nothing", () => {
-    const outcome = implementation.applyChange(sessionChangeCase.state, sessionChangeCase.actor, { change: { kind: "policy.put", policy: "team", plugins: [] } });
-    assert.ok(outcome.outcome === "error");
-    assert.deepEqual(errorShape(outcome.error), sessionChangeCase.expect);
   });
 
   for (const entry of ledgerCases) {

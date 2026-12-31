@@ -16,7 +16,6 @@ import { pathToFileURL } from "node:url";
 
 import { API_VERSION_HEADER, isApiValue, validatePluginManifest } from "@wyrd-company/kiroshi-service-contract";
 
-import { formatMcpToolName, MCP_PATH } from "../src/mcp/index.mjs";
 import { freePort, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, enrollAndApproveAgent, installLocalPlugin, setPersonalPluginEnabled, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
@@ -55,7 +54,6 @@ let controller;
 let service;
 let agent;
 let ana;
-let thread;
 let checkCall;
 
 /** A plugin that does what its input says, and that reports every outcome. By itself, it votes. */
@@ -79,7 +77,7 @@ function puppet(pluginId, { version = "1.0.0", access: { required, optional = []
           module: "backend.mjs",
           backendContract: "1.5",
           operations: [
-            { name: `${pluginId}/v1/run`, ...shape, thread: "none", tool: { name: "run", target: "controller" } },
+            { name: `${pluginId}/v1/run`, ...shape, thread: "none" },
             ...(pluginId === TEAM ? [{ name: `${pluginId}/v1/on-thread`, ...shape, thread: "required" }] : []),
           ],
           ...(pluginId === TEAM && { jobs: [job("hourly", Object.values(byItself))], triggers: [{ name: "created", event: "thread.created", operation: `${pluginId}/v1/on-thread`, target: "controller" }] }),
@@ -161,15 +159,6 @@ async function startOutsideService() {
 
 let calls = 0;
 const send = (session, pluginId, steps, target = CONTROLLER) => controller.v1("calls", { method: "POST", session, body: { callId: `signed-${(calls += 1)}`, operation: `${pluginId}/v1/run`, target, input: { steps } } });
-/** Calls a tool through the MCP endpoint, as a coding agent does. */
-const tool = async (session, pluginId, steps) => {
-  const response = await fetch(new URL(MCP_PATH, controller.origin), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${session}` },
-    body: JSON.stringify({ jsonrpc: "2.0", id: (calls += 1), method: "tools/call", params: { name: formatMcpToolName(pluginId, "run"), arguments: { steps } } }),
-  });
-  return { body: (await response.json()).result.structuredContent };
-};
 const work = async (pluginId, job) => {
   const enabled = await controller.api("jobs", { method: "POST", session: ana, body: { pluginId, job, startAt: Date.now() + 1_000 } });
   assert.equal(enabled.status, 201, JSON.stringify(enabled.body));
@@ -211,9 +200,6 @@ before(async () => {
     assert.equal(entered.status, 200, JSON.stringify(entered.body));
     assert.deepEqual([entered.body.needsCredential, entered.body.credential], [false, null]);
   }
-  const approved = await controller.api("thread-sessions", { method: "POST", session: ana, body: { ...THREAD, tools: plugins.map((pluginId) => ({ pluginId, tool: "run" })) } });
-  assert.equal(approved.status, 201, JSON.stringify(approved.body));
-  thread = approved.body.token;
 });
 
 after(async () => {
@@ -231,12 +217,6 @@ const BEGINNINGS = [
   ["a person, through two other plugins", "person", "controller", (steps) => send(ana, "example.outer", [run("example.front", [run(TEAM, steps)])])],
   ["a person, beside a T3 Code server", "person", "server", (steps) => send(ana, TEAM, steps, BESIDE_SERVER)],
   ["a person, through another plugin beside a T3 Code server", "person", "server", (steps) => send(ana, "example.front", [run(TEAM, steps)], BESIDE_SERVER)],
-  ["an agent's thread session", "agent", "controller", (steps) => send(thread, TEAM, steps)],
-  ["an agent's thread session, through two other plugins", "agent", "controller", (steps) => send(thread, "example.outer", [run("example.front", [run(TEAM, steps)])])],
-  ["an agent's thread session, through a plugin that may run every other", "agent", "controller", (steps) => send(thread, "example.loose", [run(TEAM, steps)])],
-  ["an agent's thread session at the MCP endpoint", "agent", "controller", (steps) => tool(thread, TEAM, steps)],
-  ["an agent at the MCP endpoint with a person's own session", "agent", "controller", (steps) => tool(ana, TEAM, steps)],
-  ["an agent at the MCP endpoint with a person's own session, through another plugin", "agent", "controller", (steps) => tool(ana, "example.front", [run(TEAM, steps)])],
 ];
 
 /** Three at a time, because each nested call has a worker of its own. */
@@ -318,10 +298,10 @@ test("a plugin that states a caller itself changes nothing", async () => {
   const { input } = ask("open", { caller: claim });
   const claims = { ...input, caller: claim, origin: "person", begun: claim, sentAt: "2020-01-01T00:00:00.000Z", signed: true, headers: { "kiroshi-signature": "x" }, body: JSON.stringify({ caller: claim }), userId: "someone", pluginId: "example.other", url: "https://elsewhere.invalid" };
   const nested = { ...run(TEAM, [{ operation: "connection.call", input: claims }]).input, caller: claim, origin: "person", parentBegun: claim, callerContext: { kind: "user", begun: claim } };
-  const { arrived } = await service.during(() => send(thread, "example.front", [{ operation: "plugin.invoke", input: nested }]));
+  const { arrived } = await service.during(() => send(ana, "example.front", [{ operation: "plugin.invoke", input: nested }]));
   assert.equal(arrived.length, 1);
   const [{ call }] = arrived;
-  assert.deepEqual([call.caller.origin, call.caller.pluginId, call.caller.user.subject], ["agent", TEAM, "owner-1"]);
+  assert.deepEqual([call.caller.origin, call.caller.pluginId, call.caller.user.subject], ["person", TEAM, "owner-1"]);
   assert.deepEqual(call.payload, { caller: claim }, "in the payload it is the plugin's own word");
   assert.deepEqual(Object.keys(call).sort(), ["action", "caller", "connection", "payload", "sentAt"]);
 
@@ -332,7 +312,7 @@ test("a plugin that states a caller itself changes nothing", async () => {
 });
 
 test("a changed body, a changed caller, an old call and another key fail the check", async (t) => {
-  const { arrived } = await service.during(() => send(thread, TEAM, [ask("open")]));
+  const { arrived } = await service.during(() => send(ana, TEAM, [ask("open")]));
   const [{ headers, body, call }] = arrived;
   const check = checkCall(`${TEAM}.open`);
   assert.deepEqual(await check(headers, body), call);
@@ -344,7 +324,7 @@ test("a changed body, a changed caller, an old call and another key fail the che
   };
   for (const [what, tampered] of [
     ["another payload", changed('"lunch"', '"dinner"')],
-    ["another caller", changed('"origin":"agent"', '"origin":"person"')],
+    ["another caller", changed('"origin":"person"', '"origin":"agent"')],
     ["another person", changed('"owner-1"', '"owner-2"')],
     ["another time", changed(call.sentAt, new Date(Date.parse(call.sentAt) + 1).toISOString())],
     ["one more space", Buffer.concat([body, Buffer.from(" ")])],
@@ -381,20 +361,6 @@ test("a person began a nested call only when each plugin on the way names the ne
   // A plugin may not run another one at all without either permission.
   const refused = await service.during(() => send(ana, "example.front", [run("example.outer", [])]));
   assert.deepEqual([refused.outcome.body.error.code, refused.outcome.body.error.reason, refused.arrived.length], ["interrupted", "access_revoked", 0]);
-});
-
-test("an agent's call in the middle of a person's is the agent's", async () => {
-  let agentsOwn;
-  service.hooks.onRequest = async ({ call }) => {
-    if (call.caller.origin === "person" && agentsOwn === undefined) agentsOwn = await tool(thread, "example.front", [run(TEAM, [ask("open"), ask("votes")])]);
-  };
-  try {
-    const { outcome, arrived } = await service.during(() => send(ana, "example.front", [run(TEAM, [ask("votes"), ask("open")])]));
-    assert.deepEqual(arrived.map(({ call }) => [call.connection, call.caller.origin]), [[`${TEAM}.votes`, "person"], [`${TEAM}.open`, "agent"], [`${TEAM}.open`, "person"]]);
-    assert.deepEqual([outcomesOf(outcome), outcomesOf(agentsOwn)].map((outcomes) => outcomes.map(({ error }) => error?.code)), [[undefined, undefined], [undefined, "denied"]]);
-  } finally {
-    service.hooks.onRequest = null;
-  }
 });
 
 test("the Controller sends a signed call itself, so a T3 Code server's machine never holds one", async () => {
@@ -439,8 +405,8 @@ test("an owner limits a connection for every plugin to one plugin, to people and
   assert.deepEqual((await controller.api("connections", { session: ana })).body.connections, [{ ...before.body, ...all }]);
 
   const vote = [{ operation: "connection.call", input: { connection: "shared", action: "vote" } }];
-  const { outcome, arrived } = await service.during(async () => (await Promise.all([send(ana, TEAM, vote), send(thread, TEAM, vote), send(ana, TEAM, vote, BESIDE_SERVER)])).flatMap(outcomesOf));
-  assert.deepEqual(outcome.map(({ error }) => error?.code), [undefined, "denied", "denied"], JSON.stringify(outcome));
+  const { outcome, arrived } = await service.during(async () => (await Promise.all([send(ana, TEAM, vote), send(ana, TEAM, vote, BESIDE_SERVER)])).flatMap(outcomesOf));
+  assert.deepEqual(outcome.map(({ error }) => error?.code), [undefined, "denied"], JSON.stringify(outcome));
   assert.deepEqual(arrived.map(({ call }) => [call.connection, call.payload, call.caller.origin]), [["shared", null, "person"]]);
 
   await register({ ...all, onlyPlugin: "example.front" });
@@ -483,7 +449,6 @@ test("the guide's service runs as the page shows it, serves only its own plugin,
   assert.equal(shared.status, 201, JSON.stringify(shared.body));
   assert.deepEqual(await outcome(ana, TEAM), { result: { votedBy: "Ana" } });
   assert.deepEqual(await outcome(ana, "example.front"), refusedWith(403), "the signature is valid, and another plugin's");
-  assert.deepEqual(await outcome(thread, TEAM), refusedWith(403), "an agent's");
 });
 
 test("removing an optional named declaration on update stops forwarding the person", async () => {

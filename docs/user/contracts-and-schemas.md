@@ -14,12 +14,12 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 
 | Contract | Schema file | Definitions | Covers |
 | --- | --- | --- | --- |
-| Kiroshi runtime configuration | [configuration.schema.v1.json](schemas/configuration.schema.v1.json) | 5 | Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings, and MCP adapter settings |
+| Kiroshi runtime configuration | [configuration.schema.v1.json](schemas/configuration.schema.v1.json) | 5 | Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings |
 | Kiroshi frontend extension contract 1.4 | [frontend-extensions.schema.v1.json](schemas/frontend-extensions.schema.v1.json) | 65 | Frontend plugin declarations, Desktop extension points through 1.4, settings section scopes, lifecycle payloads, and thread field values |
 | Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 42 | Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
-| Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 30 | Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
-| Kiroshi service API 1.6 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 205 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.6`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
-| Kiroshi Agent protocol 1.6 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 64 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
+| Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 30 | Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, and background job definitions |
+| Kiroshi service API 1.6 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 203 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.6`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
+| Kiroshi Agent protocol 1.6 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 66 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
 
 ## API versioning and authentication headers
 
@@ -36,7 +36,7 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | `POST /api/auth/sign-in` | Public, API version `1.2` | Start a sign-in with `{ client }`, `desktop` or `page`, and get its secret and the identity provider's address |
 | `POST /api/auth/sign-in/<attemptId>` | Public, API version `1.2` | Present the secret with what the browser brought back, and get the session once |
 | `GET /api/auth/session` | User session | Current signed-in user identity and expiry |
-| `GET /api/people`, `POST /api/people/<userId>/sign-out` | Owner + API version `1.2` | List who has an account and when each was last seen; end every session, thread session and running call of one person |
+| `GET /api/people`, `POST /api/people/<userId>/sign-out` | Owner + API version `1.2` | List who has an account and when each was last seen; end every session and running call of one person |
 | `GET /api/pairings`, `POST /api/pairings` | User session | List or create T3 Code server pairings |
 | `GET /api/configuration`, `POST /api/configuration/base`, `PUT /api/configuration/personal` | User / Owner | Read effective settings and their sources, publish team settings or save personal layers. A refused setup returns HTTP 422 with `error.pluginId` and `error.setup`. The last saved revision stays in force |
 | `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |
@@ -55,4 +55,3 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | `GET /api/v1/sessions`, `POST /api/v1/sessions/mark-revoked` | Session + API version | Track ended T3 Code server pairings and mark revoked stock sessions |
 | `GET /api/v1/jobs/<instanceId>/records` | Session + API version | Inspect durable background job occurrence history |
 | `GET /api/v1/signing-key` | Public, API version `1.4` | The public key that outside services check [signed calls](signed-calls.md) with |
-| `POST /mcp` | User or thread session | Streamable HTTP MCP JSON-RPC 2.0 endpoint (`tools/list`, `tools/call`) |

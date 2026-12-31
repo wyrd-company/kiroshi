@@ -23,7 +23,6 @@ import type {
   CallerModel,
 } from "../src/index.ts";
 import { ana, ben, bound, pairings, withAgent } from "./world.ts";
-import { threadSession as threadSessionCaller } from "./calls.ts";
 
 // Sessions ------------------------------------------------------------------------------------
 
@@ -232,16 +231,10 @@ export const subscriptionCases: readonly SubscriptionCase[] = [
   { name: "a user subscribes to a server they paired", state: bound, caller: ben, request: subscribe("env-b"), expect: { outcome: "subscribed" } },
   { name: "a user cannot subscribe to a server they have not paired", state: bound, caller: ben, request: subscribe("env-a"), expect: { outcome: "error", error: { code: "denied", reason: "no_pairing" } } },
   { name: "a disconnected holder cannot deliver events", state: withAgent(bound, "agent-b", { connected: false, reconciled: false }), caller: ben, request: subscribe("env-b"), expect: { outcome: "error", error: { code: "unavailable", reason: "agent_disconnected", target: { kind: "server", environmentId: "env-b" } } } },
-  { name: "a thread session subscribes to its own thread", state: bound, caller: threadSessionCaller, request: { type: "subscribe", subscriptionId: "sub-t", topic: "thread", environmentId: "env-a", threadId: "thread-1" }, expect: { outcome: "subscribed" } },
-  { name: "a thread session cannot subscribe to another thread on its server", state: bound, caller: threadSessionCaller, request: { type: "subscribe", subscriptionId: "sub-t", topic: "thread", environmentId: "env-a", threadId: "thread-2" }, expect: { outcome: "error", error: { code: "denied", reason: "outside_session_scope" } } },
-  { name: "a thread session cannot subscribe to its whole server", state: bound, caller: threadSessionCaller, request: subscribe("env-a"), expect: { outcome: "error", error: { code: "denied", reason: "outside_session_scope" } } },
-  { name: "a thread session cannot subscribe to availability", state: bound, caller: threadSessionCaller, request: { type: "subscribe", subscriptionId: "sub-t", topic: "availability" }, expect: { outcome: "error", error: { code: "denied", reason: "outside_session_scope" } } },
   { name: "a user subscribes to configuration changes", state: bound, caller: ana, request: subscribeConfiguration, expect: { outcome: "subscribed" } },
   { name: "an API 1.0 connection cannot subscribe to configuration changes", state: bound, caller: ana, request: subscribeConfiguration, apiVersion: "1.0", expect: { outcome: "error", error: { code: "invalid_input", reason: "malformed_request" } } },
-  { name: "a thread session cannot subscribe to configuration changes", state: bound, caller: threadSessionCaller, request: subscribeConfiguration, expect: { outcome: "error", error: { code: "denied", reason: "outside_session_scope" } } },
   { name: "a user subscribes to changes of the installed plugins", state: bound, caller: ben, request: subscribePlugins, expect: { outcome: "subscribed" } },
   { name: "an API 1.2 connection cannot subscribe to changes of the installed plugins", state: bound, caller: ana, request: subscribePlugins, apiVersion: "1.2", expect: { outcome: "error", error: { code: "invalid_input", reason: "malformed_request" } } },
-  { name: "a thread session cannot subscribe to changes of the installed plugins", state: bound, caller: threadSessionCaller, request: subscribePlugins, expect: { outcome: "error", error: { code: "denied", reason: "outside_session_scope" } } },
   { name: "an unauthenticated caller cannot subscribe", state: bound, caller: { ...ana, authentication: "missing" }, request: { type: "subscribe", subscriptionId: "sub-2", topic: "availability" }, expect: { outcome: "error", error: { code: "unauthenticated", reason: "missing" } } },
 ];
 

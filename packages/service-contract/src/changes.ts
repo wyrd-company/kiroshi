@@ -364,13 +364,12 @@ function approveIdentity(state: ControllerModel, agentId: string, environmentId:
 
 export interface ChangeActor {
   readonly userId: Identifier;
-  /** How the actor authenticated. A thread session changes nothing, whoever its user is. */
+  /** How the actor authenticated. */
   readonly kind?: CallerKind;
 }
 
 /** Why an actor may not do what only a service owner does, or undefined when they may. */
 export function denyUnlessOwner(owners: readonly Identifier[], actor: ChangeActor): DeniedError | undefined {
-  if (actor.kind === "thread-session") return { code: "denied", message: "A thread session reaches only its approved tools and its own thread's events.", reason: "outside_session_scope" };
   if (!owners.includes(actor.userId)) return { code: "denied", message: "Only a service owner can do this.", reason: "not_owner" };
   return undefined;
 }

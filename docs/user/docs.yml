@@ -64,7 +64,7 @@ products:
       - Supports standalone combined mode, a shared private HTTPS Controller, and Agent-only deployments alongside remote or Dev Container T3 Code servers.
       - Lets owners make a plugin required, on by default or optional. Adding it accepts its declared uses for the team.
       - Asks each plugin to check your settings before saving them. Only you see what needs fixing.
-      - Exposes explicitly registered plugin tools over MCP and binds Codex stdio adapters to user-approved thread sessions.
+      - Gives coding agents the tools exported by plugins on their T3 Code server.
     media:
       - src: assets/demo.gif
         caption: Starting the Kiroshi Controller on loopback, checking version provenance, inspecting /healthz, and verifying the signing fingerprint.
@@ -82,7 +82,7 @@ products:
             pages:
               - use-plugins
               - devcontainer
-              - mcp-and-codex
+              - agent-tools
               - upgrade-and-rollback
           - group: Explanation
             pages:

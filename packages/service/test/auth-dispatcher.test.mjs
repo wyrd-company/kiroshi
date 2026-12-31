@@ -1,7 +1,7 @@
 // Focused integration tests for Task 18: unified authenticated operation dispatcher,
 // host operations (`state.read`, `state.write`, `thread.read`, `thread.command`,
 // `connection.call`, and nested `plugin.invoke`), identical Controller vs Agent access decisions,
-// mid-flight revocation interruption during pending host actions, and approved MCP tool nested
+// mid-flight revocation interruption during pending host actions, and nested
 // `plugin.invoke` enforcement.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -29,7 +29,7 @@ function makeScratch() {
 }
 
 function createHostTestPlugins(scratch) {
-  // Plugin 1: `example.alpha` — exposes a regular op AND a registered MCP tool that can delegate
+  // The first plugin can delegate
   // via `plugin.invoke`, plus state/thread/connection host-op test modes.
   const alphaDir = writePluginPackage(
     join(scratch, "pkg-alpha"),
@@ -89,7 +89,6 @@ function createHostTestPlugins(scratch) {
               result: { type: "object" },
               access: ["state.read"],
               thread: "required",
-              tool: { name: "inspect-and-delegate", target: "thread-server" },
             },
           ],
         },
@@ -513,7 +512,7 @@ test("revoking access during a pending host action interrupts immediately with n
   }
 });
 
-test("identical access decisions on Controller vs Agent (denied never dispatched) and approved MCP tool nested plugin.invoke with target_conflict", async () => {
+test("access decisions agree on the Controller and Agent and nested calls keep their thread", async () => {
   const scratch = makeScratch();
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -587,37 +586,11 @@ test("identical access decisions on Controller vs Agent (denied never dispatched
     const agentADispatchesBefore = agentA.transcripts().flatMap((t) => t.frames).filter((f) => f.message.type === "dispatch");
     assert.equal(agentADispatchesBefore.length, 0);
 
-    // 2. Approve an MCP thread session for `example.alpha`'s `inspect-and-delegate` tool on `env-a` / `thread-a1`.
-    const tsRes = await controller.api("thread-sessions", {
+    const nestedCtrl = await controller.v1("calls", {
       method: "POST",
       session: anaSession,
       body: {
-        environmentId: "env-a",
-        threadId: "thread-a1",
-        tools: [{ pluginId: "example.alpha", tool: "inspect-and-delegate" }],
-      },
-    });
-    assert.equal(tsRes.status, 201);
-    const threadToken = tsRes.body.token;
-
-    // Thread session CANNOT call a non-tool operation directly (`tool_not_approved`) and CANNOT read policies (`outside_session_scope`).
-    const directNonTool = await controller.v1("calls", {
-      method: "POST",
-      session: threadToken,
-      body: { callId: "ts-direct-nontool", operation: "example.beta/v1/helper", target: { kind: "controller" }, input: { echo: "nope" } },
-    });
-    assert.equal(directNonTool.status, 403);
-    assert.equal(directNonTool.body.error.reason, "tool_not_approved");
-
-    const tsReadPolicies = await controller.v1("policies", { session: threadToken });
-    assert.equal(tsReadPolicies.status, 403);
-    assert.equal(tsReadPolicies.body.error.reason, "outside_session_scope");
-
-    // Approved tool calling authorized non-tool operation via nested `plugin.invoke` on Controller -> SUCCEEDS!
-    const nestedCtrl = await controller.v1("calls", {
-      method: "POST",
-      session: threadToken,
-      body: {
+        thread: { environmentId: "env-a", threadId: "thread-a1" },
         callId: "ts-nested-ctrl",
         operation: "example.alpha/v1/thread-tool",
         target: { kind: "thread-server" },
@@ -629,11 +602,11 @@ test("identical access decisions on Controller vs Agent (denied never dispatched
     assert.equal(nestedCtrl.body.target.environmentId, "env-a");
     assert.deepEqual(nestedCtrl.body.result.data, { from: "beta", echo: "via-tool" });
 
-    // Approved tool calling authorized non-tool operation on its thread's OWN server (`thread-server`) -> SUCCEEDS and reads thread-a1!
     const nestedOwnServer = await controller.v1("calls", {
       method: "POST",
-      session: threadToken,
+      session: anaSession,
       body: {
+        thread: { environmentId: "env-a", threadId: "thread-a1" },
         callId: "ts-nested-own",
         operation: "example.alpha/v1/thread-tool",
         target: { kind: "thread-server" },
@@ -645,11 +618,11 @@ test("identical access decisions on Controller vs Agent (denied never dispatched
     assert.equal(nestedOwnServer.body.result.data.data.threadId, "thread-a1");
     assert.equal(nestedOwnServer.body.result.data.data.title, "Server A Thread 1");
 
-    // Approved tool trying to target ANOTHER server (`env-b`) via nested `plugin.invoke` -> REJECTED with `target_conflict`!
     const nestedWrongServer = await controller.v1("calls", {
       method: "POST",
-      session: threadToken,
+      session: anaSession,
       body: {
+        thread: { environmentId: "env-a", threadId: "thread-a1" },
         callId: "ts-nested-wrong",
         operation: "example.alpha/v1/thread-tool",
         target: { kind: "thread-server" },

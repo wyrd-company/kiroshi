@@ -61,7 +61,7 @@ export const finishCases: readonly FinishCase[] = [
   { name: "a provider that signed nobody in is named", attempt: { ...waiting, failure: "provider_refused" }, proof: { secret: true }, at: minute, expect: { status: "failed", reason: "provider_refused" }, keeps: "forgotten" },
 ];
 
-/** Ana is a service owner with one session. Ben has a session and a thread session. */
+/** Ana is a service owner with one session. Ben has two sessions. */
 export const signOutState = {
   owners: ["user-ana"],
   accounts: ["user-ana", "user-ben", "user-cam"],
@@ -80,9 +80,8 @@ export interface SignOutCase {
 
 const all = ["s-ana", "s-ben", "thread-ben"];
 export const signOutCases: readonly SignOutCase[] = [
-  { name: "an owner ends every session and thread session of a person, and nobody else's", actor: { userId: "user-ana" }, userId: "user-ben", expect: 2, left: ["s-ana"] },
+  { name: "an owner ends every session of a person, and nobody else's", actor: { userId: "user-ana" }, userId: "user-ben", expect: 2, left: ["s-ana"] },
   { name: "a person without a session can be signed out", actor: { userId: "user-ana" }, userId: "user-cam", expect: 0, left: all },
   { name: "an unknown person is refused", actor: { userId: "user-ana" }, userId: "user-zoe", expect: { code: "refused", reason: "unknown_user", names: ["user-zoe"] }, left: all },
   { name: "a user who is not a service owner signs nobody out", actor: { userId: "user-ben" }, userId: "user-ana", expect: { code: "denied", reason: "not_owner" }, left: all },
-  { name: "an owner's thread session signs nobody out", actor: { userId: "user-ana", kind: "thread-session" }, userId: "user-ben", expect: { code: "denied", reason: "outside_session_scope" }, left: all },
 ];

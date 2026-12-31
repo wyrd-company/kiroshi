@@ -32,12 +32,8 @@ export function dispatchCaller(caller: InvocationCaller, protocol: string): Call
   return "userId" in caller ? { kind: caller.origin === "job" ? "job" : "user", userId: caller.userId } : undefined;
 }
 
-/** The identity a caller's calls are kept under: its person, its own session for a thread session, and otherwise the thread or the team. */
-export function callerKey(caller: Pick<CallerModel, "kind" | "userId" | "sessionId" | "thread">): string {
-  if (caller.kind === "thread-session") {
-    if (caller.sessionId === undefined) throw new Error("a thread session has a session ID");
-    return `thread-session:${caller.sessionId}`;
-  }
+/** Calls belong to a person, thread or team. */
+export function callerKey(caller: Pick<CallerModel, "kind" | "userId" | "thread">): string {
   if (caller.userId !== undefined) return `${caller.kind}:${caller.userId}`;
   return caller.thread === undefined ? "team" : `thread:${idKey(caller.thread.environmentId, caller.thread.threadId)}`;
 }

@@ -62,12 +62,6 @@ Usage:
                 [--supervisor-stop-timeout <duration>] [--supervisor-backoff-base <duration>]
                 [--supervisor-backoff-max <duration>] [--supervisor-max-restarts <n>]
                 [--supervisor-restart-window <duration>] [-- <service args...>]
-  kiroshi mcp-adapter [--config <file>] [--mcp-adapter-controller <origin>]
-                [--mcp-adapter-adapter-id <id>] [--mcp-adapter-keychain <file>]
-                [--request-tools <json>] [--mcp-adapter-ttl <duration>]
-                [--mcp-adapter-wait-approval <duration>] [--renew] [--renew-only]
-  kiroshi mcp-adapter store-registration [--config <file>] [--mcp-adapter-adapter-id <id>]
-                [--mcp-adapter-keychain <file>] [--token-file <file>]
   kiroshi fingerprint [--config <file>] [--state <dir>]
   kiroshi status [--config <file>] [--state <dir>]
   kiroshi version [--json]
@@ -95,7 +89,7 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | `plugin-bundles` | path | Unset | `KIROSHI_PLUGIN_BUNDLES` | `--plugin-bundles` | Directory of approved static plugin browser bundles served signed below `/plugins/`. |
 | `owners` | string array (JSON array in env/CLI) | `[]` | `KIROSHI_OWNERS` | `--owners` | Service-owner OIDC subjects (`sub` claims) at the configured `oidc.issuer`. Encoded as a JSON array in environment variables and CLI flags. |
 | `pairing-origins` | string array (JSON array in env/CLI) | `[]` | `KIROSHI_PAIRING_ORIGINS` | `--pairing-origins` | Bare `http://` or `https://` T3 Code server origins this Controller may pair with directly. Shared Controllers fail closed by default (`[]`); personal loopback Controllers also allow loopback servers excluding self. Encoded as a JSON array in environment variables and CLI flags. |
-| `session-ttl` | duration (`ms`/`s`/`m`/`h`/`d`) | `30d` | `KIROSHI_SESSION_TTL` | `--session-ttl` | How long a sign-in to Kiroshi lasts, with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). A session on the Controller's page and a coding agent's thread session last `12h` at most. |
+| `session-ttl` | duration (`ms`/`s`/`m`/`h`/`d`) | `30d` | `KIROSHI_SESSION_TTL` | `--session-ttl` | How long a sign-in to Kiroshi lasts, with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). A session on the Controller's page lasts `12h` at most. |
 | `tls.cert` | path | Unset | `KIROSHI_TLS_CERT` | `--tls-cert` | PEM certificate file path for direct Controller HTTPS. |
 | `tls.key` | path | Unset | `KIROSHI_TLS_KEY` | `--tls-key` | PEM private key file path for direct Controller HTTPS. |
 | `oidc.issuer` | string | Unset | `KIROSHI_OIDC_ISSUER` | `--oidc-issuer` | OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing). |
@@ -158,11 +152,6 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | `supervisor.backoff-max` | duration (`ms`/`s`/`m`/`h`/`d`) | `5s` | `KIROSHI_SUPERVISOR_BACKOFF_MAX` | `--supervisor-backoff-max` | Maximum capped exponential backoff delay between restarts. |
 | `supervisor.max-restarts` | integer | `5` | `KIROSHI_SUPERVISOR_MAX_RESTARTS` | `--supervisor-max-restarts` | Maximum crash restarts permitted within `supervisor.restart-window` before stopping in `failed` state. |
 | `supervisor.restart-window` | duration (`ms`/`s`/`m`/`h`/`d`) | `60s` | `KIROSHI_SUPERVISOR_RESTART_WINDOW` | `--supervisor-restart-window` | Sliding window used to count recent crash restarts against `supervisor.max-restarts`. |
-| `mcp-adapter.controller` | string | Unset | `KIROSHI_MCP_ADAPTER_CONTROLLER` | `--mcp-adapter-controller` | Kiroshi Controller origin the MCP stdio adapter connects to. |
-| `mcp-adapter.adapter-id` | string | Unset | `KIROSHI_MCP_ADAPTER_ADAPTER_ID` | `--mcp-adapter-adapter-id` | Registered adapter identifier issued by the Kiroshi Controller. |
-| `mcp-adapter.keychain` | path | Unset | `KIROSHI_MCP_ADAPTER_KEYCHAIN` | `--mcp-adapter-keychain` | Optional mode-`0600` file keychain path instead of the OS keychain. |
-| `mcp-adapter.ttl` | duration (`ms`/`s`/`m`/`h`/`d`) | Unset | `KIROSHI_MCP_ADAPTER_TTL` | `--mcp-adapter-ttl` | Requested thread session lifetime when requesting or renewing an MCP thread session. |
-| `mcp-adapter.wait-approval` | duration (`ms`/`s`/`m`/`h`/`d`) | `2m` | `KIROSHI_MCP_ADAPTER_WAIT_APPROVAL` | `--mcp-adapter-wait-approval` | Maximum time to wait for interactive user approval of a new thread session. |
 | `staging.control` | string | Unset | `KIROSHI_STAGING_CONTROL` | `--staging-control` | Loopback `host:port` address for the staging-control HTTP server. |
 | `staging.hold-listen` | boolean | `false` | `KIROSHI_STAGING_HOLD_LISTEN` | `--staging-hold-listen` / `--no-staging-hold-listen` | Load identity and build, then wait for `POST /listen` on `staging.control` before binding the service listener. |
 

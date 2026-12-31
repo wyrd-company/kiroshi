@@ -213,5 +213,4 @@ export const addCases: readonly AddCase[] = [
   { name: "a prerelease of the pinned version is older", state: bound, request, context: probeAt("1.0.0-rc.1"), expect: refused("incompatible_upgrade", ["example.probe@1.0.0"]) },
   { name: "adding an installed plugin in a version a target it runs on cannot run is refused with that target", state: bound, request, context: { staged: { pluginId: "example.probe", release: probe.releases[2]! } }, expect: refused("incompatible_upgrade", ["agent-a"]) },
   { name: "a user who is not a service owner adds nothing", state: bound, actor: { userId: "ben" }, request, expect: { error: { code: "denied", reason: "not_owner" } } },
-  { name: "an owner's thread session adds nothing", state: bound, actor: { userId: "ana", kind: "thread-session" }, request, expect: { error: { code: "denied", reason: "outside_session_scope" } } },
 ];

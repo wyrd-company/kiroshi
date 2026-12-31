@@ -139,29 +139,6 @@ test("a shorter session-ttl also ends the page's sessions", async () => {
   }
 });
 
-test("a thread session lasts 12 hours at most, or session-ttl when that is shorter, however it is asked for", async () => {
-  const longest = (accounts) => {
-    const { user } = accounts.signIn({ issuer: provider.issuer, subject: "ana", name: "Ana" });
-    const thread = { environmentId: "env-a", threadId: "th-1", tools: [{ pluginId: "example.notes", tool: "read" }], ttlMs: 30 * DAY };
-    const { token } = accounts.registerAdapter(user, { name: "codex", environmentId: "env-a" });
-    const { adapter } = accounts.verifyAdapter(token);
-    const asked = [accounts.requestThreadSession(adapter, thread), accounts.requestThreadSession(adapter, thread)];
-    return [
-      asked[0].proposedExpiresAt,
-      accounts.approveThreadSessionRequest(user, asked[0].requestId).approvedExpiresAt,
-      accounts.approveThreadSessionRequest(user, asked[1].requestId, { ttlMs: 30 * DAY }).approvedExpiresAt,
-      accounts.issueThreadSession(user, thread).approvedExpiresAt,
-    ].map((at) => Math.round((Date.parse(at) - Date.now()) / MINUTE));
-  };
-  const service = await start();
-  try {
-    assert.deepEqual(longest(service.extensions.accounts), [720, 720, 720, 720], "with the default session-ttl of 30 days");
-  } finally {
-    await service.stop();
-  }
-  assert.deepEqual(longest(createAccounts({ dir: mkdtempSync(join(scratch, "short-")), issuer: provider.issuer, ttlMs: 60 * MINUTE })), [60, 60, 60, 60]);
-});
-
 test("a callback at another address, such as a forwarded port, brings the page back to the Controller's own origin", async () => {
   const service = await start((port) => ({ listen: `0.0.0.0:${port}`, "oidc-redirect-uri": `http://127.0.0.2:${port}/oauth/callback` }));
   try {

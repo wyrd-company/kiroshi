@@ -104,18 +104,7 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     return verified;
   };
 
-  // Standard user-session routes reject thread-session credentials (`outside_session_scope`).
-  const authenticate = (request) => {
-    const verified = verifyBearer(request);
-    if (verified.kind === "thread-session") {
-      throw new RequestError(403, {
-        code: "denied",
-        reason: "outside_session_scope",
-        message: "A thread session reaches only its approved tools and its own thread's events.",
-      });
-    }
-    return verified;
-  };
+  const authenticate = verifyBearer;
 
   /** Refuses a request that declares no API version this service speaks, or one from before `since`, which defined the request. */
   const requireVersion = (request, since) => {
@@ -233,9 +222,6 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     // The service contract's routes: the API version first, then the credential, then the request.
     ["GET", /^v1\/sessions$/u, (request) => {
       const verified = contractCaller(request);
-      if (verified.kind === "thread-session") {
-        throw new RequestError(403, { code: "denied", reason: "outside_session_scope", message: "A thread session reads only its approved tools." });
-      }
       const { user } = verified;
       // A session whose IDs the declared version cannot name is left out, as an event is.
       const isKnown = (session) => isApiValue("RecordedSession", session, versionOf(request));
@@ -243,9 +229,6 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     }],
     ["POST", /^v1\/sessions\/mark-revoked$/u, async (request) => {
       const verified = contractCaller(request);
-      if (verified.kind === "thread-session") {
-        throw new RequestError(403, { code: "denied", reason: "outside_session_scope", message: "A thread session reaches only its approved tools and its own thread's events." });
-      }
       const { user } = verified;
       const body = await readJson(request);
       if (!isApiValue("SessionMark", body, versionOf(request))) throw malformed("Send a SessionMark: { environmentId, sessionId }.");

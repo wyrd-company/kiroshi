@@ -304,7 +304,6 @@ export function packKiroshiNpm({
       "./protocol": "./src/protocol.mjs",
       "./runtime": "./src/runtime/index.mjs",
       "./plugins": "./src/plugins/index.mjs",
-      "./mcp": "./src/mcp/index.mjs",
       "./supervisor": "./src/supervisor.mjs",
       "./version": "./src/version.mjs",
     },

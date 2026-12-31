@@ -1,8 +1,7 @@
-// Caller scope on the API: what each kind of caller may read, a thread session's limits,
+// Caller scope on the API: what each kind of caller may read,
 // call IDs and cancellation per caller, results checked against their operation, and each
 // caller's own availability events.
 import type { BackendOutcome, CallerModel, ControllerModel, ReadResource, RecordedSession } from "../src/index.ts";
-import { threadSession } from "./calls.ts";
 import { ana, ben, bound, change } from "./world.ts";
 
 export interface ReadCase {
@@ -10,7 +9,7 @@ export interface ReadCase {
   readonly caller: CallerModel;
   readonly resource: ReadResource;
   /** `all`, `caller`, or the denial reason. */
-  readonly expect: "all" | "caller" | "not_owner" | "outside_session_scope" | "unauthenticated";
+  readonly expect: "all" | "caller" | "not_owner" | "unauthenticated";
 }
 
 export const readCases: readonly ReadCase[] = [
@@ -18,7 +17,6 @@ export const readCases: readonly ReadCase[] = [
   { name: "a user cannot read policies and bindings", caller: ben, resource: "policies", expect: "not_owner" },
   { name: "a service owner reads the published plugins", caller: ana, resource: "plugin-catalog", expect: "all" },
   { name: "a user cannot read the published plugins", caller: ben, resource: "plugin-catalog", expect: "not_owner" },
-  { name: "an owner's thread session cannot read the published plugins", caller: threadSession, resource: "plugin-catalog", expect: "outside_session_scope" },
   { name: "a service owner reads who has an account", caller: ana, resource: "people", expect: "all" },
   { name: "a user cannot read who has an account", caller: ben, resource: "people", expect: "not_owner" },
   { name: "a service owner reads who has set up a plugin", caller: ana, resource: "plugin-people", expect: "all" },
@@ -29,13 +27,6 @@ export const readCases: readonly ReadCase[] = [
   { name: "a user reads only their own part of Agents", caller: ben, resource: "agents", expect: "caller" },
   { name: "a user reads only their own sessions", caller: ben, resource: "sessions", expect: "caller" },
   { name: "a user reads the assignment of the targets they can use", caller: ben, resource: "assignment", expect: "caller" },
-  { name: "a thread session reads its approved tools' operations", caller: threadSession, resource: "operations", expect: "caller" },
-  { name: "an owner's thread session cannot read policies", caller: threadSession, resource: "policies", expect: "outside_session_scope" },
-  { name: "a thread session cannot read Agents", caller: threadSession, resource: "agents", expect: "outside_session_scope" },
-  { name: "a thread session cannot read sessions", caller: threadSession, resource: "sessions", expect: "outside_session_scope" },
-  { name: "a thread session cannot read the assignment", caller: threadSession, resource: "assignment", expect: "outside_session_scope" },
-  { name: "a thread session cannot read availability", caller: threadSession, resource: "availability", expect: "outside_session_scope" },
-  { name: "a thread session cannot read job records", caller: threadSession, resource: "job-records", expect: "outside_session_scope" },
   { name: "an unauthenticated caller reads nothing", caller: { ...ben, authentication: "expired" }, resource: "operations", expect: "unauthenticated" },
 ];
 
@@ -45,9 +36,6 @@ export const viewCases = {
   operations: [
     { caller: ana, expect: ["example.notes/v1/summarize", "example.probe/v1/inspect"] },
     { caller: { ...ben, enabled: ["example.notes"] }, expect: ["example.notes/v1/summarize"] },
-    { caller: threadSession, expect: ["example.probe/v1/inspect"] },
-    { caller: { ...threadSession, enabled: [] }, expect: [] },
-    { caller: { ...threadSession, pairings: [] }, expect: [] },
   ],
   agents: [
     { caller: ana, expect: ["agent-a", "agent-b"] },
@@ -68,12 +56,8 @@ export const viewCases = {
     { caller: ana, instanceUser: "ben", expect: true },
     { caller: ben, instanceUser: "ben", expect: true },
     { caller: ben, instanceUser: "ana", expect: false },
-    { caller: threadSession, instanceUser: "ana", expect: false },
   ],
 } as const;
-
-/** An owner's thread session changes nothing. */
-export const sessionChangeCase = { state: bound, actor: { userId: "ana", kind: "thread-session" as const }, expect: { code: "denied", reason: "outside_session_scope" } } as const;
 
 export interface LedgerStep {
   readonly at: number;
@@ -92,7 +76,6 @@ export interface LedgerCase {
 const minute = 60 * 1000;
 const ANA = "user:ana";
 const BEN = "user:ben";
-const ANA_THREAD = "thread-session:tsession-1";
 
 export const ledgerCases: readonly LedgerCase[] = [
   {
@@ -102,14 +85,6 @@ export const ledgerCases: readonly LedgerCase[] = [
       { at: 1, caller: BEN, action: "submit", callId: "c-1", expect: "admitted" },
       { at: 2, caller: BEN, action: "cancel", callId: "c-1", expect: "cancelled" },
       { at: 3, caller: ANA, action: "cancel", callId: "c-1", expect: "cancelled" },
-    ],
-  },
-  {
-    name: "a thread session's calls are separate from its user's",
-    steps: [
-      { at: 0, caller: ANA, action: "submit", callId: "c-2", expect: "admitted" },
-      { at: 1, caller: ANA_THREAD, action: "cancel", callId: "c-2", expect: "unknown" },
-      { at: 2, caller: ANA, action: "cancel", callId: "c-2", expect: "cancelled" },
     ],
   },
   {
@@ -199,7 +174,7 @@ export const availabilityEventCase = {
 
 export interface MarkCase {
   readonly name: string;
-  readonly actor: { readonly userId: string; readonly kind: "user" | "thread-session" };
+  readonly actor: { readonly userId: string; readonly kind: "user" };
   readonly request: { readonly environmentId: string; readonly sessionId: string };
   /** The recorded state, or the error reason. */
   readonly expect: string;
@@ -215,7 +190,6 @@ export const markCases: readonly MarkCase[] = [
   { name: "a service owner records any session marked revoked", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-b", sessionId: "session-ben-b" }, expect: "marked_revoked" },
   { name: "a user records their own session marked revoked", actor: { userId: "ben", kind: "user" }, request: { environmentId: "env-b", sessionId: "session-ben-b" }, expect: "marked_revoked" },
   { name: "a user cannot mark another user's session", actor: { userId: "ben", kind: "user" }, request: { environmentId: "env-a", sessionId: "session-ana-a" }, expect: "not_owner" },
-  { name: "a thread session cannot mark a session", actor: { userId: "ana", kind: "thread-session" }, request: { environmentId: "env-a", sessionId: "session-ana-a" }, expect: "outside_session_scope" },
   { name: "a session no ended pairing recorded is refused", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-a", sessionId: "session-unknown" }, expect: "unknown_session" },
   { name: "a session is matched by its server as well as its ID", actor: { userId: "ana", kind: "user" }, request: { environmentId: "env-b", sessionId: "session-ana-a" }, expect: "unknown_session" },
 ];

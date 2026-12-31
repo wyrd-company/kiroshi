@@ -17,8 +17,8 @@ Every error returned across Kiroshi's Controller and Agent runtime boundary conf
 | `invalid_input` | `400` | Malformed request, missing or conflicting target, input JSON Schema violation, oversized message, invalid module path, or reused `callId` within the 15-minute retention window (`duplicate_call`) |
 | `unsupported_version` | `400` | Unsupported API, operation major, or Agent protocol version |
 | `unauthenticated` | `401` | Missing, invalid, expired, or revoked credential, or disallowed page origin |
-| `denied` | `403` | Caller lacks permission (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `tool_not_approved`, `not_owner`, `outside_session_scope`) |
-| `unknown_operation` | `404` | No installed plugin publishes the requested operation (or the operation is not registered as an MCP tool) |
+| `denied` | `403` | Caller lacks permission (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `not_owner`) |
+| `unknown_operation` | `404` | No installed plugin publishes the requested operation |
 | `refused` | `409` | Owner change would break an active target or leave a dangling reference (`plugin_in_policy`, `incompatible_upgrade`) |
 | `cancelled` | `409` | Caller cancelled before submission, while queued, while executing, or while waiting on a host operation |
 | `unavailable` | `503` | Target cannot run the operation now (`not_assigned`, `incompatible`, `exposure_unconfirmed`, `no_agent`, `agent_pending`, `agent_disconnected`, `agent_revoked`, `server_unavailable`, `server_unconfirmed`, `server_changed`, `reconciling`) |

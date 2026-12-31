@@ -205,7 +205,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     function onMessage(message) {
       if (message.type === "unsubscribe") return endSubscription(message.subscriptionId);
       if (subscriptions.has(message.subscriptionId)) return fail(socket, { code: "invalid_input", message: "That subscription ID is in use.", reason: "malformed_request" });
-      if (entry.kind === "thread-session" || message.topic === "configuration" || message.topic === "plugins") {
+      if (message.topic === "configuration" || message.topic === "plugins") {
         const model = agents?.getControllerModel?.(entry.user.userId) ?? {
           revision: 0,
           owners: [],
@@ -223,12 +223,9 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           {
             kind: entry.kind,
             userId: entry.user.userId,
-            sessionId: entry.sessionId,
             authentication: "ok",
             enabled: [],
             pairings: pairings.contractPairingsForUser(entry.user.userId),
-            ...(entry.thread ? { thread: entry.thread } : {}),
-            ...(entry.tools ? { tools: entry.tools } : {}),
           },
           message,
           { apiVersion: entry.apiVersion },
@@ -314,9 +311,6 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           key: verified.key,
           apiVersion: message.apiVersion,
           user: verified.user,
-          sessionId: verified.sessionId ?? null,
-          thread: verified.thread ?? null,
-          tools: verified.tools ?? null,
           expiry: scheduleExpiry(verified.expiresAtMs, () => fail(socket, { code: "unauthenticated", message: "This Kiroshi session expired.", reason: "expired" })),
         };
         sessions.set(socket, entry);

@@ -3,7 +3,6 @@
 // Routes every caller kind through the exact same access-decision, placement, recheck,
 // deadline, cancellation, and revocation pipeline:
 // - Frontend widgets and independent clients (`POST /api/v1/calls`, `POST /api/v1/calls/:id/cancel`)
-// - Approved MCP thread sessions (`kind: "thread-session"`)
 // - Background jobs of the team or of a person (`invokeJob`, `kind: "job"`)
 // - What a coding agent or a trigger does for a thread, without a person (`invokeForThread`)
 // - Nested `plugin.invoke` delegations (`invokeNested`, sharing original caller & remaining deadline)
@@ -40,11 +39,7 @@ import { cancelledError, interruptedError, timeoutError } from "../runtime/error
 const DEFAULT_DEADLINE_MS = 30_000;
 const MAX_DEADLINE_MS = 3_600_000;
 
-/**
- * What began a call of each kind of caller, as the contract's `CallOrigin`. A `user` is not here: the
- * route says whether the person called with their own session, or an agent did through the MCP endpoint.
- */
-const ORIGINS = { "thread-session": "agent", agent: "agent", job: "job", trigger: "trigger" };
+const ORIGINS = { agent: "agent", job: "job", trigger: "trigger" };
 
 function validateSchema(schema, value) {
   if (!schema || typeof schema !== "object") return true;
@@ -131,12 +126,10 @@ export function createOperationDispatcher({
     return {
       kind: caller.kind ?? "user",
       userId,
-      ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
       authentication: caller.authentication ?? "ok",
       enabled,
       pairings: userPairings,
       ...(caller.thread ? { thread: caller.thread } : {}),
-      ...(caller.tools ? { tools: caller.tools } : {}),
     };
   };
 
@@ -161,16 +154,6 @@ export function createOperationDispatcher({
     // A person signed out everywhere: background jobs run for them without a session.
     if (meta?.kind === "person") {
       interruptMatching((entry) => entry.userId === meta.userId, "access_revoked");
-      return;
-    }
-    if (meta?.kind === "thread-session" && meta.sessionId) {
-      interruptMatching(
-        (entry) =>
-          entry.threadSessionId === meta.sessionId ||
-          entry.callerSessionId === meta.sessionId ||
-          (key !== undefined && entry.callerSessionKey === key),
-        "access_revoked",
-      );
       return;
     }
     if (key) {
@@ -218,12 +201,8 @@ export function createOperationDispatcher({
     tool,
     apiVersion = API_VERSION,
     admitInLedger = true,
-    nestedFromApprovedTool = false,
     parentSessionKey = null,
     parentSessionExpiresAtMs = null,
-    parentThreadSessionId = null,
-    parentThreadSessionExpiresAtMs = null,
-    parentThread = null,
     parentBegun = null,
     explicitDeadlineAt = null,
     signal = null,
@@ -235,43 +214,15 @@ export function createOperationDispatcher({
     const callerModel = buildCallerModel(caller);
     const now = clock();
 
-    const originThreadSessionId =
-      callerModel.kind === "thread-session" ? callerModel.sessionId ?? null : parentThreadSessionId ?? null;
-    const originUserSessionKey =
-      originThreadSessionId === null ? caller.sessionKey ?? parentSessionKey ?? null : null;
     const originSessionKey = caller.sessionKey ?? parentSessionKey ?? null;
     const explicitUserExpiresAtMs =
-      originThreadSessionId === null && typeof (caller.sessionExpiresAtMs ?? parentSessionExpiresAtMs) === "number"
+      typeof (caller.sessionExpiresAtMs ?? parentSessionExpiresAtMs) === "number"
         ? (caller.sessionExpiresAtMs ?? parentSessionExpiresAtMs)
         : null;
-    const explicitThreadExpiresAtMs =
-      originThreadSessionId !== null && typeof (caller.sessionExpiresAtMs ?? parentThreadSessionExpiresAtMs) === "number"
-        ? (caller.sessionExpiresAtMs ?? parentThreadSessionExpiresAtMs)
-        : null;
-
     const checkOriginatingSession = () => {
-      if (originThreadSessionId) {
+      if (originSessionKey) {
         if (typeof accounts.getSessionState === "function") {
-          const st = accounts.getSessionState({ kind: "thread-session", sessionId: originThreadSessionId });
-          if (!st.active) return st;
-          const expiresAtMs =
-            explicitThreadExpiresAtMs !== null && st.expiresAtMs !== null
-              ? Math.min(explicitThreadExpiresAtMs, st.expiresAtMs)
-              : (st.expiresAtMs ?? explicitThreadExpiresAtMs);
-          if (expiresAtMs !== null && expiresAtMs <= clock()) return { active: false, reason: "expired", expiresAtMs };
-          return { active: true, reason: null, expiresAtMs };
-        }
-        if (!accounts.isThreadSessionActive(originThreadSessionId)) {
-          return { active: false, reason: "revoked", expiresAtMs: explicitThreadExpiresAtMs };
-        }
-        if (explicitThreadExpiresAtMs !== null && explicitThreadExpiresAtMs <= clock()) {
-          return { active: false, reason: "expired", expiresAtMs: explicitThreadExpiresAtMs };
-        }
-        return { active: true, reason: null, expiresAtMs: explicitThreadExpiresAtMs };
-      }
-      if (originUserSessionKey) {
-        if (typeof accounts.getSessionState === "function") {
-          const st = accounts.getSessionState({ kind: "user", sessionKey: originUserSessionKey });
+          const st = accounts.getSessionState({ kind: "user", sessionKey: originSessionKey });
           if (!st.active) return st;
           const expiresAtMs =
             explicitUserExpiresAtMs !== null && st.expiresAtMs !== null
@@ -280,7 +231,7 @@ export function createOperationDispatcher({
           if (expiresAtMs !== null && expiresAtMs <= clock()) return { active: false, reason: "expired", expiresAtMs };
           return { active: true, reason: null, expiresAtMs };
         }
-        if (typeof accounts.isUserSessionActive === "function" && !accounts.isUserSessionActive(originUserSessionKey)) {
+        if (typeof accounts.isUserSessionActive === "function" && !accounts.isUserSessionActive(originSessionKey)) {
           return { active: false, reason: "revoked", expiresAtMs: explicitUserExpiresAtMs };
         }
         if (explicitUserExpiresAtMs !== null && explicitUserExpiresAtMs <= clock()) {
@@ -330,7 +281,7 @@ export function createOperationDispatcher({
         };
       }
 
-      // Recheck originating user or thread session validity before deciding or dispatching.
+      // Recheck originating session validity before deciding or dispatching.
       const preSession = checkOriginatingSession();
       if (!preSession.active) {
         return {
@@ -345,41 +296,8 @@ export function createOperationDispatcher({
         };
       }
 
-      // If this is a nested call from an approved thread session, enforce target confinement before decideCall.
-      if (nestedFromApprovedTool) {
-        if (parentThread && request.target?.kind === "server" && request.target.environmentId !== parentThread.environmentId) {
-          return {
-            outcome: "error",
-            error: {
-              code: "invalid_input",
-              reason: "target_conflict",
-              message: "The nested call's server differs from the server of its thread.",
-            },
-            effects: [],
-            progress: "not_started",
-          };
-        }
-      }
-
       const state = agents.getControllerModel(callerModel.userId);
-      // For a nested call originated by an already-approved tool session, tool approval gated the
-      // original call; evaluate steps 4-8 with the original user's enablement, pairings,
-      // and verified parent thread context so authorized non-tool operations are permitted while
-      // wrong servers still fail with `target_conflict`.
-      const decisionCaller = nestedFromApprovedTool
-        ? {
-            ...callerModel,
-            kind: "user",
-            thread: undefined,
-            tools: undefined,
-          }
-        : callerModel;
-      const decisionRequest =
-        nestedFromApprovedTool && parentThread && !request.thread
-          ? { ...request, thread: parentThread }
-          : request;
-
-      const decision = tool ? decideTool(state, caller.thread, tool) : decideCall(state, decisionCaller, decisionRequest, {
+      const decision = tool ? decideTool(state, caller.thread, tool) : decideCall(state, callerModel, request, {
         apiVersion,
         validateInput: (op, value) => validateSchema(op.input, value),
       });
@@ -388,7 +306,7 @@ export function createOperationDispatcher({
       }
 
       const { target, plugin, operation } = decision;
-      const verifiedThread = decision.thread ?? (nestedFromApprovedTool ? parentThread : undefined);
+      const verifiedThread = decision.thread;
       const targetNamed = target.kind === "controller" ? { kind: "controller" } : { kind: "server", environmentId: target.environmentId };
 
       const installed = pluginManager.getInstalledPlugin(plugin.pluginId);
@@ -453,9 +371,7 @@ export function createOperationDispatcher({
         version: invocationVersion,
         target,
         thread: verifiedThread ?? null,
-        callerSessionId: callerModel.sessionId ?? null,
         callerSessionKey: originSessionKey,
-        threadSessionId: originThreadSessionId,
         stop(kind, reason) {
           if (settled) return;
           settled = true;
@@ -542,23 +458,18 @@ export function createOperationDispatcher({
         callerContext: {
           kind: callerModel.kind,
           userId: callerModel.userId,
-          sessionId: callerModel.sessionId ?? null,
           sessionKey: originSessionKey,
-          sessionExpiresAtMs: originThreadSessionId === null ? sessionExpiresAtMs : null,
+          sessionExpiresAtMs,
           baseRevision: caller.baseRevision,
           backendContract: manifest.backend.backendContract,
           begun,
-          threadSessionId: originThreadSessionId,
-          threadSessionExpiresAtMs: originThreadSessionId !== null ? sessionExpiresAtMs : null,
-          nestedFromApprovedTool: nestedFromApprovedTool || callerModel.kind === "thread-session",
         },
         invokeNested: ({ parentUserId, callerContext, parentThread: pThread, operation: nestedOp, target: nestedTarget, input: nestedInput, requestedThread, deadlineAt: nestedDeadline, signal: nestedSignal, depth: nextDepth }) =>
           executeAuthorized({
             caller: {
-              kind: callerContext?.nestedFromApprovedTool ? "user" : callerContext?.kind ?? "user",
+              kind: callerContext?.kind ?? "user",
               userId: parentUserId,
               ...(parentUserId === undefined && pThread ? { thread: pThread } : {}),
-              ...(callerContext?.sessionId ? { sessionId: callerContext.sessionId } : {}),
               baseRevision: callerContext?.baseRevision,
             },
             rawRequest: {
@@ -570,12 +481,8 @@ export function createOperationDispatcher({
             },
             apiVersion,
             admitInLedger: false,
-            nestedFromApprovedTool: Boolean(callerContext?.nestedFromApprovedTool),
             parentSessionKey: callerContext?.sessionKey ?? null,
             parentSessionExpiresAtMs: callerContext?.sessionExpiresAtMs ?? null,
-            parentThreadSessionId: callerContext?.threadSessionId ?? null,
-            parentThreadSessionExpiresAtMs: callerContext?.threadSessionExpiresAtMs ?? null,
-            parentThread: pThread ?? null,
             parentBegun: begunBefore(nestedOp),
             explicitDeadlineAt: nestedDeadline,
             signal: nestedSignal ? AbortSignal.any([abortController.signal, nestedSignal]) : abortController.signal,
@@ -700,8 +607,7 @@ export function createOperationDispatcher({
 
   return {
     /**
-     * Dispatches a top-level API call (`POST /api/v1/calls`) for a user or thread session. A `user`
-     * caller has an `origin`: `person` for their own call, and `agent` for one through the MCP endpoint.
+     * Dispatches a top-level API call for a signed-in person.
      */
     async dispatchCall({ caller, request, apiVersion = API_VERSION, signal = null }) {
       // Whose call it is, once that is settled, and apart from it who began it.

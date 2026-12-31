@@ -1,4 +1,4 @@
-// Modular HTTP route definitions for Kiroshi plugin lifecycle, thread sessions,
+// Modular HTTP route definitions for Kiroshi plugin lifecycle,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
 import { acceptsVersion, API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, isApiValue, labeledAgentTarget, placeOptions, pluginConnectionIn, policyList, refusal, setupProgress, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
@@ -6,9 +6,7 @@ import { acceptsVersion, API_VERSION_HEADER, assignmentIn, authorizeRead, availa
 import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { disclosureOf } from "../plugins/listing.mjs";
-import { createAdapterRoutes } from "./adapter-routes.mjs";
 import { createCatalogApi } from "./catalog-api.mjs";
-import { filterUsableToolOperations } from "./mcp.mjs";
 import { StoredSecretError } from "./stored-secrets.mjs";
 
 const VERSION_HEADER = API_VERSION_HEADER.toLowerCase();
@@ -18,12 +16,9 @@ function callerFromSession(verified, pairings, dispatcher) {
   return {
     kind: verified.kind ?? "user",
     userId,
-    ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
     authentication: "ok",
     enabled: dispatcher.getUserEnabled(userId, verified.baseRevision),
     pairings: pairings.contractPairingsForUser(userId),
-    ...(verified.thread ? { thread: verified.thread } : {}),
-    ...(verified.tools ? { tools: verified.tools } : {}),
     baseRevision: verified.baseRevision,
   };
 }
@@ -111,9 +106,6 @@ export function createPluginRoutes({
           userId: verified.user.userId,
           sessionKey: verified.key,
           sessionExpiresAtMs: verified.expiresAtMs,
-          ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
-          ...(verified.thread ? { thread: verified.thread } : {}),
-          ...(verified.tools ? { tools: verified.tools } : {}),
           baseRevision: verified.baseRevision,
         };
         const outcome = await dispatcher.dispatchCall({ caller, request: body, apiVersion });
@@ -132,7 +124,6 @@ export function createPluginRoutes({
         const caller = {
           kind: verified.kind ?? "user",
           userId: verified.user.userId,
-          ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
           baseRevision: verified.baseRevision,
         };
         return [200, dispatcher.cancelCallerCall(caller, callId)];
@@ -144,11 +135,7 @@ export function createPluginRoutes({
       (request) => {
         const verified = contractCaller(request);
         const { model, caller } = enforceRead(verified, "operations");
-        const ops = visibleOperations(model, caller);
-        const operations =
-          caller.kind === "thread-session"
-            ? filterUsableToolOperations({ plugins, operations: ops })
-            : ops;
+        const operations = visibleOperations(model, caller);
         return [200, { revision: model.revision, operations }];
       },
     ],
@@ -199,7 +186,7 @@ export function createPluginRoutes({
       },
     ],
 
-    // --- Controller web UI & management routes (user session only, never thread-session) ---
+    // --- Controller web UI & management routes ---
     [
       "GET",
       /^plugins$/u,
@@ -464,49 +451,6 @@ export function createPluginRoutes({
       },
     ],
     [
-      "POST",
-      /^thread-sessions$/u,
-      async (request) => {
-        // Checked after the body arrives, so a session that ends meanwhile starts no thread session.
-        const body = await readJson(request);
-        const { user } = authenticate(request);
-        if (typeof body !== "object" || body === null || Array.isArray(body)) {
-          throw malformed("Send { environmentId, threadId, tools, ttlMs? }.");
-        }
-        // Verify the user holds a pairing with the thread's server before approving a thread session.
-        const pairing = pairings.findForUser(user, body.environmentId);
-        if (!pairing) {
-          throw new RequestError(403, { code: "denied", reason: "no_pairing", message: "Pair this server before approving a thread session on it." });
-        }
-        try {
-          return [
-            201,
-            accounts.issueThreadSession(user, {
-              environmentId: body.environmentId,
-              threadId: body.threadId,
-              tools: body.tools,
-              ttlMs: body.ttlMs,
-            }),
-          ];
-        } catch (error) {
-          throw new RequestError(error.status ?? 400, { code: error.code ?? "invalid_input", reason: error.reason ?? "malformed_request", message: error.message });
-        }
-      },
-    ],
-    [
-      "DELETE",
-      /^thread-sessions\/([A-Za-z0-9._:-]{1,128})$/u,
-      (request, [sessionId]) => {
-        const { user } = authenticate(request);
-        try {
-          const revoked = accounts.revokeThreadSession(user, sessionId);
-          return [200, { sessionId, revoked }];
-        } catch (error) {
-          throw new RequestError(error.status ?? 403, { code: error.code ?? "denied", reason: error.reason ?? "not_owner", message: error.message });
-        }
-      },
-    ],
-    [
       "GET",
       /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/connections$/u,
       (request, [pluginId]) => {
@@ -609,6 +553,5 @@ export function createPluginRoutes({
           ],
         ]
       : []),
-    ...createAdapterRoutes({ accounts, pairings, plugins, authenticate, readJson, malformed, RequestError }),
   ];
 }
