@@ -67,9 +67,13 @@ test("a Controller stopped in the middle of adding, updating or removing a plugi
   const { manifest } = plugin.releases[plugin.version];
   manifest.access = { required: manifest.uses, optional: [] };
   delete manifest.uses;
+  manifest.backend.operations[0].tool = { name: "where", target: "controller" };
   writeFileSync(join(folder, "adding.json"), JSON.stringify({ plugin, base: baseHistory.at(-1), placement: { policies, bindings, confirmedPlaces, confirmedReach, entry: changeHistory.at(-1) } }), { mode: 0o600 });
   const upgraded = await here.again(earlier);
   assert.deepEqual(await records(upgraded, owner), complete);
+  const { operations } = (await upgraded.v1("operations", { session: owner })).body;
+  assert.equal(operations.length, 1);
+  assert.equal(Object.hasOwn(operations[0], "tool"), false, "the operation survives without its 0.6 tool declaration");
   assert.equal(existsSync(join(folder, "adding.json")), false);
   await here.stop(upgraded);
 

@@ -42,7 +42,7 @@ Declare `kiroshi.pluginId`, `hostApi`, `uses`, `backend`, and optional `frontend
 }
 ```
 
-List each host capability once in `uses`. Each operation’s `access` must be a subset. Kiroshi refuses undeclared host operations, including from jobs, triggers and nested calls. A service owner accepts the list when adding or updating your package. A frontend-only package needs no backend contract. A backend with `uses` needs contract `1.6`. Include `agent.tools` in `uses` for a plugin that gives coding agents tools. The owner sees **Gives agents tools**. An optional `kiroshi.icon` is a standalone SVG image of up to 8192 UTF-8 bytes. It keeps its colors. Do not combine `uses` with the legacy operation field `tool` or the old top-level `access`.
+List each host capability once in `uses`. Each operation’s `access` must be a subset. Kiroshi refuses undeclared host operations, including from jobs, triggers and nested calls. A service owner accepts the list when adding or updating your package. A frontend-only package needs no backend contract. A backend with `uses` needs contract `1.6`. Include `agent.tools` in `uses` for a plugin that [exports tools for coding agents](agent-tools.md#offer-a-tool). The owner sees **Gives agents tools**. An optional `kiroshi.icon` is a standalone SVG image of up to 8192 UTF-8 bytes. It keeps its colors. Do not combine `uses` with the legacy operation field `tool` or the old top-level `access`.
 
 For a 0.6 package Kiroshi combines `access.required` and `access.optional`. A name must appear only once. JSON Schema checks overlap between the lists for built-in names. It cannot compare arbitrary strings across arrays, so the Controller checks custom and scoped names too. A backend declaring `config.read` or a trigger needs at least contract `1.1`. A frontend alone can declare `config.read` without a backend.
 
@@ -81,7 +81,8 @@ An owner who adds your plugin can run it everywhere it can run, which keeps to t
 | Your plugin | Where it is meant to run |
 | --- | --- |
 | Its backend requires `server-host` | On servers, through their Agents |
-| A job, a trigger or a tool of its backend addresses a thread's server | On the Controller and on servers |
+| Its backend exports tools and has no operations | On servers, through their Agents |
+| Its backend has operations and exports tools, or a job or trigger addresses a server | On the Controller and on servers |
 | Any other, also with only a frontend bundle | On the Controller |
 
 When that does not fit, declare it as `"places": ["controller"]`, `["server"]` or `["controller", "server"]` beside `pluginId`. A package with a backend then needs `backendContract` `1.3`, and cannot run on a Controller or Agent that does not support it.

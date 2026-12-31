@@ -179,6 +179,8 @@ export function createPluginManager({
         manifest.uses = [...manifest.access.required, ...manifest.access.optional];
         delete manifest.access;
       }
+      // Older stores copied the operation's MCP declaration into the public descriptor.
+      for (const operation of manifest.backend?.operations ?? []) delete operation.tool;
       manifest.release = pluginRelease(manifest);
     }
   }
