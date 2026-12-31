@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { add, OPERATION, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import {
@@ -587,4 +588,36 @@ test("JS (1.0.0) and Wasm (2.0.0) versions of one plugin deliver identical resul
     await provider.close();
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test("a backend that throws ends as backend_failed on the Controller and on a server, and nothing of the error gets out", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent } = await here.agent(controller, owner, "a");
+  const throws = `throw new Error("PRIVATE_DETAIL at /srv/keys");`;
+  const code = `
+    export const invoke = ({ input }) => {
+      if (input.when === "invoke") ${throws}
+      if (input.when === "forged") return [2, { code: "backend_failed", message: "PRIVATE_DETAIL" }];
+      return [1, { operation: "config.read", input: {} }];
+    };
+    export const resume = () => { ${throws} };`;
+  const added = await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { code }) }), "add-throws"));
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  await waitFor(() => agent.status().activePlugins.length === 1, { label: "the plugin on the Agent" });
+  const paired = await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } });
+  assert.equal(paired.status, 201, JSON.stringify(paired.body));
+  const answers = {};
+  for (const target of [{ kind: "controller" }, { kind: "server", environmentId: "env-a" }]) {
+    for (const when of ["invoke", "resume", "forged"]) {
+      const { status, body } = await controller.v1("calls", { method: "POST", session: owner, body: { callId: `throws-${target.kind}-${when}`, operation: OPERATION, target, input: { when } } });
+      assert.ok(!JSON.stringify(body).includes("PRIVATE_DETAIL"));
+      answers[`${target.kind} ${when}`] = [status, body.error?.code, body.error?.message];
+    }
+  }
+  const failed = [502, "backend_failed", "The plugin backend failed during execution."];
+  // Only Kiroshi says that a backend failed. A plugin's own error has the plugin's ID in its code.
+  const forged = [502, "invalid_reply", "The backend's reply does not match the operation's declaration."];
+  assert.deepEqual(answers, { "controller invoke": failed, "controller resume": failed, "controller forged": forged, "server invoke": failed, "server resume": failed, "server forged": forged });
 });
