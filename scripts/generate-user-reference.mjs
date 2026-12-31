@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertSchemaRegistryValid, loadConfigurationSchema, parseYaml } from "../packages/service/src/config/index.mjs";
+import { DENIAL_REASONS, UNAVAILABLE_REASONS } from "../packages/service-contract/src/index.ts";
 import { ERROR_HTTP_STATUS, INTERRUPTION_MESSAGES, INVALID_INPUT_MESSAGES, MAX_ERROR_MESSAGE_LENGTH } from "../packages/service/src/runtime/errors.mjs";
 import { DEFAULT_LIMITS } from "../packages/service/src/runtime/limits.mjs";
 
@@ -28,36 +29,58 @@ const SCHEMA_DESCRIPTIONS = {
 };
 
 const ERROR_DESCRIPTIONS = {
-  invalid_input: "Malformed request, missing or conflicting target, input JSON Schema violation, oversized message, invalid module path, or reused `callId` within the 15-minute retention window (`duplicate_call`)",
-  unsupported_version: "Unsupported API, operation major, or Agent protocol version",
-  unauthenticated: "Missing, invalid, expired, or revoked credential, or disallowed page origin",
-  denied: "Caller lacks permission (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `not_owner`)",
-  unknown_operation: "No installed plugin publishes the requested operation",
-  refused: "Owner change would break an active target or leave a dangling reference (`plugin_in_policy`, `incompatible_upgrade`)",
-  cancelled: "Caller cancelled before submission, while queued, while executing, or while waiting on a host operation",
-  unavailable: "Target cannot run the operation now (`not_assigned`, `incompatible`, `exposure_unconfirmed`, `no_agent`, `agent_pending`, `agent_disconnected`, `agent_revoked`, `server_unavailable`, `server_unconfirmed`, `server_changed`, `reconciling`)",
-  interrupted: "Running or queued invocation stopped due to lost authority or target",
-  backend_failed: "JavaScript threw, WebAssembly trapped, worker exceeded memory/RSS ceiling, worker exited unexpectedly, or invocation exceeded `maxHostOperations`",
-  invalid_reply: "Backend returned a Promise/thenable, invalid step tuple, non-JSON data, oversized payload, out-of-bounds Wasm pointer, invalid UTF-8, unqualified error code, or result failing its JSON Schema",
-  timeout: "Authoritative Controller deadline expired or wait queue reached saturation",
+  invalid_input: "The request or its input is wrong. The message says what",
+  unsupported_version: "The API version, or the major version of the operation, is not one that Kiroshi has",
+  unauthenticated: "The session is missing, wrong or over",
+  denied: "Who began the call may not do this, or the plugin did not declare it",
+  unknown_operation: "No installed plugin has this operation",
+  refused: "An owner's change would break something that is in use",
+  cancelled: "Whoever called took the call back",
+  unavailable: "The place cannot run the operation now",
+  interrupted: "The call was stopped while it ran or waited",
+  backend_failed: "The plugin threw an error or used more than its limits. Kiroshi's log has the reason",
+  invalid_reply: "The plugin answered something else than its manifest says, such as a promise, no JSON or a `result` that does not match its schema",
+  timeout: "There was no answer in time, or too many calls were waiting",
 };
 
+const REASON_DESCRIPTIONS = {
+  plugin_disabled: "The person has turned the plugin off, or never turned it on",
+  grant_missing: "The plugin did not declare this in `uses`, or no person began the call and it asks for something of one. There is nothing to grant",
+  no_pairing: "Kiroshi is not connected to this T3 Code server for the person",
+  thread_context_required: "The operation needs a thread and the call names none",
+  not_owner: "Only a service owner can do this",
+  not_assigned: "The plugin does not run there",
+  incompatible: "The Kiroshi or the machine there is too old for the plugin",
+  exposure_unconfirmed: "An owner has to agree first to what the plugin's code can read there",
+  no_agent: "The T3 Code server has no Agent",
+  agent_pending: "Its Agent waits for approval",
+  agent_disconnected: "Its Agent is away",
+  agent_revoked: "An owner removed its Agent",
+  server_unavailable: "The Agent cannot reach its T3 Code server",
+  server_unconfirmed: "Kiroshi is not connected to the T3 Code server for anyone yet",
+  server_changed: "Another T3 Code server answers than the one that was approved",
+  reconciling: "The Agent is just coming back",
+  identity_provider_unreachable: "The identity provider does not answer, when somebody signs in",
+  too_many_sign_ins: "Too many people are signing in at once",
+  source_unreachable: "npm or GitHub does not answer",
+  secrets_unreachable: "OpenBao or Vault does not answer",
+};
 const LIMIT_DESCRIPTIONS = {
-  maxMemoryBytes: "Per-invocation V8 old space (JS) and declared WebAssembly 32-bit linear memory maximum",
-  maxRssBytes: "Per-worker Linux RSS ceiling covering off-heap Buffers and ArrayBuffers",
-  maxMessageBytes: "Maximum serialized UTF-8 JSON payload byte length across worker and Wasm boundaries",
-  maxModuleBytes: "Maximum compiled WebAssembly module binary size read from disk",
-  maxHostOperations: "Maximum host-operation round-trips allowed per invocation",
-  defaultDeadlineMs: "Default Controller-authoritative deadline when caller omits a shorter one",
-  maxDeadlineMs: "Upper bound on any invocation deadline",
-  startupTimeoutMs: "Maximum time for worker bootstrap to arm its watchdog and report armed",
-  rssPollMs: "Polling interval for the Linux RSS watchdog while a worker runs",
-  maxConcurrentPerUser: "Active workers allowed concurrently for one user. A thread, and the team, each count as a user for what runs without a person",
-  maxConcurrentPerPlugin: "Active workers allowed concurrently for one plugin",
-  maxConcurrentTotal: "Total active workers allowed concurrently on one Controller or Agent host, beside at most `maxConcurrentPerUser` checks of what is left to do for a plugin",
-  maxQueuedPerUser: "Maximum queued invocations waiting for a slot per user",
-  maxQueuedPerPlugin: "Maximum queued invocations waiting for a slot per plugin",
-  maxQueuedTotal: "Total queued invocations allowed on one host",
+  maxMemoryBytes: "Memory of one call",
+  maxRssBytes: "Memory of the whole process of one call, on Linux",
+  maxMessageBytes: "Size of an input, a result and each answer of Kiroshi, as JSON",
+  maxModuleBytes: "Size of a WebAssembly module",
+  maxHostOperations: "How often one call can ask Kiroshi for something",
+  defaultDeadlineMs: "Time for a call that names no `deadlineMs`",
+  maxDeadlineMs: "The longest `deadlineMs`",
+  startupTimeoutMs: "Time for the process of a call to start",
+  rssPollMs: "How often Kiroshi looks at the memory of a process, on Linux",
+  maxConcurrentPerUser: "Calls that run at once for one person. A thread and the team each count as one for what runs without a person",
+  maxConcurrentPerPlugin: "Calls that run at once for one plugin",
+  maxConcurrentTotal: "Calls that run at once on one Controller or Agent",
+  maxQueuedPerUser: "Calls that wait for one person",
+  maxQueuedPerPlugin: "Calls that wait for one plugin",
+  maxQueuedTotal: "Calls that wait on one Controller or Agent",
 };
 
 function formatType(field) {
@@ -205,7 +228,7 @@ function generateContractsReference() {
     "",
     "# Contracts and JSON Schemas",
     "",
-    "Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, public extension points, plugin package manifests, layered configuration documents, HTTP/WebSocket service API, and Controller-to-Agent protocol. Every schema is synchronized directly from Kiroshi's contract definitions and checked on every commit.",
+    "The JSON Schemas of everything that a plugin, a program or a configuration file exchanges with Kiroshi, and the routes of its HTTP API.",
     "",
     "## Published JSON Schemas",
     "",
@@ -240,7 +263,9 @@ function generateContractsReference() {
     "| `GET /api/plugin-sources`, `POST /api/plugin-sources`, `PUT /api/plugin-sources/<organization>`, `DELETE /api/plugin-sources/<organization>` | Owner + API version `1.3` | List where plugins come from; add a GitHub organization with its token, give it another token, and remove it |",
     "| `POST /api/plugins/stage` | Owner, with API version `1.2` for a listed plugin | Check a package without running it, and list where it can run |",
     "| `POST /api/plugins/add` | Owner + API version `1.2` | Trust, pin, place and turn on a staged package as one change |",
-    "| `POST /api/plugins/<pluginId>/grants`, `DELETE /api/plugins/<pluginId>/grants` | User session | Retired. Both return HTTP 410 and change nothing |",
+    "| `POST /api/plugins/update` | Owner + API version `1.3` | Replace the installed version with a staged one |",
+    "| `DELETE /api/plugins/<pluginId>` | Owner | Remove a plugin from every place |",
+    "| `GET /api/jobs`, `POST /api/jobs`, `DELETE /api/jobs/<instanceId>` | User session, and an owner for a shared job | List the scheduled jobs that run, turn one on with `{ pluginId, job }`, and turn it off |",
     "| `POST /api/v1/calls` | Session + API version | Invoke an authorized plugin operation |",
     "| `GET /api/v1/operations`, `GET /api/v1/availability`, `GET /api/v1/assignment` | Session + API version | Discover usable operations, target availability, and effective assignments |",
     "| `GET /api/v1/agents`, `POST /api/v1/changes` | Session / Owner + API version | Inspect Agents and apply owner changes (`agent.approve`, `agent.revoke`, `agent.tags`, `reach.confirm`, `plugin.place`, `placement.confirm`, policy bindings) |",
@@ -257,8 +282,14 @@ function generateRuntimeErrorsReference() {
     if (!desc) throw new Error(`Unmapped error code in ERROR_HTTP_STATUS: ${code}`);
     return `| \`${code}\` | \`${status}\` | ${desc} |`;
   });
-  errorRows.push("| `<pluginId>/<code>` | `422` | Caller-safe domain error returned by the plugin via step tag `2` |");
+  errorRows.push("| `<pluginId>/<code>` | `422` | The plugin says itself what is wrong |");
 
+  const reasonRows = [["denied", DENIAL_REASONS], ["unavailable", UNAVAILABLE_REASONS]].flatMap(([code, reasons]) =>
+    reasons.map((reason) => {
+      if (!REASON_DESCRIPTIONS[reason]) throw new Error(`Unmapped reason of ${code}: ${reason}`);
+      return `| \`${reason}\` | \`${code}\` | ${REASON_DESCRIPTIONS[reason]} |`;
+    }),
+  );
   const invalidRows = Object.entries(INVALID_INPUT_MESSAGES).map(([reason, msg]) => `| \`${reason}\` | ${msg} |`);
   const interruptRows = Object.entries(INTERRUPTION_MESSAGES).map(([reason, msg]) => `| \`${reason}\` | ${msg} |`);
   const limitRows = Object.entries(DEFAULT_LIMITS).map(([key, value]) => {
@@ -278,35 +309,41 @@ function generateRuntimeErrorsReference() {
     "",
     "# Runtime error reference",
     "",
-    `Every error returned across Kiroshi's Controller and Agent runtime boundary conforms to \`ApiError\` in [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) with a sanitized message of at most ${MAX_ERROR_MESSAGE_LENGTH} Unicode code points. Raw JavaScript exception messages, stack traces, host filesystem paths, WebAssembly trap details, and credentials are always withheld from callers.`,
+    "What a call of a plugin's operation can answer, over HTTP and in `host.callOperation`, and how much a call can use.",
     "",
-    "## Error codes and HTTP statuses",
+    `An error is \`{ code, message, reason? }\`, with a message of up to ${MAX_ERROR_MESSAGE_LENGTH} characters. It never holds what the plugin threw, a path or a credential. The [service API schema](schemas/service-contract.api.schema.v1.json) defines it as \`ApiError\`.`,
     "",
-    "| Code | HTTP status | Produced when |",
+    "## Error codes",
+    "",
+    "| Code | HTTP status | What happened |",
     "| --- | --- | --- |",
     ...errorRows,
     "",
-    "## Invalid input reasons",
+    "## Reasons",
     "",
-    "| Reason | Default message |",
+    "| Reason | With the code | What it means |",
+    "| --- | --- | --- |",
+    ...reasonRows,
+    "",
+    "With `invalid_input`:",
+    "",
+    "| Reason | Message |",
     "| --- | --- |",
     ...invalidRows,
     "",
-    "## Interruption reasons",
+    "With `interrupted`:",
     "",
-    "| Reason | Default message |",
+    "| Reason | Message |",
     "| --- | --- |",
     ...interruptRows,
     "",
-    "## External effects and crash recovery",
+    "## What a stopped call leaves",
     "",
-    "Stopping a worker on `cancelled`, `timeout`, or `interrupted` kills the worker process immediately (`SIGKILL`), aborts pending host operations where possible, and discards late replies without rolling back completed external effects. Each result carries an `effects` list recording every started host operation as `completed`, `failed`, or `unconfirmed`.",
+    "A call that is cancelled, interrupted or too slow ends at once. What it did before stays done, and Kiroshi does not run it again. `effects` in the answer lists what it had asked Kiroshi for, each as `completed`, `failed` or `unconfirmed`.",
     "",
-    "After an abrupt Controller or Agent crash, startup recovery inspects `worker-journal.json` before accepting new work, kills any surviving worker whose `(pid, startTime)` matches an open journal entry, and records `not_loaded`, `terminated_at_restart`, or `ended_before_restart` without replaying possible side effects.",
+    "## Limits",
     "",
-    "## Default worker limits",
-    "",
-    "| Limit | Default | Scope |",
+    "| Limit | Value | What it is |",
     "| --- | --- | --- |",
     ...limitRows,
     "",

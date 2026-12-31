@@ -8,29 +8,56 @@ order: 14
 
 # Runtime error reference
 
-Every error returned across Kiroshi's Controller and Agent runtime boundary conforms to `ApiError` in [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) with a sanitized message of at most 500 Unicode code points. Raw JavaScript exception messages, stack traces, host filesystem paths, WebAssembly trap details, and credentials are always withheld from callers.
+What a call of a plugin's operation can answer, over HTTP and in `host.callOperation`, and how much a call can use.
 
-## Error codes and HTTP statuses
+An error is `{ code, message, reason? }`, with a message of up to 500 characters. It never holds what the plugin threw, a path or a credential. The [service API schema](schemas/service-contract.api.schema.v1.json) defines it as `ApiError`.
 
-| Code | HTTP status | Produced when |
+## Error codes
+
+| Code | HTTP status | What happened |
 | --- | --- | --- |
-| `invalid_input` | `400` | Malformed request, missing or conflicting target, input JSON Schema violation, oversized message, invalid module path, or reused `callId` within the 15-minute retention window (`duplicate_call`) |
-| `unsupported_version` | `400` | Unsupported API, operation major, or Agent protocol version |
-| `unauthenticated` | `401` | Missing, invalid, expired, or revoked credential, or disallowed page origin |
-| `denied` | `403` | Caller lacks permission (`plugin_disabled`, `grant_missing`, `no_pairing`, `thread_context_required`, `not_owner`) |
-| `unknown_operation` | `404` | No installed plugin publishes the requested operation |
-| `refused` | `409` | Owner change would break an active target or leave a dangling reference (`plugin_in_policy`, `incompatible_upgrade`) |
-| `cancelled` | `409` | Caller cancelled before submission, while queued, while executing, or while waiting on a host operation |
-| `unavailable` | `503` | Target cannot run the operation now (`not_assigned`, `incompatible`, `exposure_unconfirmed`, `no_agent`, `agent_pending`, `agent_disconnected`, `agent_revoked`, `server_unavailable`, `server_unconfirmed`, `server_changed`, `reconciling`) |
-| `interrupted` | `502` | Running or queued invocation stopped due to lost authority or target |
-| `backend_failed` | `502` | JavaScript threw, WebAssembly trapped, worker exceeded memory/RSS ceiling, worker exited unexpectedly, or invocation exceeded `maxHostOperations` |
-| `invalid_reply` | `502` | Backend returned a Promise/thenable, invalid step tuple, non-JSON data, oversized payload, out-of-bounds Wasm pointer, invalid UTF-8, unqualified error code, or result failing its JSON Schema |
-| `timeout` | `504` | Authoritative Controller deadline expired or wait queue reached saturation |
-| `<pluginId>/<code>` | `422` | Caller-safe domain error returned by the plugin via step tag `2` |
+| `invalid_input` | `400` | The request or its input is wrong. The message says what |
+| `unsupported_version` | `400` | The API version, or the major version of the operation, is not one that Kiroshi has |
+| `unauthenticated` | `401` | The session is missing, wrong or over |
+| `denied` | `403` | Who began the call may not do this, or the plugin did not declare it |
+| `unknown_operation` | `404` | No installed plugin has this operation |
+| `refused` | `409` | An owner's change would break something that is in use |
+| `cancelled` | `409` | Whoever called took the call back |
+| `unavailable` | `503` | The place cannot run the operation now |
+| `interrupted` | `502` | The call was stopped while it ran or waited |
+| `backend_failed` | `502` | The plugin threw an error or used more than its limits. Kiroshi's log has the reason |
+| `invalid_reply` | `502` | The plugin answered something else than its manifest says, such as a promise, no JSON or a `result` that does not match its schema |
+| `timeout` | `504` | There was no answer in time, or too many calls were waiting |
+| `<pluginId>/<code>` | `422` | The plugin says itself what is wrong |
 
-## Invalid input reasons
+## Reasons
 
-| Reason | Default message |
+| Reason | With the code | What it means |
+| --- | --- | --- |
+| `plugin_disabled` | `denied` | The person has turned the plugin off, or never turned it on |
+| `grant_missing` | `denied` | The plugin did not declare this in `uses`, or no person began the call and it asks for something of one. There is nothing to grant |
+| `no_pairing` | `denied` | Kiroshi is not connected to this T3 Code server for the person |
+| `thread_context_required` | `denied` | The operation needs a thread and the call names none |
+| `not_owner` | `denied` | Only a service owner can do this |
+| `not_assigned` | `unavailable` | The plugin does not run there |
+| `incompatible` | `unavailable` | The Kiroshi or the machine there is too old for the plugin |
+| `exposure_unconfirmed` | `unavailable` | An owner has to agree first to what the plugin's code can read there |
+| `no_agent` | `unavailable` | The T3 Code server has no Agent |
+| `agent_pending` | `unavailable` | Its Agent waits for approval |
+| `agent_disconnected` | `unavailable` | Its Agent is away |
+| `agent_revoked` | `unavailable` | An owner removed its Agent |
+| `server_unavailable` | `unavailable` | The Agent cannot reach its T3 Code server |
+| `server_unconfirmed` | `unavailable` | Kiroshi is not connected to the T3 Code server for anyone yet |
+| `server_changed` | `unavailable` | Another T3 Code server answers than the one that was approved |
+| `reconciling` | `unavailable` | The Agent is just coming back |
+| `identity_provider_unreachable` | `unavailable` | The identity provider does not answer, when somebody signs in |
+| `too_many_sign_ins` | `unavailable` | Too many people are signing in at once |
+| `source_unreachable` | `unavailable` | npm or GitHub does not answer |
+| `secrets_unreachable` | `unavailable` | OpenBao or Vault does not answer |
+
+With `invalid_input`:
+
+| Reason | Message |
 | --- | --- |
 | `malformed_request` | The request does not match the declared API version's schema. |
 | `missing_target` | The call names no target. |
@@ -39,9 +66,9 @@ Every error returned across Kiroshi's Controller and Agent runtime boundary conf
 | `input_schema` | The input does not match the operation's input schema. |
 | `duplicate_call` | This call ID was already used. |
 
-## Interruption reasons
+With `interrupted`:
 
-| Reason | Default message |
+| Reason | Message |
 | --- | --- |
 | `access_revoked` | The invocation stopped because caller access was revoked. |
 | `withdrawn` | The invocation stopped because the plugin was withdrawn from its target. |
@@ -50,28 +77,26 @@ Every error returned across Kiroshi's Controller and Agent runtime boundary conf
 | `connection_lost` | The invocation stopped because the Agent connection was lost. |
 | `controller_restart` | The invocation stopped because the Kiroshi Controller restarted. |
 
-## External effects and crash recovery
+## What a stopped call leaves
 
-Stopping a worker on `cancelled`, `timeout`, or `interrupted` kills the worker process immediately (`SIGKILL`), aborts pending host operations where possible, and discards late replies without rolling back completed external effects. Each result carries an `effects` list recording every started host operation as `completed`, `failed`, or `unconfirmed`.
+A call that is cancelled, interrupted or too slow ends at once. What it did before stays done, and Kiroshi does not run it again. `effects` in the answer lists what it had asked Kiroshi for, each as `completed`, `failed` or `unconfirmed`.
 
-After an abrupt Controller or Agent crash, startup recovery inspects `worker-journal.json` before accepting new work, kills any surviving worker whose `(pid, startTime)` matches an open journal entry, and records `not_loaded`, `terminated_at_restart`, or `ended_before_restart` without replaying possible side effects.
+## Limits
 
-## Default worker limits
-
-| Limit | Default | Scope |
+| Limit | Value | What it is |
 | --- | --- | --- |
-| `maxMemoryBytes` | `67108864` | Per-invocation V8 old space (JS) and declared WebAssembly 32-bit linear memory maximum |
-| `maxRssBytes` | `268435456` | Per-worker Linux RSS ceiling covering off-heap Buffers and ArrayBuffers |
-| `maxMessageBytes` | `262144` | Maximum serialized UTF-8 JSON payload byte length across worker and Wasm boundaries |
-| `maxModuleBytes` | `16777216` | Maximum compiled WebAssembly module binary size read from disk |
-| `maxHostOperations` | `64` | Maximum host-operation round-trips allowed per invocation |
-| `defaultDeadlineMs` | `30000` | Default Controller-authoritative deadline when caller omits a shorter one |
-| `maxDeadlineMs` | `3600000` | Upper bound on any invocation deadline |
-| `startupTimeoutMs` | `5000` | Maximum time for worker bootstrap to arm its watchdog and report armed |
-| `rssPollMs` | `25` | Polling interval for the Linux RSS watchdog while a worker runs |
-| `maxConcurrentPerUser` | `4` | Active workers allowed concurrently for one user. A thread, and the team, each count as a user for what runs without a person |
-| `maxConcurrentPerPlugin` | `4` | Active workers allowed concurrently for one plugin |
-| `maxConcurrentTotal` | `16` | Total active workers allowed concurrently on one Controller or Agent host, beside at most `maxConcurrentPerUser` checks of what is left to do for a plugin |
-| `maxQueuedPerUser` | `32` | Maximum queued invocations waiting for a slot per user |
-| `maxQueuedPerPlugin` | `32` | Maximum queued invocations waiting for a slot per plugin |
-| `maxQueuedTotal` | `128` | Total queued invocations allowed on one host |
+| `maxMemoryBytes` | `67108864` | Memory of one call |
+| `maxRssBytes` | `268435456` | Memory of the whole process of one call, on Linux |
+| `maxMessageBytes` | `262144` | Size of an input, a result and each answer of Kiroshi, as JSON |
+| `maxModuleBytes` | `16777216` | Size of a WebAssembly module |
+| `maxHostOperations` | `64` | How often one call can ask Kiroshi for something |
+| `defaultDeadlineMs` | `30000` | Time for a call that names no `deadlineMs` |
+| `maxDeadlineMs` | `3600000` | The longest `deadlineMs` |
+| `startupTimeoutMs` | `5000` | Time for the process of a call to start |
+| `rssPollMs` | `25` | How often Kiroshi looks at the memory of a process, on Linux |
+| `maxConcurrentPerUser` | `4` | Calls that run at once for one person. A thread and the team each count as one for what runs without a person |
+| `maxConcurrentPerPlugin` | `4` | Calls that run at once for one plugin |
+| `maxConcurrentTotal` | `16` | Calls that run at once on one Controller or Agent |
+| `maxQueuedPerUser` | `32` | Calls that wait for one person |
+| `maxQueuedPerPlugin` | `32` | Calls that wait for one plugin |
+| `maxQueuedTotal` | `128` | Calls that wait on one Controller or Agent |

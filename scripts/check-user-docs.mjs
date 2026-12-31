@@ -4,8 +4,9 @@
 //   - Synchronized public schema copies under docs/user/schemas/
 //   - Front matter (`title`, `product: kiroshi`), unique slugs, and no reserved slugs (`index`, `changelog`)
 //   - Every nav slug maps to an existing page and every page appears in nav
-//   - Relative links resolve inside docs/user/ and never escape into private design folders
+//   - Relative links resolve inside docs/user/, to a heading that exists, and never escape into private design folders
 //   - No public page links to design documents via repository URLs
+//   - At most six highlights, because wyrd.foo refuses to publish more
 //   - Every asset listed in docs/user/docs.yml exists and is referenced by a product field or page,
 //     and every asset that a page uses is listed
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -38,6 +39,21 @@ function walk(directory) {
     const full = join(directory, name);
     return statSync(full).isDirectory() ? walk(full) : [full];
   });
+}
+
+const withoutCode = (text) => text.replace(/^( *)```[\s\S]*?^\1```/gmu, "");
+
+/** The fragments of a page's headings, as GitHub and wyrd.foo derive them. */
+function anchorsOf(text) {
+  const anchors = new Set();
+  for (const [, heading] of withoutCode(text).matchAll(/^#{1,6} (.+)$/gmu)) {
+    const plain = heading.replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1").toLowerCase();
+    const anchor = plain.replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/gu, "-");
+    let unique = anchor;
+    for (let count = 1; anchors.has(unique); count += 1) unique = `${anchor}-${count}`;
+    anchors.add(unique);
+  }
+  return anchors;
 }
 
 function parseFrontMatter(text) {
@@ -83,9 +99,13 @@ if (navMatch) {
   }
 }
 
+const highlights = /^    highlights:\n((?:      - .+\n)+)/mu.exec(docsYmlText)?.[1].trimEnd().split("\n").length ?? 0;
+if (highlights > 6) fail(`docs/user/docs.yml has ${highlights} highlights, and wyrd.foo publishes at most 6`);
+else pass(`docs/user/docs.yml has ${highlights} highlights`);
+
 // Extract product-field asset references (logo, logo-dark, favicon, social-image, media[].src).
 const productReferencedAssets = new Set();
-for (const m of docsYmlText.matchAll(/^\s+(?:logo|logo-dark|favicon|social-image|src):\s+([^\s#]+)\s*$/gmu)) {
+for (const m of docsYmlText.matchAll(/^\s+(?:- )?(?:logo|logo-dark|favicon|social-image|src):\s+([^\s#]+)\s*$/gmu)) {
   productReferencedAssets.add(m[1]);
 }
 
@@ -115,17 +135,14 @@ for (const file of mdFiles) {
     pass(`${rel}: front matter valid (${fm.title})`);
   }
 
-  for (const [, rawTarget] of text.matchAll(/\]\(([^)\s]+)\)/gu)) {
+  for (const [, rawTarget] of withoutCode(text).matchAll(/\]\(([^)\s]+)\)/gu)) {
     if (DESIGN_FOLDER_URL.test(rawTarget)) {
       fail(`${rel}: links into private design documentation (${rawTarget})`);
       continue;
     }
-    if (/^[a-z][a-z0-9+.-]*:/iu.test(rawTarget) || rawTarget.startsWith("#")) {
-      continue;
-    }
-    const targetPath = rawTarget.split("#")[0];
-    if (!targetPath) continue;
-    const resolved = resolve(dirname(file), targetPath);
+    if (/^[a-z][a-z0-9+.-]*:/iu.test(rawTarget)) continue;
+    const [targetPath, fragment] = rawTarget.split("#");
+    const resolved = targetPath ? resolve(dirname(file), targetPath) : file;
     const relToUserDocs = relative(USER_DOCS_DIR, resolved).split(sep).join("/");
     if (relToUserDocs.startsWith("..") || relToUserDocs === "..") {
       fail(`${rel}: relative link "${rawTarget}" escapes docs/user/`);
@@ -133,6 +150,10 @@ for (const file of mdFiles) {
     }
     if (!existsSync(resolved)) {
       fail(`${rel}: relative link "${rawTarget}" does not exist`);
+      continue;
+    }
+    if (fragment !== undefined && resolved.endsWith(".md") && !anchorsOf(readFileSync(resolved, "utf8")).has(fragment)) {
+      fail(`${rel}: no heading for "${rawTarget}"`);
       continue;
     }
     pass(`${rel}: link ${rawTarget}`);

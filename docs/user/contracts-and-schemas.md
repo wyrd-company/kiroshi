@@ -8,7 +8,7 @@ order: 12
 
 # Contracts and JSON Schemas
 
-Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, public extension points, plugin package manifests, layered configuration documents, HTTP/WebSocket service API, and Controller-to-Agent protocol. Every schema is synchronized directly from Kiroshi's contract definitions and checked on every commit.
+The JSON Schemas of everything that a plugin, a program or a configuration file exchanges with Kiroshi, and the routes of its HTTP API.
 
 ## Published JSON Schemas
 
@@ -48,7 +48,9 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | `GET /api/plugin-sources`, `POST /api/plugin-sources`, `PUT /api/plugin-sources/<organization>`, `DELETE /api/plugin-sources/<organization>` | Owner + API version `1.3` | List where plugins come from; add a GitHub organization with its token, give it another token, and remove it |
 | `POST /api/plugins/stage` | Owner, with API version `1.2` for a listed plugin | Check a package without running it, and list where it can run |
 | `POST /api/plugins/add` | Owner + API version `1.2` | Trust, pin, place and turn on a staged package as one change |
-| `POST /api/plugins/<pluginId>/grants`, `DELETE /api/plugins/<pluginId>/grants` | User session | Retired. Both return HTTP 410 and change nothing |
+| `POST /api/plugins/update` | Owner + API version `1.3` | Replace the installed version with a staged one |
+| `DELETE /api/plugins/<pluginId>` | Owner | Remove a plugin from every place |
+| `GET /api/jobs`, `POST /api/jobs`, `DELETE /api/jobs/<instanceId>` | User session, and an owner for a shared job | List the scheduled jobs that run, turn one on with `{ pluginId, job }`, and turn it off |
 | `POST /api/v1/calls` | Session + API version | Invoke an authorized plugin operation |
 | `GET /api/v1/operations`, `GET /api/v1/availability`, `GET /api/v1/assignment` | Session + API version | Discover usable operations, target availability, and effective assignments |
 | `GET /api/v1/agents`, `POST /api/v1/changes` | Session / Owner + API version | Inspect Agents and apply owner changes (`agent.approve`, `agent.revoke`, `agent.tags`, `reach.confirm`, `plugin.place`, `placement.confirm`, policy bindings) |
