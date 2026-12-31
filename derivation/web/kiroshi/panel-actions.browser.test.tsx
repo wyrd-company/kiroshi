@@ -40,6 +40,7 @@ function metrics(row: Element) {
 }
 
 it.each(["dark", "light"])("matches stock rows, menu items and tabs in %s", async (theme) => {
+  await page.viewport(1440, 900);
   document.documentElement.classList.toggle("dark", theme === "dark");
   setKiroshiDefinitions([{ source: "example", definition: {
     pluginId: "example", contractVersion: "1.4",
@@ -73,7 +74,8 @@ it.each(["dark", "light"])("matches stock rows, menu items and tabs in %s", asyn
   await screen.rerender(panel({ kiroshiTabs, surfaces: [{ id: "files", kind: "files" }, diff, bookmarks], activeSurfaceId: "files" }));
   await userEvent.hover(button(/Add panel surface/));
   const close = button(/^Close Bookmarks/);
-  expect(metrics(close)).toEqual(metrics(button(/^Close Diff/)));
+  const tab = (node: Element) => node.closest("[data-active-tab]")!;
+  expect(metrics(tab(close))).toEqual(metrics(tab(button(/^Close Diff/))));
   expect(getComputedStyle(close.querySelector("svg")!).maskImage).toContain("data:image/svg+xml");
 });
 
