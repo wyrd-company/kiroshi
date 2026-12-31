@@ -19,13 +19,24 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, teamDriver) };
 });
 
+// Include the compact microphone in pictures so the citation action has an icon-sized neighbour.
+vi.mock("../../speech/useTextFieldSpeech", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../speech/useTextFieldSpeech")>();
+  return { ...actual, useTextFieldSpeech: (...args: Parameters<typeof actual.useTextFieldSpeech>) => {
+    const speech = actual.useTextFieldSpeech(...args);
+    return import.meta.env.VITE_KIROSHI_PICTURES ? { ...speech, available: true } : speech;
+  } };
+});
+
 const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4Z"/></svg>';
+const promptIcon = icon.replace("M6 3h12v18l-6-4-6 4Z", "M4 6l6 6-6 6M12 18h8");
+const budgetIcon = icon.replace("M6 3h12v18l-6-4-6 4Z", "M11 3a9 9 0 1 0 10 10H11ZM15 3v6h6a9 9 0 0 0-6-6Z");
 const picked = vi.fn();
 const plugin = {
   pluginId: "example.links",
   contractVersion: "1.4",
   contributions: [
-    { point: "cite-button", id: "prompt", title: "Quick prompts", icon,
+    { point: "cite-button", id: "prompt", title: "Quick prompts", icon: promptIcon,
       mount({ element, host }) {
         const pick = element.ownerDocument.createElement("button");
         pick.type = "button";
@@ -134,13 +145,13 @@ const menus = {
       items({ scope, signal }) {
         if (scope.thread.threadId !== "address") return [];
         return [
-          { title: "Set budget", icon, items: [{ title: "Small", checked: true, run() { picked(scope.thread, signal); } }] },
+          { title: "Set budget", icon: budgetIcon, items: [{ title: "Small", checked: true, run() { picked(scope.thread, signal); } }] },
           { title: "Use my Git identity", run() { picked(scope.thread, signal); } },
         ];
       } },
     { point: "group-menu", id: "all", title: "Group budget",
       items({ scope, signal }) {
-        return [{ title: "Set budget for the group", icon, items: [
+        return [{ title: "Set budget for the group", icon: budgetIcon, items: [
           { title: "Small", checked: true, run() { picked(scope, signal); } },
           { title: "Large", checked: false, run() { picked(scope, signal); } },
         ] }];
@@ -207,7 +218,15 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
         const idle = box(own);
         await page.elementLocator(own).hover();
         await wait(700);
-        console.log("MEASURE", JSON.stringify({ prefix, title, idle, hover, own: box(own), other: box(target), tip: document.querySelector('[role="tooltip"]')?.textContent }));
+        const gap = getComputedStyle(row!).columnGap;
+        const glyph = own.querySelector("span")!;
+        const stockIcon = target.querySelector("svg")!;
+        const tip = document.querySelector('[data-slot="tooltip-popup"]');
+        console.log("MEASURE", JSON.stringify({ prefix, title, idle, hover, own: box(own), other: box(target), gap, glyph: box(glyph), stockIcon: box(stockIcon), tip: tip?.textContent }));
+        expect(box(own)).toEqual(hover);
+        expect(box(target)).toEqual(idle);
+        expect(box(glyph).width).toBe(box(stockIcon).width);
+        expect(tip?.textContent).toContain(name);
       }
       await snap(title);
     }
@@ -216,6 +235,10 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
     await expect.element(field).toBeVisible();
     await snap("cite");
     if (enabled) {
+      const prompt = button("Quick prompts").element();
+      const microphone = button("Start voice input").element();
+      expect(box(prompt)).toEqual(box(microphone));
+      console.log("CITE", JSON.stringify({ prefix, prompt: box(prompt), microphone: box(microphone) }));
       await button("Quick prompts").click();
       await snap("picker");
       await userEvent.keyboard("{Escape}");

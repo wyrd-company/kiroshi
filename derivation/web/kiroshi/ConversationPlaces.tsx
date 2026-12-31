@@ -55,7 +55,7 @@ function Inline({ children, bottom = false }: { children: ReactNode; bottom?: bo
       disabled={!label}
       side={bottom ? "bottom" : "top"}
       render={<div ref={ref} data-kiroshi-filled={filled || undefined}
-        className={cn("flex min-w-0 shrink-0 items-center [&>div]:flex", !filled && "invisible absolute")} />}
+        className={cn("flex min-w-0 max-w-full items-center [overflow-wrap:anywhere] [&>div]:flex [&>div]:min-w-0", !filled && "invisible absolute")} />}
     >
       {children}
     </SharedTooltipTrigger>
@@ -95,7 +95,7 @@ export function HeaderActions() {
   }, [mounted]);
   if (!scope || !actions.length) return null;
   return (
-    <div ref={row} className="flex max-w-[20vw] items-center gap-1 overflow-x-auto [scrollbar-width:none] not-has-[[data-kiroshi-filled]]:absolute">
+    <div ref={row} className="flex max-w-[20vw] items-center gap-1 overflow-x-auto [&>div]:shrink-0 [scrollbar-width:none] not-has-[[data-kiroshi-filled]]:absolute">
       {actions.map((action) => (
         <Inline key={action.qualifiedId} bottom>
           <ContributionView<"thread-header"> quiet contribution={action} scope={scope} />
