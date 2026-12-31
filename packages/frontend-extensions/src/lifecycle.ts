@@ -76,7 +76,7 @@ interface Attempt<P extends ViewPointId> {
 }
 
 /** The host calls a contribution can make, other than `reportError`, which the host implements itself. */
-const HOST_CALLS = ["openThread", "openPage", "openSettings", "openPanelTab", "openFile", "notify", "navigate", "show", "close"] as const;
+const HOST_CALLS = ["openThread", "openPage", "openSettings", "openPanelTab", "openFile", "openLink", "notify", "navigate", "show", "close"] as const;
 
 /** The settings writes a settings section can make. They answer with a result and never throw. */
 const SETTINGS_CALLS = ["updateSettings", "resetSetting"] as const;

@@ -692,6 +692,7 @@ describe("app actions", () => {
           openPage() {},
           openPanelTab: (...args) => record("openPanelTab", args),
           openFile: (...args) => record("openFile", args),
+          openLink: (...args) => record("openLink", args),
           notify: (...args) => record("notify", args),
           readComposerText: (...args) => (record("readComposerText", args), { ok: true, text: "Draft" }),
           startThread: async (...args) => (record("startThread", args), started),
@@ -702,6 +703,7 @@ describe("app actions", () => {
     const act = async () => {
       host!.openPanelTab!("notes", { thread });
       host!.openFile!("src/a.ts", { thread, line: 3 });
+      host!.openLink!("https://example.com/");
       host!.notify!({ title: "Saved" });
       return [host!.readComposerText!({ thread }), await host!.startThread!(project, { prompt: "Review this" })];
     };
@@ -709,17 +711,18 @@ describe("app actions", () => {
     assert.deepEqual(calls, [
       ["openPanelTab", "notes", { thread }],
       ["openFile", "src/a.ts", { thread, line: 3 }],
+      ["openLink", "https://example.com/"],
       ["notify", { title: "Saved" }],
       ["readComposerText", { thread }],
       ["startThread", project, { prompt: "Review this" }],
     ]);
     broken = true;
     assert.deepEqual(await act(), [{ ok: false, reason: "no-composer" }, { ok: false, reason: "failed" }]);
-    assert.deepEqual(errors.map((event) => event.phase), Array(5).fill("host"));
+    assert.deepEqual(errors.map((event) => event.phase), Array(6).fill("host"));
     broken = false;
     view.dispose();
     assert.deepEqual(await act(), [{ ok: false, reason: "disposed" }, { ok: false, reason: "disposed" }]);
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 6);
   });
 });
 

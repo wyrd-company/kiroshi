@@ -181,7 +181,10 @@ export interface MenuAction extends MenuItemLabel {
 
 export type MenuItem = MenuAction | (MenuItemLabel & { readonly items: readonly MenuAction[]; readonly run?: never });
 
-/** An action takes the place of the value. Supply details for a disclosure the part manages. */
+/**
+ * An action takes the place of the value. Supply details for a disclosure the part manages. `href` makes
+ * the row a link to an http or https address. With any other address the row is plain text.
+ */
 export type RowOptions = {
   readonly icon?: string;
   readonly label?: string;
@@ -190,16 +193,43 @@ export type RowOptions = {
   | { readonly value?: string; readonly action?: never }
   | { readonly action: HTMLButtonElement; readonly value?: never }
 ) & (
-  | { readonly details: HTMLElement; readonly expanded?: boolean; readonly activate?: never; readonly menu?: never }
-  | { readonly details?: never; readonly activate?: () => void; readonly expanded?: never; readonly menu?: never }
-  | { readonly details?: never; readonly activate: () => void; readonly expanded: boolean; readonly menu?: never }
-  | { readonly details?: never; readonly activate: () => void; readonly menu: true; readonly expanded?: never }
+  | { readonly details: HTMLElement; readonly expanded?: boolean; readonly activate?: never; readonly menu?: never; readonly href?: never }
+  | { readonly details?: never; readonly activate?: () => void; readonly expanded?: never; readonly menu?: never; readonly href?: never }
+  | { readonly details?: never; readonly activate: () => void; readonly expanded: boolean; readonly menu?: never; readonly href?: never }
+  | { readonly details?: never; readonly activate: () => void; readonly menu: true; readonly expanded?: never; readonly href?: never }
+  | { readonly href: string; readonly details?: never; readonly activate?: never; readonly expanded?: never; readonly menu?: never }
 );
+
+export interface ButtonOptions {
+  readonly label: string;
+  /** Without it the button submits the form it stands in. */
+  readonly activate?: () => void;
+  /** `main` for the one action a form is about, `quiet` for one that should not draw the eye. `normal` by default. */
+  readonly weight?: "main" | "normal" | "quiet";
+}
+
+export interface TextFieldOptions {
+  readonly label: string;
+  /** What to know before typing. It stands below the field. */
+  readonly hint?: string;
+  readonly value?: string;
+}
+
+export interface TextField {
+  /** The label, the input and what stands below it. Mount this. */
+  readonly element: HTMLElement;
+  /** The input itself, for its value, its events, its focus and its attributes, such as `placeholder` or `inputMode`. */
+  readonly input: HTMLInputElement;
+  /** Says at the field what is wrong with it. An empty message takes the complaint away. */
+  setError(message: string): void;
+}
 
 /** Optional DOM helpers since 1.4. The plugin decides what to mount. */
 export interface ViewParts {
   row(options?: RowOptions): HTMLElement;
   iconButton(title: string, icon: string, activate: () => void): HTMLButtonElement;
+  button(options: ButtonOptions): HTMLButtonElement;
+  textField(options: TextFieldOptions): TextField;
   menu(anchor: HTMLElement, items: readonly MenuItem[]): () => void;
   popup(anchor: HTMLElement, content: HTMLElement): () => void;
 }
@@ -211,6 +241,11 @@ export interface SignInContext {
 
 export interface ContributionHost extends SignInContext {
   readonly parts?: ViewParts;
+  /**
+   * Opens an http or https address where T3 Code opens a link that the person clicks. Call it only for
+   * a user's action. Any other address is refused. Since 1.4.
+   */
+  openLink?(url: string): void;
   /** Fails the contribution with `reported` and shows `message` in its place. */
   reportError(message: string): void;
   openThread(thread: ThreadRef): void;
