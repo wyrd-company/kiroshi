@@ -438,7 +438,7 @@ export function createPluginRoutes({
       /^plugins\/[a-z0-9]+(?:[.-][a-z0-9]+)*\/grants$/u,
       (request) => {
         authenticate(request);
-        return [410, { message: "Adding a plugin accepts what it uses. Personal grants have been removed." }];
+        return [410, { error: { code: "gone", message: "Adding a plugin accepts what it uses. Personal grants have been removed." } }];
       },
     ]),
     [

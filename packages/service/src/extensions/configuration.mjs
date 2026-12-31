@@ -330,12 +330,12 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return setupProgress({ pluginId, base: latestBase(), personal: personalEntry(userId).state, ...rules() });
     },
 
-    /** What the team requires of each person for a plugin, or undefined. */
     use(pluginId) {
       const { layer, required = {} } = latestBase();
       return Object.hasOwn(required, pluginId) ? "required" : layer.plugins[pluginId]?.enabled ? "on" : "off";
     },
 
+    /** What the team requires of each person for a plugin, or undefined. */
     requirement(pluginId) {
       const { required = {} } = latestBase();
       return Object.hasOwn(required, pluginId) ? required[pluginId] : undefined;

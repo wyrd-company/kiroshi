@@ -77,7 +77,12 @@ test("a plugin added as required is on for everyone, and each person and the own
   };
   assert.deepEqual(await setup(ben), { first: false, finished: false, missing: { settings: ["name"], access: [] } });
   assert.deepEqual((await setup(ana)).missing, { settings: ["name"], access: [] });
-  for (const method of ["POST", "DELETE"]) assert.equal((await grants(ben, method)).status, 410);
+  for (const method of ["POST", "DELETE"]) {
+    const { status, body } = await grants(ben, method);
+    assert.equal(status, 410);
+    assert.equal(body.error.code, "gone");
+    assert.match(body.error.message, /Personal grants have been removed/u);
+  }
   assert.ok((await call(ben)).result);
 
   assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { email: "ben@secret.example", name: "Benjamin" } } })).status, 200);

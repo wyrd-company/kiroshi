@@ -78,7 +78,7 @@ Adding or updating a plugin accepts its declared uses. Kiroshi checks the instal
 
 ### Ambient operating system privileges by target
 
-Grants govern only what a plugin may do through Kiroshi's authorized host operations. Actual operating system privileges depend on the backend runtime and target deployment:
+The manifest limits what a plugin may do through Kiroshi's host operations. Actual operating system privileges depend on the backend runtime and target deployment:
 
 | Deployment target | JavaScript backend ambient access | Standalone WebAssembly backend access |
 | --- | --- | --- |

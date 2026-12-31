@@ -100,7 +100,7 @@ Open a plugin from the list and use the switch at the top of its page. Your team
 
 When a service owner adds or updates a plugin, they accept what it declares for everyone who uses it. There is no separate approval. An **Optional** plugin starts off. **On by default** means it starts on and you can turn it off. Only a **Required** plugin stays on for everyone.
 
-**Upgrading from 0.6.1** keeps your switches and settings. If you previously refused an optional permission and the plugin is on for you, it can now use that permission. Turn the plugin off if you do not want it to run. To work without Kiroshi, choose **Restore Bundled Frontend** in Desktop.
+**Upgrading from 0.6.1** keeps your switches and settings. A plugin that is on for everyone now works for you even if you never allowed it. If you refused an optional permission and the plugin is on for you, it can now use that permission. Turn the plugin off if you do not want it to run. To work without Kiroshi, choose **Restore Bundled Frontend** in Desktop.
 
 **See when you send a message, and hold it back** lets a plugin [ask about a message](#when-a-plugin-asks-about-your-message) before it goes.
 

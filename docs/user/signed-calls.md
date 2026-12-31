@@ -165,7 +165,7 @@ KIROSHI_URL=https://kiroshi.example.com PORT=8080 node service.mjs
 
 A plugin that declares `plugin.invoke:<plugin ID>` can run the operations of that plugin with everything that plugin declares. What it does there is the person's own act for your service: when the person began the call, `origin` is `person`, and `pluginId` is the plugin that was called.
 
-A plugin can also ask for `plugin.invoke` without a name, and may then run every plugin that the person uses. The manifest names no specific plugin, so Kiroshi states no person for a call that came through this access. A connection with `signed` or `personOnly` refuses it. Kiroshi looks at this when one plugin begins to call the other. A permission that the person gives in the middle of that call counts from the next one, and one that they take back ends it at once. Ask for each plugin by its name.
+A plugin can also ask for `plugin.invoke` without a name, and may then run every plugin that the person uses. The manifest names no specific plugin, so Kiroshi states no person for a call that came through this access. A connection with `signed` or `personOnly` refuses it. Ask for each plugin by its name.
 
 ## Use it without a plugin of your own
 

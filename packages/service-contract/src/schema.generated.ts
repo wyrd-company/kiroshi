@@ -1171,7 +1171,7 @@ export interface StagedUpdate {
   readonly baseRevision: Revision;
 }
 
-/** API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version and approves the permissions it adds for this owner, as one change. A version that is not newer, that would not run on a target where the plugin does, unless `places` gives that target up, or that does not accept the team settings is refused with `incompatible_upgrade`, and so is one of another package or from another source than the installed plugin. The installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing. */
+/** API 1.3. `POST /plugins/update`, for a service owner: trusts and pins a staged newer version for everyone who uses the plugin. A version that is not newer, that would not run on a target where the plugin does, unless `places` gives that target up, or that does not accept the team settings is refused with `incompatible_upgrade`, and so is one of another package or from another source than the installed plugin. The installed version goes on running. It is answered with a `PluginAddResult`. A request with a known `requestId` is answered with the first result and changes nothing. */
 export interface PluginUpdateRequest {
   /** Chosen by the caller, unique among its requests to add and to update. */
   readonly requestId: Identifier;
@@ -1389,7 +1389,7 @@ export interface ExportedTool {
   readonly inputSchema: JsonSchemaObject;
 }
 
-/** API 1.3. What keeps a person from having set up a plugin: the settings that they must fill in and that have no value a save would accept now, and the permissions the plugin requires and they have not approved. It holds no value of a setting. */
+/** API 1.3. The required settings a person still needs to fill in. This lists their keys and omits their values. `access` is always empty. */
 export interface MissingSetup {
   readonly settings: readonly SettingKey[];
   readonly access: readonly AccessName[];

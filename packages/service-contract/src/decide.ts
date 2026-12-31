@@ -72,7 +72,6 @@ const MESSAGES: Readonly<Record<string, string>> = {
   input_schema: "The input does not match the operation's input schema.",
   plugin_disabled: "The plugin is not enabled for you.",
   tool_not_approved: "This tool is not approved for the thread session.",
-  grant_missing: "The plugin cannot use this operation.",
   no_pairing: "You have not paired this server through its Agent.",
   thread_context_required: "This operation needs a verified thread context.",
   outside_session_scope: "A thread session reaches only its approved tools and its own thread's events.",
