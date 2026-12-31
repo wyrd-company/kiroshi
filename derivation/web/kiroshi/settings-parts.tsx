@@ -44,7 +44,7 @@ export function takeReturningPlugin(): string | null {
 }
 
 /** Keep the package's SVG in an image. Older packages and unreadable images get an initial. */
-export function PluginMark({ title, icon, large = false }: { title: string; icon?: string; large?: boolean }) {
+export function PluginMark({ title, icon, large = false }: { title: string; icon?: string | undefined; large?: boolean }) {
   const [failed, setFailed] = useState<string>();
   const size = large ? "size-10" : "size-7";
   if (icon && icon !== failed) {
