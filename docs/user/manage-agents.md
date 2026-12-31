@@ -34,6 +34,12 @@ The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), 
 
 ![Servers with a waiting request at the top and the fingerprint to compare](assets/controller-servers.png)
 
+### Let a rejected server ask again
+
+Under **Rejected requests**, find the server by its fingerprint. Choose **Allow it to ask again** and confirm. A running Agent tries once a minute. When the request returns, compare the fingerprint and review access before approving. A server you removed after approval needs a new Agent identity.
+
+![Allowing another request from lab-pc still requires approval](assets/controller-server-retry.png)
+
 To approve through the API instead, read the pending Agent from `GET /api/v1/agents`, compare its fingerprint, and submit:
 
 ```sh
@@ -62,11 +68,19 @@ T3 Code pairs servers for people by itself. A program that signs in without T3 C
 
 ## 3. Tag, replace, or revoke an Agent
 
+On **Servers**, open the menu beside a server and choose **Groups**. Enter group names separated by commas. Removing a name takes the server out of that group. When you add it to a group that runs plugins, review what their code can read before you confirm.
+
+![Adding studio to the engineering group](assets/controller-server-groups.png)
+
+When a server is gone, choose **Remove** from that menu. Review the affected plugins and confirm. This ends its pairings even if the server is offline. Its entry leaves **Servers** and its history stays in **Activity**. Under **Ended sessions**, mark a session revoked only after you revoke it on the T3 Code server or check that it is gone.
+
+From a program, send changes to `POST /api/v1/changes`.
+
 - **Tag Agents for policy bindings:** submit `{"change":{"kind":"agent.tags","agentId":"<agent-id>","tags":["linux","team-a"]}}` to `POST /api/v1/changes`.
 - **Approve a server identity change:** if a host's T3 Code server environment ID changes, submit `{"change":{"kind":"agent.identity","agentId":"<agent-id>","environmentId":"<new-env-id>"}}`.
 - **Replace a lost Agent:** enroll and approve a new Agent beside the same T3 Code server. In one revision, the Controller revokes the old Agent, moves its tags and direct bindings to the replacement, and records old pairings for cleanup.
-- **Revoke an Agent:** submit `{"change":{"kind":"agent.revoke","agentId":"<agent-id>"}}`. If an Agent was offline during revocation, revoke its old sessions on the T3 Code server with `t3 auth session revoke <session-id>` and record them via `POST /api/v1/sessions/mark-revoked`. A revoked or rejected Agent cannot ask again with the same key; to enroll that host again, start the Agent with a new state directory.
+- **Revoke an Agent:** submit `{"change":{"kind":"agent.revoke","agentId":"<agent-id>"}}`. If an Agent was offline during revocation, revoke its old sessions on the T3 Code server with `t3 auth session revoke <session-id>` and record them via `POST /api/v1/sessions/mark-revoked`. A revoked Agent needs a new state directory to enroll again.
 
 ## Verify the setup
 
-Open **Servers** and look for **Connected** beside the server's name. To inspect the Agent's runtime or clean up ended pairings, open **Advanced** and choose **Groups of servers**. **Activity** records who approved a server, when they did so, and what they allowed its plugins to read.
+Open **Servers** and look for **Connected** beside the server's name. Expand the server name to see the runtime and which plugins the Agent last confirmed. **Activity** records who approved a server, when they did so, and what they allowed its plugins to read.

@@ -33,7 +33,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
 
 3. After approval, the Agent authenticates with its private key, verifies the Controller's pinned identity key and reconciles. It confirms the server identity over authenticated RPC using its own session or a pairing it holds. The public descriptor alone cannot confirm the server. When the Agent shares only the network, people can still pair through `POST /api/pairings`. Tools and thread calls without a person require the Agent's own session.
 
-The Controller keeps at most 50 pending Agents and refuses more requests with `too_many_pending`, which an Agent started with `--retry-enroll` or under the supervisor retries. A repeated request with the same key returns the existing record, and a revoked Agent's key is refused with `key_revoked`.
+The Controller keeps at most 50 pending Agents and refuses more requests with `too_many_pending`, which an Agent started with `--retry-enroll` or under the supervisor retries. A repeated request with the same key returns the existing record, and a revoked Agent’s key is refused with `key_revoked`. On **Servers** an owner can let a rejected Agent ask again. It retries once a minute, proves it still holds the key and waits for approval. Removing an approved server or replacing its Agent permanently excludes that key.
 
 ### Standalone Agent options
 

@@ -19,6 +19,11 @@ assets:
   - assets/controller-plugin-step.png
   - assets/controller-people.png
   - assets/controller-servers.png
+  - assets/controller-server-groups.png
+  - assets/controller-server-retry.png
+  - assets/controller-team-history.png
+  - assets/controller-team-import.png
+  - assets/controller-places.png
   - assets/controller-update-unfit.png
   - assets/controller-updates.png
   - assets/demo.gif

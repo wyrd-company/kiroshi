@@ -10,7 +10,7 @@ Service owners add plugins, choose where they run, and publish versioned team ba
 
 ## Open the Controller's page
 
-Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. **Servers** shows their connections, **People** shows who has signed in, and **Activity** records what owners changed. Policies, bindings and configuration layers are under **Advanced**. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
+Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. **Servers** shows their connections, **People** shows who has signed in, and **Activity** records what owners changed. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
 
 The bottom of the page shows your Controller's version. Choose **Raise an issue** to open a new GitHub issue with the version already filled in.
 
@@ -177,7 +177,7 @@ When the new version does not fit your setup, the page says so and nothing chang
 
 ![The page for an update that the server build box cannot run, because its Node.js is too old](assets/controller-update-unfit.png)
 
-To install a package from a local folder or another registry, or a newer version of a plugin that came from there, open **Advanced** and choose **Plugin packages**. Enter where the package is, choose **Stage & inspect package**, and then **Trust & pin package**. A plugin you install this way for the first time runs nowhere until you choose where on its page.
+For a folder on the Controller or a package from another public registry, choose **Add plugin → Add from a folder or registry**. Enter the folder path or the registry URL, package name and version. Choose **Review package** and check what the code can use before you add it. The plugin runs nowhere until you choose where on its page. For a new version, open **Versions → Install from a folder or registry**. A newer copy already on the Controller appears in **Versions** too.
 
 ### Add a plugin through the API
 
@@ -307,16 +307,20 @@ For the Controller itself, send `{ "kind": "controller" }` as the target. Kirosh
 ### Versions Kiroshi refuses
 
 - **An older version than the pinned one,** whichever request brings it (`incompatible_upgrade`, naming the pinned version). None of its code is loaded, and the working version stays.
-- **A version from somewhere else than the installed plugin,** also under **Advanced** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#4-replace-a-faulty-version-or-remove-a-plugin) and add it again. Then set again what you required of people, what you locked, the owner settings, and where it runs. What people set and saved comes back.
+- **A version from somewhere else than the installed plugin** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#4-replace-a-faulty-version-or-remove-a-plugin) and add it again. Then set again what you required of people, what you locked, the owner settings, and where it runs. What people set and saved comes back.
 - **A version that a place it runs on cannot run,** also while that Agent is offline (`incompatible_upgrade`, naming the Agent).
 - **A version that is not meant for a place it runs on,** such as one for the Controller alone while the plugin also runs on servers (`incompatible_upgrade`, naming each Agent). Choose where the plugin runs first, or update it on its page, which asks you.
 - **A version whose settings schema contradicts the latest team base** (`incompatible_upgrade`): a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer names the conflict.
 
 ## 2. Bind plugins to targets with policies
 
-To split plugins between groups of servers, make your own policies. The policy named `managed-<number>` belongs to a plugin you added: Kiroshi changes it when you choose other places for the plugin, and refuses any other change to it (`managed_policy`).
+On the plugin’s **Overview**, choose **Change where it runs**. Use **Everywhere it can run** to include future servers. Under **Only where I choose**, select individual places or whole [groups of servers](manage-agents.md#3-tag-replace-or-revoke-an-agent). A server in two selected groups runs the plugin once. Selecting it individually keeps the plugin there even if it leaves both groups.
 
-Open **Advanced** and choose **Policies & Bindings** (or `POST /api/v1/changes`) to collect installed plugins into policies and bind those policies to:
+![Issue Links runs on the Controller, the engineering group and build box](assets/controller-places.png)
+
+An existing shared rule can also run the plugin. Under **Where it runs**, change which plugins belong to that rule, add a place or remove one. Changes apply to every plugin in the rule. To delete the rule, remove all its places first.
+
+Through `POST /api/v1/changes`, you can group plugins in a policy and bind the policy to any of these places. Kiroshi keeps the plugin’s own choices in a separate `managed-<number>` policy that only changes with those choices (`managed_policy`).
 
 - The Kiroshi Controller (`controller`).
 - An individual Kiroshi Agent (`agent`).
@@ -327,9 +331,15 @@ The list you confirm names what a plugin's code can read in each place, and conf
 
 ## 3. Publish team base configuration layers
 
-1. As a service owner, open **Advanced** and choose **Team settings as a file**.
-2. Publish a new versioned base layer (`POST /api/configuration/base`). Every declared plugin entry requires an explicit boolean `enabled` field.
-3. A new base revision applies to everyone at once, also to users who are signed in. Users change their own settings in **Settings → Plugins** in Desktop, as [Use and configure plugins](use-plugins.md) describes, or keep several sets of settings under **Advanced**, **My layers**. Personal changes (`PUT /api/configuration/personal`) validate and apply immediately.
+For one value, open **Settings** on the plugin. Choose the information button beside the value to see where it comes from and what applies to you. Change your own settings in [T3 Code under Settings → Plugins](use-plugins.md).
+
+1. From the menu beside **Add plugin**, choose **Export team settings**. Keep the file private. An owner’s copy includes settings visible only to owners. Personal settings and connection credentials stay out of the file.
+2. As an owner, choose **Import team settings** and select the JSON file. Review what will change, then choose **Change for everyone**. Each plugin in the file needs an `enabled` value of `true` or `false`.
+3. Under **Activity**, expand a change to compare the values. **Go back to before this change** shows everything that restoring the earlier team settings would change, including later edits. Check the list before you choose **Restore for everyone**. Installed versions stay as they are.
+
+![Reviewing a change for everyone before importing](assets/controller-team-import.png)
+
+![Activity shows the old and new values and offers to restore the earlier settings](assets/controller-team-history.png)
 
 ### Set team limits on a plugin's settings
 
@@ -388,4 +398,4 @@ If a base update conflicts with a user's personal layers, Kiroshi keeps that use
 
 ## Verify the setup
 
-Open **Advanced** and choose **Where plugins are assigned** (or query `GET /api/v1/assignment` and `GET /api/v1/availability`) to confirm each target lists the expected pinned plugin versions and active status.
+Open the plugin’s **Overview** and check **Where it runs**. To check from a program, read `GET /api/v1/assignment` and `GET /api/v1/availability` for the version and status on each target.

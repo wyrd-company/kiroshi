@@ -206,4 +206,4 @@ These choices apply across windows signed in to the same account on this compute
 
 ## Keep several personal layers
 
-Kiroshi keeps your changes in personal layers. The page changes the last one that already names the plugin. When none does, it uses the layer whose ID is `personal`, whatever its name, and adds that layer with the name Personal if you have none. To add, order or edit layers yourself, use **My layers** under **Advanced** on the Controller's page, `/controller`. When you have more than one, **My layers** under **Account** links to it, and each setting names the layer that changed it.
+Kiroshi keeps your changes in personal layers. The page changes the last one that already names the plugin. When none does, it uses the layer whose ID is `personal`, whatever its name, and adds that layer with the name Personal if you have none. When two layers set the same value, your change reaches the plugin through the last one. Resetting that setting clears it from every personal layer, so the team value applies again. You can see which layer supplied the value beside the setting.
