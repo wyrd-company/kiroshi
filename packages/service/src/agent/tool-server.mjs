@@ -5,26 +5,47 @@ import { join } from "node:path";
 import { lstatSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { once } from "node:events";
 import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { invalidInputError } from "../runtime/errors.mjs";
 
-export async function discoverTools(assignment, active, packages, workerHost, log) {
-  const entries = new Map();
-  for (const plugin of active) {
+function prefixFor(pluginId, active) {
+  const short = pluginId.split(".").at(-1);
+  return active.some((other) => other.pluginId !== pluginId && other.pluginId.split(".").at(-1) === short)
+    ? pluginId.replaceAll(".", "_") : short;
+}
+
+// An empty list is authoritative only once every candidate has answered or timed out.
+export async function discoverTools(assignment, active, packages, workerHost, log, { signal, publish, previous } = {}) {
+  const candidates = active.flatMap((plugin) => {
     const { pluginId, version } = plugin;
-    const backend = packages.resolveBackend(pluginId, version);
     const settings = assignment.find((item) => item.pluginId === pluginId && item.version === version)?.toolSettings;
-    if (settings === undefined || backend?.runtime !== "javascript" || backend.manifest.backend.backendContract !== "1.6" || !backend.manifest.uses.includes("agent.tools")) continue;
-    const check = await workerHost.validateBackend({ pluginId, backend: backend.manifest.backend, packageDir: backend.packageDir, toolSettings: settings });
-    if (!check.ok) {
-      log("agent-tool-list-failed", { pluginId, version, reason: check.reason });
-      continue;
+    if (settings === undefined) return [];
+    const backend = packages.resolveBackend(pluginId, version);
+    if (backend?.runtime !== "javascript" || backend.manifest.backend.backendContract !== "1.6" || !backend.manifest.uses.includes("agent.tools")) return [];
+    return [{ plugin, settings, backend, prefix: prefixFor(pluginId, active) }];
+  });
+  // Keep unchanged tools callable while checking again. Withdraw old pins, names and settings immediately.
+  const entries = new Map();
+  for (const [name, entry] of previous ?? []) {
+    const next = candidates.find(({ plugin }) => plugin.pluginId === entry.plugin.pluginId);
+    if (next && next.plugin.version === entry.plugin.version && name === `${next.prefix}_${entry.tool}` && isDeepStrictEqual(entry.settings, next.settings)) entries.set(name, entry);
+  }
+  let pending = candidates.length;
+  publish?.(entries, pending);
+  await Promise.all(candidates.map(async ({ plugin, settings, backend, prefix }) => {
+    const { pluginId, version } = plugin;
+    let check;
+    try {
+      check = await workerHost.validateBackend({ pluginId, backend: backend.manifest.backend, packageDir: backend.packageDir, toolSettings: settings, deadlineMs: 5_000, signal });
+    } catch {
+      check = { ok: false, reason: "backend_failed" };
     }
-    const short = pluginId.split(".").at(-1);
-    const shared = active.some((item) => item.pluginId !== pluginId && item.pluginId.split(".").at(-1) === short);
-    const prefix = shared ? pluginId.replaceAll(".", "_") : short;
-    for (const declaration of check.details.tools) {
+    if (signal?.aborted) return;
+    for (const [name, entry] of entries) if (entry.plugin.pluginId === pluginId) entries.delete(name);
+    if (!check.ok) log("agent-tool-list-failed", { pluginId, version, reason: check.reason });
+    for (const declaration of check.ok ? check.details.tools : []) {
       const name = `${prefix}_${declaration.name}`;
       if (!/^[A-Za-z0-9_-]{1,64}$/u.test(name)) {
         log("agent-tool-name-too-long", { name, pluginId });
@@ -32,7 +53,9 @@ export async function discoverTools(assignment, active, packages, workerHost, lo
       }
       entries.set(name, { plugin, tool: declaration.name, settings, descriptor: { ...declaration, name } });
     }
-  }
+    pending -= 1;
+    publish?.(entries, pending);
+  }));
   return entries;
 }
 
@@ -42,7 +65,9 @@ export function createToolServer({ state, serverSessions, call, log }) {
   const clients = new Set();
   let entries = new Map();
   let available = false;
-  let published = new Map();
+  let published;
+  let discovery;
+  let discovering;
   let queue = Promise.resolve();
   let retry;
   let stopped = false;
@@ -57,7 +82,7 @@ export function createToolServer({ state, serverSessions, call, log }) {
       clients.delete(client);
       for (const abort of calls.values()) abort.abort();
     });
-    createInterface({ input: client }).on("line", async (line) => {
+    createInterface({ input: client }).on("error", () => client.destroy()).on("line", async (line) => {
       let request;
       try { request = JSON.parse(line); } catch { return client.destroy(); }
       if (!request || typeof request !== "object") return client.destroy();
@@ -90,7 +115,7 @@ export function createToolServer({ state, serverSessions, call, log }) {
   }
 
   async function reconcile() {
-    if (stopped || !available) return;
+    if (stopped || !available || !published) return;
     if (entries.size && !server) {
       // The private Agent directory survives a crash, including a socket with no listener.
       if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) {
@@ -109,7 +134,7 @@ export function createToolServer({ state, serverSessions, call, log }) {
       await once(listener, "listening");
       server = listener;
     }
-    await serverSessions.reconcileToolEntry(transport, entries.size > 0);
+    if (published && available && !stopped) await serverSessions.reconcileToolEntry(transport, entries.size > 0);
   }
   function schedule() {
     clearTimeout(retry);
@@ -123,24 +148,47 @@ export function createToolServer({ state, serverSessions, call, log }) {
     find({ plugin, tool }) {
       return [...entries.values()].find((entry) => entry.tool === tool && entry.plugin.pluginId === plugin.pluginId && entry.plugin.version === plugin.version);
     },
+    cancelDiscovery() { discovery?.abort(); },
+    discover(assignment, active, packages, workerHost) {
+      discovery?.abort();
+      discovery = new AbortController();
+      const { signal } = discovery;
+      let registered = false;
+      discovering = discoverTools(assignment, active, packages, workerHost, log, {
+        signal, previous: entries,
+        publish: (list, pending) => {
+          // Only the first answer with tools or the last answer without them needs a settings check.
+          const known = list.size > 0 || pending === 0;
+          const reconcile = known && (!registered || !list.size);
+          registered = known;
+          this.publish(new Map(list), known, reconcile);
+        },
+      }).catch(() => log("agent-tool-list-failed", { reason: "discovery_failed" }));
+    },
     setAvailable(next) {
       if (next === available) return;
       available = next;
       if (published) return this.publish(published);
     },
     async remove() {
+      discovery?.abort();
       await this.publish(new Map());
       if (!available) await serverSessions.reconcileToolEntry(transport, false).catch(() => log("agent-tool-removal-failed", {}));
     },
-    publish(next) {
-      published = next;
-      entries = available ? next : new Map();
-      for (const client of clients) send(client, { changed: true });
-      return schedule();
+    publish(next, known = true, reconcile = true) {
+      published = known ? next : undefined;
+      const visible = available ? next : new Map();
+      if (!isDeepStrictEqual(entries, visible)) {
+        entries = visible;
+        for (const client of clients) send(client, { changed: true });
+      }
+      if (reconcile) return schedule();
     },
     async close() {
       stopped = true;
       clearTimeout(retry);
+      discovery?.abort();
+      await discovering;
       await queue;
       for (const client of clients) client.destroy();
       server?.close();

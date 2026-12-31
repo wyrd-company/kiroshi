@@ -18,7 +18,7 @@ import { runCheck } from "../runtime/check.mjs";
 import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
-import { createToolServer, discoverTools } from "./tool-server.mjs";
+import { createToolServer } from "./tool-server.mjs";
 import { interruptedError, invalidInputError } from "../runtime/errors.mjs";
 import { openAgentStore } from "./store.mjs";
 import { serviceVersion } from "../version.mjs";
@@ -942,8 +942,6 @@ export async function startAgent(
           return;
         }
         if (!syncResult || conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
-        const exports = await discoverTools(message.assignment, syncResult.active, packageStore, workerHost, log);
-        if (conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
         clearTimeout(conn.handshakeTimer);
         conn.handshakeTimer = null;
         conn.phase = "reconciled";
@@ -963,7 +961,7 @@ export async function startAgent(
         // Send initial heartbeat immediately after reconciled so Controller has live sequence 1.
         conn.sendHeartbeat(serverObs);
         startHeartbeatLoop();
-        void tools.publish(exports);
+        tools.discover(message.assignment, syncResult.active, packageStore, workerHost);
         // Flush any definitive stock-session rejections learned while reconnecting or offline for
         // pairings that the Controller still grants.
         const heldAfterReconcile = new Set(serverSessions.heldPairingIds());
@@ -1081,15 +1079,15 @@ export async function startAgent(
           return;
         }
         case "assignment": {
+          tools.cancelDiscovery();
           conn.latestAssignmentRevision = message.revision;
           try {
             const syncResult = await syncAssignment(message.assignment);
             if (!syncResult || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
-            const exports = await discoverTools(message.assignment, syncResult.active, packageStore, workerHost, log);
-            if (revoked || conn.phase !== "reconciled" || message.revision !== conn.latestAssignmentRevision) return;
+            if (revoked || message.revision !== conn.latestAssignmentRevision) return;
             conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
             conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: syncResult.active });
-            void tools.publish(exports);
+            tools.discover(message.assignment, syncResult.active, packageStore, workerHost);
           } catch (error) {
             log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
           }

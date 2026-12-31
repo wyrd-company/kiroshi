@@ -40,7 +40,7 @@ function connect() {
     pending.clear();
     if (!closed) retry = setTimeout(connect, 1_000);
   });
-  createInterface({ input: client }).on("line", (line) => {
+  createInterface({ input: client }).on("error", () => client.destroy()).on("line", (line) => {
     const reply = JSON.parse(line);
     if (reply.changed) {
       if (initialized) changed();

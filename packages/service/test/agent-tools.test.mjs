@@ -30,12 +30,13 @@ async function command(t, { command, args }, threadId) {
 test("the Agent maintains one command, updates an open thread and runs only its current exports", async (t) => {
   const here = await world(t);
   let entry;
+  const writes = [];
   here.servers.connector.localSession = async () => ({
     expiresAt: new Date(Date.now() + 600_000).toISOString(),
     environmentId: async () => "env-a",
     async *watchThreads(signal) { yield { ready: true }; await once(signal, "abort"); },
     toolEntry: async () => entry,
-    async setToolEntry(value) { entry = value; },
+    async setToolEntry(value) { writes.push(value); entry = value; },
     async close() {},
     readThread: async (threadId) => ({ id: threadId }),
   });
@@ -104,9 +105,11 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   assert.equal(entry, installed, "the entry survives a normal shutdown");
   const offline = await session.call("links_save", { url: "offline" });
   assert.equal(offline.isError, true);
+  writes.length = 0;
   const restarted = await startAgent(config, { connector: here.servers.connector });
   here.running.add(restarted);
   await waitFor(async () => (await session.list())[0]?.name === "links_save", { label: "command reconnect", timeoutMs: 15_000 });
+  assert.deepEqual(writes, [], "a restart makes no changes to the settings");
   const saved = await session.call("links_save", { url: "again" });
   assert.equal(JSON.parse(saved.content[0].text).saved.revision, 2, "the offline call was not replayed");
   assert.equal((await applyOwnerChange(controller, owner, { kind: "agent.revoke", agentId })).status, 200);
@@ -212,4 +215,47 @@ test("a shared short name expands to each full plugin ID, and an overlong name i
   const tools = await discoverTools(active.map((plugin) => ({ ...plugin, toolSettings: {} })), active, packages, worker, (event) => logged.push(event));
   assert.deepEqual([...tools.keys()], ["wyrd_bookmarks_add", "other_bookmarks_add", "links_add"]);
   assert.deepEqual(logged, ["agent-tool-name-too-long"]);
+});
+
+test("a plugin that never lists its tools cannot delay reconciliation or another plugin", async (t) => {
+  const here = await world(t);
+  let entry;
+  here.servers.connector.localSession = async () => ({
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    environmentId: async () => "env-a",
+    async *watchThreads(signal) { yield { ready: true }; await once(signal, "abort"); },
+    toolEntry: async () => entry,
+    async setToolEntry(value) { entry = value; },
+    async close() {},
+  });
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent, config } = await here.agent(controller, owner, "a");
+  const install = async (pluginId, code) => {
+    const directory = writePlugin(here.scratch, "1.0.0", {
+      pluginId, manifest: { access: undefined, places: undefined, uses: ["agent.tools"] },
+      backend: { backendContract: "1.6", operations: [] }, code,
+    });
+    const staged = await stage(controller, owner, { kind: "local", directory });
+    const added = await add(controller, owner, requestFor(staged, pluginId, "everywhere", "off"));
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+  };
+  await install("example.hangs", "export const tools = async () => new Promise(() => {});");
+  await install(PLUGIN, 'export const tools = [{ name: "go", description: "Go", inputSchema: { type: "object" }, run: () => "done" }];');
+  await waitFor(() => entry, { label: "tools on assignment" });
+  await here.stop(agent);
+  const failed = [];
+  const restarted = await startAgent(config, {
+    connector: here.servers.connector,
+    log(event, detail) { if (event === "agent-tool-list-failed") failed.push(detail); },
+  });
+  here.running.add(restarted);
+  await waitFor(() => restarted.status().reconciled);
+  const session = await command(t, entry.transport, "one");
+  await waitFor(async () => (await session.list())[0]?.name === "links_go");
+  assert.equal((await session.call("links_go", {})).content[0].text, "done");
+  assert.deepEqual(failed, [], "the other tool worked before the hanging plugin timed out");
+  await waitFor(() => failed.length, { label: "discovery timeout", timeoutMs: 8_000 });
+  assert.deepEqual(failed, [{ pluginId: "example.hangs", version: "1.0.0", reason: "timeout" }]);
+  assert.deepEqual((await session.list()).map(({ name }) => name), ["links_go"]);
 });
