@@ -160,15 +160,16 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
     },
 
     /**
-     * The email that says who a person is, from their latest sign-in at the configured provider, or `null`. An
-     * account from before this was kept has none until its person signs in again. Neither does one whose address
-     * somebody else signs in with as well, because it does not tell the two apart.
+     * The email that says who a person is, from their latest sign-in at the configured provider, or `null`. Only
+     * people with a sign-in that still counts have one, because the provider can give an address to somebody else
+     * later. An account from before this was kept has none until its person signs in again. Neither do two people
+     * who sign in with the same address, because it does not tell them apart.
      */
     verifiedEmail(userId) {
-      const emailOf = (user) => (issuer && user?.issuer === issuer && user.verifiedEmail) || null;
-      const email = emailOf(users[userId]);
-      const isShared = Object.values(sessions).some((session) => session.userId !== userId && isLive(session) && emailOf(users[session.userId])?.toLowerCase() === email?.toLowerCase());
-      return isShared ? null : email;
+      const present = new Set(Object.values(sessions).filter(isLive).map((session) => users[session.userId]));
+      const known = [...present].filter((user) => issuer && user?.issuer === issuer && user.verifiedEmail);
+      const email = known.find((user) => user.userId === userId)?.verifiedEmail ?? null;
+      return known.some((user) => user.userId !== userId && user.verifiedEmail.toLowerCase() === email?.toLowerCase()) ? null : email;
     },
 
     /** The name other users may see, or `null` when the provider gave none at the user's latest sign-in. */

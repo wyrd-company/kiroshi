@@ -175,7 +175,7 @@ Before `1.6` there is no `owner`, and every value is the person's. A package tha
 
 `account.read` takes an empty object and answers `{ email }`: the address that the sign-in provider gives for the person who began the call. Use it when an owner names people in your plugin's settings and you have to find out who is who. An address that somebody types into a setting proves nothing. Declare `account.read` in `uses`, with `backendContract` `1.6`.
 
-- `email` is `null` when nobody can tell from it who the person is: the provider gives none in the ID token or has not verified it, or somebody else signs in with the same address. It is `null` too for a person who has not signed in since the Controller was updated to 0.7.0. Ask them to sign out and in once.
+- `email` is `null` when nobody can tell from it who the person is: the provider gives none in the ID token or has not verified it, or somebody else signs in with the same address. So it is while the person has no sign-in that still counts, which can happen in a job of theirs. It is `null` too for a person who has not signed in since the Controller was updated to 0.7.0. Ask them to sign out and in once.
 - A provider that leaves out `email_verified` is believed. Microsoft Entra ID leaves it out, also for addresses that people can change, while Keycloak, Google, Okta and Auth0 send it.
 - It is about that person alone. There is no way to ask for somebody else's, and a call without a person is answered with the error `denied`.
 - It is the address of the latest sign-in, so it can change. Compare it without regard to upper and lower case.

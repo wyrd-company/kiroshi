@@ -193,9 +193,11 @@ test("an account's verified email is that of its latest sign-in at this provider
   const dir = mkdtempSync(join(scratch, "verified-"));
   const before = { userId: "user-before", issuer, subject: "before", email: "before@example.com", createdAt: "2026-12-01T00:00:00Z" };
   writeFileSync(join(dir, "users.json"), JSON.stringify({ [before.userId]: before }), { mode: 0o600 });
+  writeFileSync(join(dir, "sessions.json"), JSON.stringify({ before: { userId: before.userId, createdAt: now, expiresAt: now + MONTH } }), { mode: 0o600 });
   const accounts = createAccounts({ dir, issuer, ttlMs: MONTH, clock: () => now });
   const emailAfter = (subject, verifiedEmail, more = {}) => accounts.verifiedEmail(accounts.signIn({ issuer, subject, email: verifiedEmail, verifiedEmail, ...more }).user.userId);
 
+  assert.equal(accounts.isUserSessionActive("before"), true);
   assert.equal(accounts.verifiedEmail(before.userId), null, "nobody knows whether this one was verified");
   assert.equal(emailAfter("before", "before@example.com"), "before@example.com");
   assert.equal(accounts.verifiedEmail("nobody"), null);
@@ -213,6 +215,14 @@ test("an account's verified email is that of its latest sign-in at this provider
   const [ana] = accounts.people().filter(({ user }) => user.subject === "ana").map(({ user }) => user.userId);
   assert.equal(emailAfter("twin", "ANA@example.com"), null);
   assert.equal(accounts.verifiedEmail(ana), null);
+
+  // A person's jobs go on without a sign-in, and the provider may have given the address to somebody else.
+  now += MONTH + 1;
+  assert.equal(accounts.verifiedEmail(ana), null);
+  const windows = [1, 2].map(() => accounts.verify(accounts.signIn({ issuer, subject: "ana", email: "ana@example.com", verifiedEmail: "ana@example.com" }).token).key);
+  const left = windows.map((key) => [accounts.signOut(key), accounts.verifiedEmail(ana)]);
+  assert.deepEqual(left, [[true, "ana@example.com"], [true, null]], "until the last window is signed out");
+  assert.equal(emailAfter("twin", "ANA@example.com"), "ANA@example.com");
   now += MONTH + 1;
   assert.equal(emailAfter("ana", "ana@example.com"), "ana@example.com");
 
