@@ -58,7 +58,7 @@ export interface PluginTool extends ExportedTool {
     readonly thread: T3CodeThreadRef;
     readonly server: AgentTarget;
     readonly kiroshi: ToolHost;
-  }): Awaitable<JsonValue>;
+  }): Awaitable<JsonValue | void>;
 }
 
 /** A server lists these exports only when uses includes agent.tools. */

@@ -54,6 +54,12 @@ test("the Agent maintains one command, updates an open thread and runs only its 
           inputSchema: { type: "object", required: ["url"], properties: { url: { type: "string" } } },
           async run({ url }, { thread, server, kiroshi }) {
             if (url === "wait") await new Promise(() => {});
+            if (url === "throw") throw new Error("private detail");
+            if (url === "invalid") return 1n;
+            if (url === "nothing") {
+              await kiroshi("state.write", { owner: "thread", key: "side-effect", value: true });
+              return;
+            }
             const read = await kiroshi("thread.read", {});
             await kiroshi("state.write", { owner: "thread", key: "link", value: url });
             return { thread, read, server: server.environmentId, saved: await kiroshi("state.read", { owner: "thread", key: "link" }) };
@@ -75,6 +81,13 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   assert.equal(value.read.id, "one");
   assert.equal(value.saved.value, "here");
   assert.equal((await session.call("links_add", {})).isError, true);
+  const empty = await session.call("links_add", { url: "nothing" });
+  assert.equal(empty.isError, undefined);
+  assert.equal(empty.content[0].text, "null");
+  const thrown = await session.call("links_add", { url: "throw" });
+  assert.equal(thrown.isError, true);
+  assert.deepEqual(JSON.parse(thrown.content[0].text), { code: "backend_failed", message: "The plugin failed while running the tool." });
+  assert.equal(JSON.parse((await session.call("links_add", { url: "invalid" })).content[0].text).code, "invalid_reply");
   const framesOf = () => agent.transcripts().at(-1).frames;
   session.send({ id: "cancel", method: "tools/call", params: { name: "links_add", arguments: { url: "wait" } } });
   await waitFor(() => framesOf().some(({ message }) => message.type === "dispatch" && message.input.url === "wait"));

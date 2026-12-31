@@ -40,6 +40,6 @@ export async function runTool(command, send, nextMessage) {
   };
   const value = await tool.run(input, { thread, server: target, kiroshi });
   await tail;
-  const reply = normalizeJsStepReply([0, value], maxMessageBytes);
+  const reply = normalizeJsStepReply([0, value ?? null], maxMessageBytes);
   return reply.kind === "ok" ? { type: "step_result", value: reply.payload } : { type: "step_invalid", reason: "invalid_tool_result" };
 }

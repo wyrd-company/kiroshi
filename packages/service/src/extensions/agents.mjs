@@ -60,7 +60,7 @@ import {
   signChallenge,
   verifyChallenge,
 } from "../agent/crypto.mjs";
-import { cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
+import { backendFailed, cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
 import { PairingError } from "./pairings.mjs";
 import { readRecord, writeRecord } from "./store.mjs";
 
@@ -1718,6 +1718,11 @@ export function createAgents({
           }
           conn.invocations.delete(invocationId);
           router = endInvocation(router, invocationId);
+          // Worker failures are not plugin-authored errors. Never pass a remote exception through.
+          if (tool && outcome.error?.code === "backend_failed") {
+            finishCaller({ outcome: "error", error: backendFailed("The plugin failed while running the tool."), effects, progress: "ended" });
+            return;
+          }
           const released = releaseOutcome({ callId, operation, target }, outcome, validateResult);
           if (released.outcome === "result") {
             finishCaller({ outcome: "result", result: released.result, effects, progress: "ended" });
