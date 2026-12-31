@@ -12,6 +12,8 @@ Service owners add plugins, choose where they run, and publish versioned team ba
 
 Open `/controller` at your Controller's address, such as `http://127.0.0.1:3780/controller`. The page takes you to your identity provider and brings you back signed in, to the address you opened. When you are already signed in there, you press and type nothing. The page opens on **Plugins**, the plugins you have installed. **Servers** shows their connections, **People** shows who has signed in, and **Activity** records what owners changed. Policies, bindings and configuration layers are under **Advanced**. After you sign out, and when the identity provider cannot be reached, the page waits for you to choose **Sign in**.
 
+The bottom of the page shows your Controller's version. Choose **Raise an issue** to open a new GitHub issue with the version already filled in.
+
 Each browser tab signs in for itself. It stays signed in for 12 hours, or for [`session-ttl`](cli-and-configuration.md) when you set that to less. In T3 Code Desktop a sign-in lasts `session-ttl` at most, which is 30 days by default.
 
 To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.md) or send `POST /api/people/<userId>/sign-out` as a service owner, with a `userId` from `GET /api/people`.

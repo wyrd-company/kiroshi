@@ -21,6 +21,8 @@ proposed-design:
   web-ui: |-
     The Controller's page is served from the Controller's origin at `/controller` and requires a Kiroshi session. It speaks in the words of the people who use it: an Agent appears as the T3 Code server it runs beside, and a pin, a binding, a layer and a revision appear only under **Advanced**.
 
+    The page follows the browser's light or dark colour scheme. It shows Kiroshi's logo and reserves pink in the controls for the current page and the primary action. The footer shows the installed service version and links to **Raise an issue** on GitHub with that version in the issue body. The unofficial build notice stays in T3 Code under **Settings → About**.
+
     | Page | What it is for |
     | --- | --- |
     | **Plugins**, the start page | The installed plugins with their version, who uses each, whether it works and an update when there is one. **Add plugin** opens the list of published ones. With no plugins, the page says what a plugin is and offers to add one |
