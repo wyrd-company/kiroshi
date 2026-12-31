@@ -1761,6 +1761,11 @@ export function createAgents({
             finishCaller({ outcome: "error", error: backendFailed("The plugin failed while running the tool."), effects, progress: "ended" });
             return;
           }
+          // The Agent checked the arguments before it ran anything, and says what the caller can correct.
+          if (tool && outcome.error?.code === "invalid_input") {
+            finishCaller({ outcome: "error", error: outcome.error, effects, progress: "ended" });
+            return;
+          }
           const released = releaseOutcome({ callId, operation, target }, outcome, validateResult);
           if (released.outcome === "result") {
             finishCaller({ outcome: "result", result: released.result, effects, progress: "ended" });

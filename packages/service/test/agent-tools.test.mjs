@@ -52,7 +52,8 @@ test("the Agent maintains one command, updates an open thread and runs only its 
         export const tools = async ({ settings }) => [{
           name: "${name}", description: settings.label ?? "Save a link",
           inputSchema: { type: "object", required: ["url"], properties: { url: { type: "string" } } },
-          async run({ url }, { thread, server, kiroshi }) {
+          async run({ url }, { thread, server, kiroshi, fail }) {
+            if (url === "own words") fail("That link is saved already.");
             if (url === "wait") await new Promise(() => {});
             if (url === "throw") throw new Error("private detail");
             if (url === "invalid") return 1n;
@@ -80,7 +81,14 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   assert.deepEqual(value.thread, { environmentId: "env-a", threadId: "one" });
   assert.equal(value.read.id, "one");
   assert.equal(value.saved.value, "here");
-  assert.equal((await session.call("links_add", {})).isError, true);
+  const refused = async (args) => {
+    const { isError, content } = await session.call("links_add", args);
+    assert.equal(isError, true);
+    return JSON.parse(content[0].text);
+  };
+  assert.deepEqual(await refused({}), { code: "invalid_input", reason: "input_schema", message: "Wrong arguments: `url` is missing." });
+  assert.deepEqual(await refused({ url: 7 }), { code: "invalid_input", reason: "input_schema", message: 'Wrong arguments: `url` must match {"type":"string"}.' });
+  assert.deepEqual(await refused({ url: "own words" }), { code: "example.links/failed", message: "That link is saved already." });
   const empty = await session.call("links_add", { url: "nothing" });
   assert.equal(empty.isError, undefined);
   assert.equal(empty.content[0].text, "null");

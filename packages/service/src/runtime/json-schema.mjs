@@ -187,3 +187,34 @@ export function compileJsonSchema(schema) {
   const patterns = new Map();
   return (value) => check(schema, value, root, patterns, 0);
 }
+
+/**
+ * What is wrong with a value, one part for each place in it. It names the place and gives the rule there,
+ * and never repeats the value. Empty when the value matches.
+ */
+export function explainJsonSchema(schema, value) {
+  auditSchema(schema);
+  const root = isObject(schema) ? schema : {};
+  const patterns = new Map();
+  const problems = [];
+  const visit = (rule, part, path, depth) => {
+    if (check(rule, part, root, patterns, 0)) return;
+    const known = problems.length;
+    const inside = (name) => (path ? `${path}.${name}` : name);
+    if (isObject(rule) && depth < 64) {
+      if (rule.$ref !== undefined) visit(resolveLocalRef(rule.$ref, root), part, path, depth + 1);
+      if (isObject(part)) {
+        for (const name of rule.required ?? []) if (!own(part, name)) problems.push(`\`${inside(name)}\` is missing`);
+        for (const [name, member] of Object.entries(part)) {
+          const child = own(rule.properties ?? {}, name) ? rule.properties[name] : rule.additionalProperties;
+          if (child === false) problems.push(`\`${inside(name)}\` is unknown`);
+          else if (child !== undefined) visit(child, member, inside(name), depth + 1);
+        }
+      }
+      if (Array.isArray(part) && rule.items !== undefined) part.forEach((item, index) => visit(rule.items, item, `${path}[${index}]`, depth + 1));
+    }
+    if (problems.length === known) problems.push(`${path ? `\`${path}\`` : "the whole"} must match ${JSON.stringify(rule)}`);
+  };
+  visit(schema, value, "", 0);
+  return problems;
+}

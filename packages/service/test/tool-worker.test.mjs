@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createWorkerHost } from "../src/runtime/index.mjs";
+import { explainJsonSchema } from "../src/runtime/json-schema.mjs";
 
 test("tools-only backend lists and runs async exports with settings, a server, a thread and serial host requests", async (t) => {
   const storeDir = mkdtempSync(join(tmpdir(), "tools-"));
@@ -40,4 +41,13 @@ test("tools-only backend lists and runs async exports with settings, a server, a
   assert.equal((await run({})).outcome, "error");
   writeFileSync(modulePath, 'export const tools = Array(2).fill({name:"add", description:"Save", inputSchema:{type:"object"}, run: () => 1});');
   assert.equal((await list()).ok, false);
+});
+
+test("wrong arguments are explained by place and rule, without the values", () => {
+  const link = { type: "object", required: ["url"], properties: { url: { type: "string" }, tags: { type: "array", items: { enum: ["read", "later"] } } }, additionalProperties: false };
+  const schema = { type: "object", required: ["links"], properties: { links: { type: "array", minItems: 1, items: { $ref: "#/$defs/link" } } }, $defs: { link } };
+  assert.deepEqual(explainJsonSchema(schema, { links: [{ url: "a", tags: ["read"] }] }), []);
+  assert.deepEqual(explainJsonSchema(schema, {}), ["`links` is missing"]);
+  assert.deepEqual(explainJsonSchema(schema, { links: [{ tags: ["secret"], title: "secret" }] }), ["`links[0].url` is missing", '`links[0].tags[0]` must match {"enum":["read","later"]}', "`links[0].title` is unknown"]);
+  assert.deepEqual(explainJsonSchema({ type: "object", minProperties: 1 }, {}), ['the whole must match {"type":"object","minProperties":1}']);
 });

@@ -30,7 +30,7 @@ import {
 } from "./errors.mjs";
 import { createFrameReader, encodeFrame, FrameError, writeFrame } from "./framing.mjs";
 import { createWorkerJournal } from "./journal.mjs";
-import { validateJsonSchema } from "./json-schema.mjs";
+import { explainJsonSchema, validateJsonSchema } from "./json-schema.mjs";
 import { createConcurrencyLimiter, resolveLimits, shareOf, SlotError } from "./limits.mjs";
 import { isProcessRunning, readProcessRssBytes, terminateMatchingProcess } from "./process-identity.mjs";
 
@@ -680,7 +680,7 @@ export function createWorkerHost({
               }
             }
 
-            const backendOutcome = message.type === "step_result" ? { result: message.value } : { error: message.error };
+            const backendOutcome = message.type === "step_result" ? { result: message.value } : { error: toolSettings === undefined ? message.error : { ...message.error, code: `${pluginId}/${message.error.code}` } };
             const validator = validateResult ?? ((op, value) => defaultValidateSchema(op.result, value));
             const released = releaseOutcome({ callId, operation, target: targetResolved }, backendOutcome, validator);
             if (released.outcome === "result") {
@@ -871,7 +871,9 @@ export function createWorkerHost({
       // Validate input schema before allocating any worker slot.
       const inputOk = validateInput ? validateInput(operation, input) : defaultValidateSchema(operation.input, input);
       if (!inputOk) {
-        return { outcome: "error", error: invalidInputError("input_schema"), effects: [], progress: "not_started", durationMs: 0 };
+        // A coding agent can correct its call when it hears what is wrong.
+        const message = toolSettings === undefined ? undefined : `Wrong arguments: ${explainJsonSchema(operation.input, input).join("; ")}.`;
+        return { outcome: "error", error: invalidInputError("input_schema", message), effects: [], progress: "not_started", durationMs: 0 };
       }
 
       // Enforce message byte limit on the initial invocation input before spawning any worker.

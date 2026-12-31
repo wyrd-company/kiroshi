@@ -100,7 +100,8 @@ const tools = [{
   name: "add",
   description: "Bookmark a link in this thread",
   inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
-  async run(input, { kiroshi }) {
+  async run(input, { kiroshi, fail }) {
+    if (!String(input.url).startsWith("https://")) return fail("Give a link that starts with https://.");
     await kiroshi("state.write", { owner: "thread", key: "link", value: input.url });
     return "Saved";
   },

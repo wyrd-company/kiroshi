@@ -58,6 +58,8 @@ export interface PluginTool extends ExportedTool {
     readonly thread: T3CodeThreadRef;
     readonly server: AgentTarget;
     readonly kiroshi: ToolHost;
+    /** Ends the call with an error in your own words. The agent reads them, and nothing of any other error. */
+    readonly fail: (message: string) => never;
   }): Awaitable<JsonValue | void>;
 }
 

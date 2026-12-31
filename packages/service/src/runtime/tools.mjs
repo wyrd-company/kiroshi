@@ -1,8 +1,12 @@
 // Runs only in the disposable worker. Discovery and each call evaluate the same export afresh.
 import { pathToFileURL } from "node:url";
 import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { sanitizeMessage } from "./errors.mjs";
 import { normalizeJsStepReply } from "./javascript.mjs";
 import { compileJsonSchema } from "./json-schema.mjs";
+
+/** What `fail` throws: the only error whose words reach the agent. */
+class ToolFailure extends Error {}
 
 export async function readTools(modulePath, settings) {
   const { tools } = await import(pathToFileURL(modulePath).href);
@@ -38,7 +42,17 @@ export async function runTool(command, send, nextMessage) {
     tail = request.catch(() => {});
     return request;
   };
-  const value = await tool.run(input, { thread, server: target, kiroshi });
+  const fail = (message) => {
+    throw new ToolFailure(message);
+  };
+  let value;
+  try {
+    value = await tool.run(input, { thread, server: target, kiroshi, fail });
+  } catch (error) {
+    if (!(error instanceof ToolFailure)) throw error;
+    await tail;
+    return { type: "step_error", error: { code: "failed", message: sanitizeMessage(error.message, "The tool failed.") } };
+  }
   await tail;
   const reply = normalizeJsStepReply([0, value ?? null], maxMessageBytes);
   return reply.kind === "ok" ? { type: "step_result", value: reply.payload } : { type: "step_invalid", reason: "invalid_tool_result" };
