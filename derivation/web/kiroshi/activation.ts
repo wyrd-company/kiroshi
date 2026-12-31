@@ -1233,6 +1233,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       status: "signed-in",
       signInSignal,
       user: manifest.user,
+      // After an outage at the start this is the first answer that names the person.
+      ...(state.user?.userId !== manifest.user.userId && readChoices(config.origin, manifest.user.userId)),
       revision: manifest.revision,
       pendingSignIn: null,
       activePlugins: Object.freeze(manifest.plugins.map((plugin) => Object.freeze({ ...plugin }))),
