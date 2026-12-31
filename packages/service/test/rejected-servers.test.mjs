@@ -1,5 +1,7 @@
 // A rejected key can return to the queue, never directly to service.
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { world } from "./support/adding.mjs";
@@ -39,6 +41,13 @@ test("an owner lets a rejected Agent ask again, approves it separately and remov
   assert.equal((await revoke()).status, 200);
   assert.equal((await request(session)).status, 409);
   assert.deepEqual(await list(), []);
+  assert.equal((await state()).state, "revoked");
+  const { agent: returning } = await here.waiting(controller, "a");
+  await waitFor(() => returning.status().revoked && returning.status().lastAuthReason === "revoked", { label: "the removed server is refused on reconnect" });
+  await here.stop(returning);
+  // Forget the enrollment but keep the key. A new request must still be refused.
+  rmSync(join(here.scratch, "waiting-a", "identity.json"));
+  await assert.rejects(here.waiting(controller, "a"), { code: "enrollment_refused", reason: "key_revoked" });
   assert.equal((await state()).state, "revoked");
   const { history } = (await controller.api("controller/history", { session })).body;
   assert.deepEqual(history.map(({ kind }) => kind), ["agent.revoke", "agent.approve", "agent.retry", "agent.reject"]);
