@@ -108,7 +108,7 @@ function makeTextField(doc: Document, { label, hint, value = "" }: TextFieldOpti
 }
 
 function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: RowOptions, inPanel: boolean) {
-  const { action, details, expanded, menu, icon, label, value, tone } = options;
+  const { action, details, expanded, menu, icon, label, title, value, tone } = options;
   const color = tone === "warning" ? "text-warning-foreground" : tone === "error" ? "text-destructive-foreground" : undefined;
   const arrow = menu || details !== undefined || expanded !== undefined;
   const body = details && doc.createElement("div");
@@ -130,7 +130,16 @@ function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: R
     !pressable && "[&>button:last-child]:-me-[calc(--spacing(1.5)+1px)]",
   );
   if (icon) row.append(glyph(doc, icon, cn(THREAD_DETAILS_PANEL_ICON_CLASS, color)));
-  if (label !== undefined) row.append(text(doc, label, cn("min-w-0 flex-1 truncate", value === undefined && color), href === undefined ? label : `${label}\n${href}`));
+  if (label !== undefined) row.append(text(doc, label, cn("min-w-0 flex-1 truncate", value === undefined && color), [title ?? label, href].filter(Boolean).join("\n")));
+  if (title && pressable) row.ariaDescription = title;
+  else if (title) {
+    // Plain text cannot have a description, so the words follow the label where only assistive technology finds them.
+    const words = doc.createElement("span");
+    words.className = "sr-only";
+    words.textContent = title;
+    row.classList.add("relative");
+    row.append(words);
+  }
   if (value !== undefined) row.append(text(doc, value, cn("ms-auto max-w-1/2 truncate text-xs font-normal text-muted-foreground", color)));
   if (arrow) {
     if (menu) row.ariaHasPopup = "menu";

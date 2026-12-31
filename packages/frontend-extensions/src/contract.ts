@@ -188,6 +188,8 @@ export type MenuItem = MenuAction | (MenuItemLabel & { readonly items: readonly 
 export type RowOptions = {
   readonly icon?: string;
   readonly label?: string;
+  /** The label's tooltip in place of its own text, and the row's description for assistive technology. */
+  readonly title?: string;
   readonly tone?: "warning" | "error";
 } & (
   | { readonly value?: string; readonly action?: never }

@@ -107,7 +107,7 @@ mount({ element, host }) {
 }
 ```
 
-- `row()` gives you an empty line to fill. You can pass `icon` (an SVG string), `label` and a smaller `value`. Long labels and values have an ellipsis and the full text in their tooltip. Append the row directly to `element` so the hover area reaches the same edges as the rows above it.
+- `row()` gives you an empty line to fill. You can pass `icon` (an SVG string), `label` and a smaller `value`. Long labels and values have an ellipsis and the full text in their tooltip. Pass `title` when the label needs more words, such as `Commits as Ana Lee` for a label with only the name. It takes the label's place in the tooltip, and assistive technology reads it as the row's description. Append the row directly to `element` so the hover area reaches the same edges as the rows above it.
 - Pass an element as `details` to put it below the label. The row shows and hides it, updates `aria-expanded` and turns the last arrow from right to down. Add `expanded: true` to start open.
 - Use `action: parts.iconButton("Pin budget", pinSvg, pin)` in place of a value. The button sits before the arrow and works independently of the disclosure. The title is both tooltip and accessible name.
 - Use `tone: "warning"` or `tone: "error"` to color the icon and value. With no value, the label takes the tone. Include words that explain the problem.

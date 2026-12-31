@@ -242,3 +242,28 @@ it("leaves the focus where a menu's action put it, and gives it back to the anch
     expect(document.activeElement?.getAttribute("aria-label")).toBe(`Name ${replaces}`);
   }
 });
+
+it("says a row's own words in the tooltip and to assistive technology", async () => {
+  const title = "Commits as Ana Lee";
+  await using screen = await details(({ host, element }) => {
+    const parts = host.parts!;
+    const details = document.createElement("div");
+    details.textContent = "ana@example.com";
+    element.append(
+      parts.row({ label: "Pressed", title, details }),
+      parts.row({ label: "Linked", title, href: "https://example.com/" }),
+      parts.row({ label: "Plain", title }),
+      parts.row({ label: "Without", activate() {} }),
+    );
+  });
+  const pressed = screen.getByRole("button", { name: "Pressed", exact: true });
+  await expect.element(pressed).toHaveAccessibleDescription(title);
+  await expect.element(screen.getByRole("link", { name: "Linked", exact: true })).toHaveAccessibleDescription(title);
+  await expect.element(screen.getByRole("button", { name: "Without", exact: true })).not.toHaveAccessibleDescription();
+  const tooltips = ["Pressed", "Linked", "Plain", "Without"].map((label) => screen.getByText(label, { exact: true }).element().getAttribute("title"));
+  expect(tooltips).toEqual([title, `${title}\nhttps://example.com/`, title, "Without"]);
+  const plain = screen.getByText("Plain", { exact: true }).element().parentElement!;
+  expect(plain.textContent).toBe(`Plain${title}`);
+  expect(plain.offsetHeight).toBe((pressed.element() as HTMLElement).offsetHeight);
+  expect(plain.scrollWidth).toBeLessThanOrEqual(plain.clientWidth);
+});
