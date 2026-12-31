@@ -1,0 +1,43 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Nobody uses Kiroshi before they have signed in and set up what their team requires
+relationships:
+  related-to:
+    - two-levels-of-required-plugins
+    - settings-plugins-navigation-and-signin
+    - owner-decides-how-a-plugin-is-offered
+    - plugin-settings
+    - sign-in
+description: >-
+  Until 0.6.0 a person can use T3 Code with Kiroshi without signing in, and a line above the sidebar's footer reminds them. An owner chooses for each required plugin whether its setup is a reminder too or comes first. Kiroshi itself decides whether a setup is finished, from which settings have a value, so a plugin cannot say that a value is wrong. This decision settles what a person sees before they are ready, and who says that they are. It replaces the [two levels of required plugins](two-levels-of-required-plugins.yml).
+considered-options:
+  "1": >-
+    **Three layers:** Signing in lies on top, the setup of required plugins beneath it, and T3 Code beneath that. A person reaches a layer only through the one above.
+  "2": >-
+    **Remind, unless an owner chooses otherwise:** This is the design until 0.6.0.
+decision-outcome:
+  chosen-option: 1
+  justification: |-
+    The operator wants Kiroshi to treat signing in as any other application server does, and a required plugin as required. A reminder that can stay for weeks takes space and gets nobody ready.
+
+    - **Signing in:** Kiroshi asks when a person switches to it, on each start without a session, and when a session ends. Nothing of T3 Code shows until then. This holds for every service that has an identity provider.
+    - **Setup:** each required plugin that is not set up follows, one after the other. There is one level of required, and no reminder.
+    - **The plugin decides:** Kiroshi asks the plugin whether a person's settings are complete. A plugin that does not answer this question has nothing to set up. One that does returns what is missing or wrong, for a setting or as a whole, and the screen shows it there. Kiroshi asks on the Controller, also for a plugin that otherwise runs only on servers, because the Controller is there whenever Kiroshi is. It asks when the person signs in or saves, when the team's settings or the plugin's version change, and when the plugin says that its answer has changed.
+    - **The way out:** both screens can switch back to T3 Code's own frontend. They offer no way to go on in Kiroshi.
+    - **A fault is not the person's:** when a plugin's answer fails or does not come, whoever was ready stays ready. Anyone else sees that the plugin does not answer, and can try again.
+
+    A plugin that is on by default or optional answers the same question. Its answer shows on the plugin's page in Settings, and blocks nothing.
+expected-outcomes:
+  positive:
+    - >-
+        A team can rely on every person in Kiroshi being signed in and ready.
+    - >-
+        The line above the sidebar's footer goes. An available update is news for owners, and stands in Settings and on the Controller.
+    - >-
+        Turns, terminals and unsent messages go on beneath a screen that comes in the middle of work, as they do today.
+  negative:
+    - >-
+        A person cannot use Kiroshi while their identity provider is unreachable and they have no session. The way out is T3 Code's own frontend.
+    - >-
+        After the update to 0.7.0, everyone without a session has to sign in, and every required plugin that is not set up comes first, also where an owner had chosen a reminder.
+    - >-
+        Owners no longer choose which settings a person has to fill in. A plugin that wants to leave that to them offers it as a team setting.

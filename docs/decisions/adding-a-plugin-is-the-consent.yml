@@ -1,0 +1,38 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Adding a plugin is the consent to what it uses
+relationships:
+  related-to:
+    - plugin-settings-grants-and-config-read
+    - owner-decides-how-a-plugin-is-offered
+    - plugin-settings
+    - plugin-host
+    - plugin-packages
+description: >-
+  Until 0.6.0 each person allows each permission of each plugin, and optional permissions one by one. A plugin that only wants to show something above the message box has to ask everyone for the permission to hold messages back. This decision settles who agrees to what a plugin does, and when. It replaces the part of the [settings contract](plugin-settings-grants-and-config-read.yml) that lets each person grant permissions.
+considered-options:
+  "1": >-
+    **As a browser does with extensions:** A plugin declares in its manifest what it uses. Whoever adds it sees that before, and adding it is the consent.
+  "2": >-
+    **Each person allows each permission:** This is the design until 0.6.0.
+decision-outcome:
+  chosen-option: 1
+  justification: |-
+    The operator chose the model that people know from browser extensions. There are two moments of consent, and both are decisions that somebody makes anyway:
+
+    - **An owner adds a plugin.** The list of plugins to add and the page that adds one say in plain words what the plugin uses.
+    - **A person switches to a Kiroshi.** With that they accept what its owners configured. They can turn off a plugin that is not required, and can go back to T3 Code's own frontend.
+
+    An update that uses something new says so on the page that installs it. Installing it is the consent, as adding was.
+expected-outcomes:
+  positive:
+    - >-
+        A plugin works as soon as it is on. No screen asks a person to allow anything.
+    - >-
+        A manifest has one list of what a plugin uses. The difference between required and optional access goes, and so do each person's grants.
+    - >-
+        Kiroshi still refuses what a manifest does not declare, so the list that an owner reads stays true.
+  negative:
+    - >-
+        A person who does not want one thing that a plugin does can only turn the whole plugin off.
+    - >-
+        Grants are part of the service contract, the API and the authority of jobs and triggers, which all change.

@@ -5,6 +5,8 @@ relationships:
     - plugin-settings
     - plugin-host
     - layered-configuration-engine
+    - sign-in-and-required-setup-come-first
+    - adding-a-plugin-is-the-consent
 description: >-
   Until 0.6.0 an owner could turn a plugin on for everyone, and each person still had to approve it before it worked for them. This decision settles what an owner's choice means for the people who use the service.
 considered-options:
@@ -17,7 +19,7 @@ decision-outcome:
   justification: |-
     The operator set the three choices:
 
-    - **Required:** the plugin is on for everyone, and nobody can turn it off. A person has to set it up when it needs that. The [two levels](two-levels-of-required-plugins.yml) say what happens until they have.
+    - **Required:** the plugin is on for everyone, and nobody can turn it off. When it needs setting up, a person does that [before they can use Kiroshi](sign-in-and-required-setup-come-first.yml).
     - **On by default:** the plugin is on for everyone, and a person can turn it off.
     - **Optional:** the plugin is off until a person turns it on. Every plugin starts this way when an owner adds it.
 
@@ -30,6 +32,6 @@ expected-outcomes:
         Turning an optional plugin on is one step, and says yes to what it does.
   negative:
     - >-
-        A person is no longer asked before a plugin that an owner turned on reads the threads they use it in.
+        A person is no longer asked before a plugin that an owner turned on reads the threads they use it in. [Adding a plugin is the consent](adding-a-plugin-is-the-consent.yml) says why that is enough.
     - >-
         The approval of permissions by each person, in the service and in T3 Code's settings, has to change with this.
