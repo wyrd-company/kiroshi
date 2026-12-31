@@ -18,6 +18,7 @@ import type {
   GroupMenuScope,
   Identifier,
   MenuDeclaration,
+  MenuItemLabel,
   MenuPoint,
   MessageActionScope,
   MessageCheckDeclaration,
@@ -35,7 +36,6 @@ import type {
   SidebarPageDeclaration,
   SidebarPageScope,
   SidebarWidgetScope,
-  SignInId,
   TextFieldDeclaration,
   ThreadDetailsWidgetScope,
   ThreadRef,
@@ -172,18 +172,24 @@ export type StartThreadResult =
         | "disposed";
     };
 
+/** Submenus contain actions only. An entry can never be both an action and a submenu. */
+export interface MenuAction extends MenuItemLabel {
+  readonly run: () => void | PromiseLike<void>;
+  readonly items?: never;
+}
+
+export type MenuItem = MenuAction | (MenuItemLabel & { readonly items: readonly MenuAction[]; readonly run?: never });
+
 /** Optional DOM helpers since 1.4. The plugin decides what to mount. */
 export interface ViewParts {
   row(): HTMLElement;
   iconButton(title: string, icon: string, activate: () => void): HTMLButtonElement;
-  menu(anchor: HTMLElement, items: readonly { readonly title: string; readonly run: () => void }[]): () => void;
+  menu(anchor: HTMLElement, items: readonly MenuItem[]): () => void;
   popup(anchor: HTMLElement, content: HTMLElement): () => void;
 }
 
 export interface SignInContext {
-  /** Since 1.4. Compare on every mount or observation, even before settings load. */
-  readonly signInId?: SignInId;
-  /** Ends with that sign-in, independently of the lifetime of any view. */
+  /** Since 1.4. Compare the signal by identity. It aborts when this sign-in ends, independently of any view. */
   readonly signInSignal?: AbortSignal;
 }
 
@@ -379,7 +385,8 @@ export type MountResult<P extends ViewPointId> =
   | void
   | PromiseLike<ViewInstance<P> | void>;
 
-export interface ViewContribution<P extends ViewPointId> extends Omit<ViewContributionDeclaration, "point"> {
+export interface ViewContribution<P extends ViewPointId> extends Omit<ViewContributionDeclaration, "point" | "startsHidden"> {
+  readonly startsHidden?: P extends "message-check" | "settings-section" | "sidebar-widget" ? never : boolean;
   readonly point: P;
   mount(context: MountContext<P>): MountResult<P>;
 }
@@ -393,7 +400,7 @@ export interface ComposerBelowContribution extends ViewContribution<"composer-be
 export interface CiteButtonContribution extends ViewContribution<"cite-button">, Pick<ComposerButtonDeclaration, "icon"> {}
 export interface MenuContribution<P extends MenuPoint> extends Omit<MenuDeclaration, "point"> {
   readonly point: P;
-  run(context: { readonly scope: ScopeByPoint[P]; readonly host: ContributionHost; readonly signal: AbortSignal }): void | PromiseLike<void>;
+  items(context: { readonly scope: ScopeByPoint[P]; readonly host: ContributionHost; readonly signal: AbortSignal }): readonly MenuItem[];
 }
 export interface SettingsSectionContribution extends ViewContribution<"settings-section">, Pick<SettingsSectionDeclaration, "manages"> {}
 /** Its `mount` fills the popup, and runs each time the user opens it. */

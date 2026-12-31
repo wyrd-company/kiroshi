@@ -108,11 +108,6 @@
       "required": ["location"],
       "additionalProperties": false
     },
-    "SignInId": {
-      "description": "Opaque window-local generation for one sign-in. It conveys no authority.",
-      "type": "string",
-      "minLength": 1
-    },
     "MessageActionScope": {
       "type": "object",
       "properties": {
@@ -377,6 +372,7 @@
       "properties": {
         "point": { "enum": ["sidebar-widget", "thread-details-widget", "message-action", "thread-header", "composer-above"] },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" }
       },
@@ -388,6 +384,7 @@
       "properties": {
         "point": { "const": "right-panel-tab" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "icon": { "$ref": "#/$defs/SvgIcon" },
@@ -401,6 +398,7 @@
       "properties": {
         "point": { "const": "composer-below" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "side": { "enum": ["left", "right"] }
@@ -408,17 +406,28 @@
       "required": ["point", "id", "title", "side"],
       "additionalProperties": false
     },
+    "MenuItemLabel": {
+      "description": "The display members of a menu entry. An entry also has either a run function or one level of items.",
+      "type": "object",
+      "properties": {
+        "title": { "$ref": "#/$defs/Title" },
+        "icon": { "$ref": "#/$defs/SvgIcon" },
+        "checked": { "type": "boolean" }
+      },
+      "required": ["title"],
+      "additionalProperties": false
+    },
     "MenuDeclaration": {
-      "description": "A native menu item without its run function.",
+      "description": "A menu contribution without its items function. Its title names the switch in settings.",
       "type": "object",
       "properties": {
         "point": { "$ref": "#/$defs/MenuPoint" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
-        "order": { "$ref": "#/$defs/Order" },
-        "icon": { "$ref": "#/$defs/SvgIcon" }
+        "order": { "$ref": "#/$defs/Order" }
       },
-      "required": ["point", "id", "title", "icon"],
+      "required": ["point", "id", "title"],
       "additionalProperties": false
     },
     "SettingsSectionDeclaration": {
@@ -452,6 +461,7 @@
       "properties": {
         "point": { "const": "sidebar-page" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "icon": {
@@ -468,6 +478,7 @@
       "properties": {
         "point": { "enum": ["composer-button", "cite-button"] },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "icon": { "$ref": "#/$defs/SvgIcon" }
@@ -505,6 +516,7 @@
       "properties": {
         "point": { "const": "thread-field" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "icon": {
@@ -531,6 +543,7 @@
       "properties": {
         "point": { "const": "thread-field" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "icon": {
@@ -557,6 +570,7 @@
       "properties": {
         "point": { "const": "thread-field" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "icon": {
@@ -583,6 +597,7 @@
       "properties": {
         "point": { "const": "thread-field" },
         "id": { "$ref": "#/$defs/ContributionId" },
+        "startsHidden": { "type": "boolean" },
         "title": { "$ref": "#/$defs/Title" },
         "order": { "$ref": "#/$defs/Order" },
         "icon": {
@@ -653,7 +668,7 @@
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "properties": { "point": { "$ref": "#/$defs/ExtensionPointThrough13" } },
+                  "properties": { "point": { "$ref": "#/$defs/ExtensionPointThrough13" }, "startsHidden": false },
                   "if": { "properties": { "point": { "const": "right-panel-tab" } } },
                   "then": { "properties": { "icon": false, "letter": false } }
                 }

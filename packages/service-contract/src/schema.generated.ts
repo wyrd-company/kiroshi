@@ -38,7 +38,7 @@ export type Revision = number;
 /** A caller-safe message: 1 to 500 characters. */
 export type Message = string;
 
-/** Access an operation requires and a permission grant can cover, such as `thread.read` or `connection.call:issues`. */
+/** An access name a package declares or an operation needs, such as `thread.read`, `agent.tools` or `connection.call:issues`. */
 export type AccessName = string;
 
 /** Any JSON value. */
@@ -1227,7 +1227,7 @@ export interface SigningKey {
 /** API 1.6. Required, on by default, or optional. The add form starts at off. */
 export type PluginUse = "required" | "on" | "off";
 
-/** API 1.6. Present on each catalogue, staged and installed plugin. Compare uses with the installed list to show new access on update. */
+/** API 1.6. Present on each catalogue, staged and installed plugin. Show agent.tools as Gives agents tools. Compare uses with the installed list to show new access on update. */
 export interface PluginDisclosure {
   readonly uses: readonly AccessName[];
   readonly icon?: string;
@@ -1261,8 +1261,31 @@ export interface StateRead {
 export interface StateWrite {
   readonly owner: DataOwner;
   readonly key: string;
+  /** Only write at this revision. Null requires an absent key. Omit for an unconditional write. */
+  readonly expectedRevision?: Revision | null;
   readonly value: JsonValue;
 }
+
+export type StateReadResult = {
+  readonly key: string;
+  readonly exists: true;
+  readonly revision: Revision;
+  readonly value: JsonValue;
+} | {
+  readonly key: string;
+  readonly exists: false;
+  readonly revision: null;
+  readonly value: null;
+};
+
+export type StateWriteResult = {
+  readonly key: string;
+  readonly written: true;
+  readonly revision: Revision;
+} | {
+  readonly written: false;
+  readonly current: StateReadResult;
+};
 
 /** Backend 1.6. The data of a JavaScript tool export without its run function. */
 export interface ExportedTool {
@@ -1409,7 +1432,7 @@ export type InvocationCaller = {
   readonly owner: "team";
   readonly origin: "job";
 } | {
-  readonly owner: DataOwner;
+  readonly owner: "thread" | "team";
   readonly origin: "person";
   readonly userId: Identifier;
 } | {

@@ -4,7 +4,7 @@ import { it } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { isAgentValue, isApiValue } from "../src/index.ts";
-import type { CheckSetup, InvocationCaller, PluginManifest, PluginTools, PluginUse, SetupStatus, ToolCall, ToolDispatch, ToolResult, ToolSettings } from "../src/index.ts";
+import type { CheckSetup, InvocationCaller, PluginManifest, PluginTools, PluginUse, SetupStatus, StateReadResult, StateWriteResult, ToolCall, ToolDispatch, ToolResult, ToolSettings } from "../src/index.ts";
 import { readSchemas } from "../tools/generate-contract.ts";
 
 const { api, agent, layered } = readSchemas();
@@ -24,7 +24,7 @@ const manifest = {
   pluginId: "bookmarks",
   hostApi: "^1.0.0",
   icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M1 0h6v8L4 6 1 8Z"/></svg>',
-  uses: ["state.read", "state.write"],
+  uses: ["state.read", "state.write", "agent.tools"],
   places: ["server"],
   backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.6", operations: [] },
 } satisfies PluginManifest;
@@ -42,16 +42,30 @@ it("publishes one set of uses, a package icon and the three offers", () => {
 it("keeps an agent and a trigger independent of the person who opened the thread", () => {
   for (const caller of [
     { owner: "thread", origin: "agent" }, { owner: "thread", origin: "trigger" },
-    { owner: "team", origin: "job" }, { owner: "person", origin: "person", userId: "ana" },
+    { owner: "team", origin: "job" }, { owner: "team", origin: "person", userId: "ana" },
     { owner: "thread", origin: "person", userId: "ana" }, { owner: "person", origin: "job", userId: "ana" },
   ] satisfies InvocationCaller[]) check("InvocationCaller", caller);
   check("InvocationCaller", { owner: "thread", origin: "agent", userId: "ana" }, false);
+  check("InvocationCaller", { owner: "person", origin: "person", userId: "ana" }, false);
   for (const owner of ["thread", "team", "person"]) {
     check("StateRead", { owner, key: "list" });
     check("StateWrite", { owner, key: "list", value: [] });
   }
   check("StateRead", { key: "list" }, false);
   check("StateWrite", { owner: "thread", threadId: "other", key: "list", value: [] }, false);
+});
+
+it("supports conditional creation and returns the present state after a stale write", () => {
+  const write = { owner: "thread", key: "links", value: ["one"] };
+  for (const expectedRevision of [null, 2]) check("StateWrite", { ...write, expectedRevision });
+  check("StateWrite", { ...write, expectedRevision: -1 }, false);
+  const current = { key: "links", exists: true, value: ["two"], revision: 3 } satisfies StateReadResult;
+  check("StateReadResult", current);
+  check("StateReadResult", { key: "links", exists: false, value: null, revision: null } satisfies StateReadResult);
+  check("StateReadResult", { ...current, revision: null }, false);
+  check("StateWriteResult", { written: false, current } satisfies StateWriteResult);
+  check("StateWriteResult", { written: false }, false);
+  check("StateWriteResult", { key: "links", written: true, revision: 4 } satisfies StateWriteResult);
 });
 
 const checkSetup: CheckSetup = async ({ settings }) => {

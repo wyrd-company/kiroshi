@@ -13,7 +13,9 @@ import type {
   SetupChanged,
   SetupAnswer,
   StateRead,
+  StateReadResult,
   StateWrite,
+  StateWriteResult,
   ThreadRef,
   VersionRange,
 } from "./schema.generated.ts";
@@ -40,14 +42,14 @@ export type PluginManifest = PluginDisclosure & {
 type Settings = Readonly<Record<string, JsonValue>>;
 type Awaitable<T> = T | PromiseLike<T>;
 
-/** The Controller supplies this person's effective values and the plugin's owner settings. */
+/** The Controller supplies proposed effective values before a save, otherwise the current ones, plus owner settings. */
 export type CheckSetup = (context: { readonly settings: Settings; readonly owner: Settings }) => Awaitable<SetupAnswer>;
 
 /** Calls the same host operations as tag 1 of invoke. */
 export interface ToolHost {
   (operation: SetupChanged["operation"], input: SetupChanged["input"]): Promise<Record<string, never>>;
-  (operation: "state.read", input: StateRead): Promise<{ readonly key: string; readonly exists: boolean; readonly value: JsonValue }>;
-  (operation: "state.write", input: StateWrite): Promise<{ readonly key: string; readonly written: true }>;
+  (operation: "state.read", input: StateRead): Promise<StateReadResult>;
+  (operation: "state.write", input: StateWrite): Promise<StateWriteResult>;
   (operation: Exclude<HostOperationName, "state.read" | "state.write">, input: JsonValue): Promise<JsonValue>;
 }
 
@@ -59,5 +61,5 @@ export interface PluginTool extends ExportedTool {
   }): Awaitable<JsonValue>;
 }
 
-/** A server lists tools from the team settings that apply there. */
+/** A server lists these exports only when uses includes agent.tools. */
 export type PluginTools = readonly PluginTool[] | ((context: { readonly settings: Settings }) => Awaitable<readonly PluginTool[]>);

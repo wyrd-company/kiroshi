@@ -40,7 +40,7 @@
       "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*/v(0|[1-9][0-9]*)/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
     },
     "AccessName": {
-      "description": "Access an operation requires and a permission grant can cover.",
+      "description": "An access name a package declares or an operation needs.",
       "type": "string",
       "maxLength": 128,
       "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+(?::[a-z0-9][a-z0-9._-]*)?$"
@@ -270,13 +270,13 @@
           "additionalProperties": { "$ref": "#/$defs/VersionRange" }
         },
         "uses": {
-          "description": "The complete set of access names. An empty list declares no access. With a backend this form requires contract 1.6.",
+          "description": "The complete set of access names. Include agent.tools to offer exported tools to coding agents. An empty list declares no access. With a backend this form requires contract 1.6.",
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/AccessName" }
         },
         "icon": {
-          "description": "Standalone SVG image used as a monochrome mask. Same image rules as frontend SvgIcon.",
+          "description": "Standalone SVG shown in its original colours as an image without script or external loads. The size and format limits of frontend SvgIcon apply.",
           "type": "string",
           "maxLength": 8192,
           "pattern": "http://www\\.w3\\.org/2000/svg"
@@ -331,7 +331,7 @@
               }
             }
           },
-          "if": { "properties": { "uses": { "type": "array", "contains": { "enum": ["shared.read", "shared.write"] } } } },
+          "if": { "properties": { "uses": { "type": "array", "contains": { "enum": ["shared.read", "shared.write", "agent.tools"] } } } },
           "then": { "properties": { "backend": true }, "required": ["backend"] }
         },
         "icon": { "type": "object", "properties": { "uses": true }, "required": ["uses"] },

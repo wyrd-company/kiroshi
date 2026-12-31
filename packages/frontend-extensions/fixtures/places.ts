@@ -22,9 +22,9 @@ export default {
       },
     },
     { point: "composer-below", side: "left", id: "left", title: "Budget", mount({ element }) { element.textContent = "2 turns left"; } },
-    { point: "composer-below", side: "right", id: "right", title: "Identity", mount({ element }) { element.textContent = "Alex"; } },
+    { point: "composer-below", side: "right", id: "right", title: "Below the message box", startsHidden: true, mount({ element }) { element.textContent = "Alex"; } },
     {
-      point: "thread-header", id: "open", title: "Bookmarks",
+      point: "thread-header", id: "open", title: "Beside the panel buttons", startsHidden: true,
       mount({ element, scope, host }) {
         element.append(host.parts!.iconButton("Bookmarks", icon, () => host.openPanelTab!("links-tab", scope)));
       },
@@ -39,8 +39,26 @@ export default {
         element.append(button);
       },
     },
-    { point: "thread-menu", id: "in-thread", icon, title: "Bookmarks", run({ host, scope }) { host.openPanelTab!("links-tab", scope); } },
-    { point: "group-menu", id: "in-group", icon, title: "Count threads", run({ host, scope }) { host.notify!({ title: String(scope.threads.length) }); } },
+    {
+      point: "thread-menu", id: "in-thread", title: "Thread menu",
+      items({ host, scope }) {
+        if (!scope.isServerThread) return [];
+        return [{ title: "Bookmarks", icon, run() { host.openPanelTab!("links-tab", scope); } }];
+      },
+    },
+    {
+      point: "group-menu", id: "in-group", title: "Group menu",
+      items({ host, scope }) {
+        if (!scope.threads.length) return [];
+        return [{
+          title: "Set budget for the group", icon,
+          items: ["Small", "Large"].map((title) => ({
+            title, checked: host.getSettings?.()?.effective.budget === title,
+            run() { host.notify!({ title: `${title} for ${scope.groupId}` }); },
+          })),
+        }];
+      },
+    },
     { point: "right-panel-tab", id: "links-tab", icon, letter: "K", title: "Bookmarks", mount({ element, host }) { element.append(host.parts!.row()); } },
   ],
 } satisfies FrontendPluginDefinition;

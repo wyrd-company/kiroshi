@@ -62,7 +62,7 @@ export interface DefinitionEntry {
   readonly source: string;
   /** The bundle's default export. */
   readonly definition: unknown;
-  /** The access the user has approved for the plugin. A contribution whose point needs other access is left out. */
+  /** The plugin's declared uses (the union of both access lists for a 0.6 package). Never read stored personal grants. */
   readonly granted?: readonly string[];
 }
 
@@ -72,6 +72,8 @@ interface RegisteredBase<P extends ExtensionPointId> {
   readonly id: string;
   /** `<pluginId>/<id>`. */
   readonly qualifiedId: string;
+  readonly startsHidden?: boolean;
+  readonly icon?: string;
   readonly title: string;
   readonly order: number;
   readonly source: string;
@@ -87,13 +89,10 @@ export interface RegisteredView<P extends ViewPointId> extends RegisteredBase<P>
   readonly mount: ViewContribution<P>["mount"];
   /** For `settings-section`, setting keys the section renders itself (frozen, empty when omitted). */
   readonly manages?: readonly string[];
-  /** A validated SVG image, where the view supplies one. */
-  readonly icon?: string;
 }
 
 export interface RegisteredMenu<P extends MenuPoint> extends RegisteredBase<P> {
-  readonly icon: string;
-  readonly run: MenuContribution<P>["run"];
+  readonly items: MenuContribution<P>["items"];
 }
 
 export interface RegisteredMessageCheck extends RegisteredView<"message-check"> {
@@ -348,7 +347,8 @@ interface ContributionSnapshot {
   readonly icon: unknown;
   readonly side: unknown;
   readonly letter: unknown;
-  readonly run: unknown;
+  readonly startsHidden: unknown;
+  readonly items: unknown;
   readonly singular: unknown;
   readonly plural: unknown;
   readonly progress: unknown;
@@ -428,7 +428,7 @@ export function readFieldChoices(value: unknown): readonly FieldChoice[] | null 
 
 function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
-    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, side: undefined, letter: undefined, run: undefined, singular: undefined, plural: undefined, progress: undefined, tone: undefined, check: undefined, mount: undefined, observe: undefined, dataMembers: [] };
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, side: undefined, letter: undefined, startsHidden: undefined, items: undefined, singular: undefined, plural: undefined, progress: undefined, tone: undefined, check: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
   // Each member is read once. Validation and registration use only these values.
   const read: Record<string, unknown> = {
@@ -443,7 +443,8 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     icon: value.icon,
     side: value.side,
     letter: value.letter,
-    run: value.run,
+    startsHidden: value.startsHidden,
+    items: value.items,
     singular: value.singular,
     plural: value.plural,
     progress: value.progress,
@@ -474,7 +475,8 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     icon: read.icon,
     side: read.side,
     letter: read.letter,
-    run: read.run,
+    startsHidden: read.startsHidden,
+    items: read.items,
     singular: read.singular,
     plural: read.plural,
     progress: read.progress,
@@ -539,7 +541,7 @@ function declarationMembers(point: ExtensionPointId): readonly string[] {
     case "composer-below": return [...COMPOSER_BELOW_MEMBERS, "mount"];
     case "right-panel-tab": return [...RIGHT_PANEL_TAB_MEMBERS, "mount"];
     case "thread-menu":
-    case "group-menu": return [...MENU_MEMBERS, "run"];
+    case "group-menu": return [...MENU_MEMBERS, "items"];
     default: return [...VIEW_CONTRIBUTION_MEMBERS, "mount"];
   }
 }
@@ -569,6 +571,10 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   if (title !== null) invalid(`title ${title}`);
   if (value.order !== undefined && (!Number.isInteger(value.order) || (value.order as number) < ORDER_MIN || (value.order as number) > ORDER_MAX)) {
     invalid(`order must be an integer from ${ORDER_MIN} to ${ORDER_MAX}`);
+  }
+  if (value.startsHidden !== undefined) {
+    if (predates(contractVersion, "1.4")) invalid("startsHidden needs contractVersion 1.4");
+    if (typeof value.startsHidden !== "boolean") invalid("startsHidden must be a boolean");
   }
   if (value.point === "sidebar-widget" && !predates(contractVersion, "1.4")) invalid("sidebar-widget retired in 1.4");
   if (isViewPoint(value.point)) {
@@ -600,8 +606,7 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   } else if (value.point === "thread-field") {
     for (const problem of fieldProblems(value)) invalid(problem);
   } else {
-    if (typeof value.run !== "function") invalid("run must be a function");
-    if (!isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
+    if (typeof value.items !== "function") invalid("items must be a function");
   }
   for (const member of APPEARANCE_MEMBERS[value.point] ?? []) {
     if (predates(contractVersion, APPEARANCE_VERSION)) {
@@ -636,12 +641,13 @@ function register(source: string, pluginId: string, contributions: readonly Cont
       order: (value.order as number | undefined) ?? 0,
       source,
       contribution: value.object,
+      ...(value.startsHidden === undefined ? {} : { startsHidden: value.startsHidden }),
     };
     if (point === "message-check") {
       return Object.freeze({ ...base, mount: value.mount, check: value.check, progress: value.progress, tone: value.tone ?? "neutral" }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
     if (point === "thread-menu" || point === "group-menu") {
-      return Object.freeze({ ...base, run: value.run, icon: value.icon }) as unknown as RegisteredContribution<ExtensionPointId>;
+      return Object.freeze({ ...base, items: value.items }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
     if (point !== "thread-field") {
       const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;

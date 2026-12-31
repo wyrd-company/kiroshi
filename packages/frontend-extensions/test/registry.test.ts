@@ -176,7 +176,7 @@ describe("contract versions", () => {
     assert.equal(registry.contributions("composer-button")[0]?.icon, icon);
   });
 
-  it("offers message-check only from 1.3, and leaves it out unless the user approved it", () => {
+  it("offers message-check only from 1.3, and leaves it out without the declared use", () => {
     const check = { point: "message-check", id: "check", title: "Check", progress: "Checking", check: () => ({ action: "send" }), mount() {} };
     const widget = { point: "sidebar-widget", id: "widget", title: "Widget", mount() {} };
     const early = createRegistry([{ source: "test", definition: plugin("p", [check], "1.2"), granted: ["message.check"] }]);

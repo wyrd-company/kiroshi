@@ -83,20 +83,49 @@ describe("contract schema", () => {
     assert.equal(registry.contributions("thread-details-widget")[0]?.mount, details.mount);
     assert.equal(registry.contributions("right-panel-tab")[0]?.letter, "K");
     assert.deepEqual(registry.contributions("composer-below").map(({ side }) => side), ["left", "right"]);
-    assert.equal(typeof registry.contributions("group-menu")[0]?.run, "function");
+    assert.equal(typeof registry.contributions("group-menu")[0]?.items, "function");
+    assert.equal(registry.contributions("thread-header")[0]?.startsHidden, true);
     const menu = places.contributions.find((item) => item.point === "thread-menu");
-    for (const invalid of [{ ...menu, run: null }, { ...menu, icon: "bad" }, { ...details, point: "sidebar-widget" }]) {
+    for (const invalid of [{ ...menu, items: null }, { ...menu, icon: "bad" }, { ...details, startsHidden: "yes" }, { ...details, point: "sidebar-widget" }]) {
       const rejected = createRegistry([{ source: "invalid", definition: { ...places, contributions: [invalid] } }]);
       assert.equal(rejected.plugins.length, 0);
     }
     assert.equal(checkIntegration({ point: "sidebar-widget", contractVersion: "1.4" }).ok, false);
   });
 
+  it("builds context-dependent actions and checked submenus only when opened", () => {
+    const registry = createRegistry([{ source: "places", definition: places }]);
+    const host = { openThread() {}, openPage() {}, reportError() {} };
+    const signal = new AbortController().signal;
+    const thread = { environmentId: "dev", threadId: "one" };
+    const scope = { thread, project: null, isServerThread: false };
+    const menu = registry.contributions("thread-menu")[0]!;
+    assert.deepEqual(menu.items({ scope, signal, host }), []);
+    const [action] = menu.items({ scope: { ...scope, isServerThread: true }, signal, host });
+    assert.equal(typeof action?.run, "function");
+    const group = registry.contributions("group-menu")[0]!;
+    const [submenu] = group.items({ scope: { groupId: "group", threads: [thread] }, signal, host });
+    assert.ok(submenu?.items);
+    assert.equal(submenu.items.length, 2);
+    for (const { run, ...label } of submenu.items) {
+      assert.equal(typeof run, "function");
+      assert.ok(validator("MenuItemLabel")(label));
+    }
+    assert.equal(validator("MenuItemLabel")({ title: "Bad", checked: "yes" }), false);
+    const details = { point: "thread-details-widget", id: "a", title: "A", startsHidden: true, mount() {} };
+    for (const contractVersion of ["1.3", "1.4"]) {
+      const definition = { ...places, contractVersion, contributions: [details] };
+      assert.equal(validator("PluginDeclaration")(declarationOf(definition)), contractVersion === "1.4");
+      assert.equal(createRegistry([{ source: "details", definition }]).plugins.length, contractVersion === "1.4" ? 1 : 0);
+    }
+  });
+
   it("can keep a sign-in context across message checks", () => {
     const session = new AbortController();
     const check = new AbortController();
-    const context: MessageCheckContext = { signInId: "generation", signInSignal: session.signal, signal: check.signal };
-    assert.ok(validator("SignInId")(context.signInId));
+    const context: MessageCheckContext = { signInSignal: session.signal, signal: check.signal };
+    assert.equal(context.signInSignal, session.signal);
+    assert.notEqual(context.signInSignal, new AbortController().signal);
     check.abort();
     assert.equal(context.signInSignal?.aborted, false);
     session.abort();

@@ -215,7 +215,7 @@ export const API_SCHEMA: unknown = {
       "maxLength": 500
     },
     "AccessName": {
-      "description": "Access an operation requires and a permission grant can cover, such as `thread.read` or `connection.call:issues`.",
+      "description": "An access name a package declares or an operation needs, such as `thread.read`, `agent.tools` or `connection.call:issues`.",
       "type": "string",
       "maxLength": 128,
       "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+(?::[a-z0-9][a-z0-9._-]*)?$"
@@ -4301,7 +4301,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "PluginDisclosure": {
-      "description": "API 1.6. Present on each catalogue, staged and installed plugin. Compare uses with the installed list to show new access on update.",
+      "description": "API 1.6. Present on each catalogue, staged and installed plugin. Show agent.tools as Gives agents tools. Compare uses with the installed list to show new access on update.",
       "type": "object",
       "properties": {
         "uses": {
@@ -4439,6 +4439,17 @@ export const API_SCHEMA: unknown = {
           "minLength": 1,
           "maxLength": 128
         },
+        "expectedRevision": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Revision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only write at this revision. Null requires an absent key. Omit for an unconditional write."
+        },
         "value": {
           "$ref": "#/$defs/JsonValue"
         }
@@ -4449,6 +4460,104 @@ export const API_SCHEMA: unknown = {
         "value"
       ],
       "additionalProperties": false
+    },
+    "StateReadResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "exists": {
+              "const": true
+            },
+            "revision": {
+              "$ref": "#/$defs/Revision"
+            },
+            "value": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "key",
+            "exists",
+            "revision",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "exists": {
+              "const": false
+            },
+            "revision": {
+              "type": "null"
+            },
+            "value": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "key",
+            "exists",
+            "revision",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "StateWriteResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "written": {
+              "const": true
+            },
+            "revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "key",
+            "written",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "written": {
+              "const": false
+            },
+            "current": {
+              "$ref": "#/$defs/StateReadResult"
+            }
+          },
+          "required": [
+            "written",
+            "current"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "ExportedTool": {
       "description": "Backend 1.6. The data of a JavaScript tool export without its run function.",
@@ -4970,7 +5079,10 @@ export const AGENT_SCHEMA: unknown = {
           "type": "object",
           "properties": {
             "owner": {
-              "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/DataOwner"
+              "enum": [
+                "thread",
+                "team"
+              ]
             },
             "origin": {
               "const": "person"

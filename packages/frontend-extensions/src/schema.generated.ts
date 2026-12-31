@@ -62,9 +62,6 @@ export interface SidebarPageScope {
   readonly location: PageLocation;
 }
 
-/** Opaque window-local generation for one sign-in. It conveys no authority. */
-export type SignInId = string;
-
 export interface MessageActionScope {
   readonly thread: ThreadRef;
   readonly message: {
@@ -213,6 +210,7 @@ export type SettingKey = string;
 export interface ViewContributionDeclaration {
   readonly point: "sidebar-widget" | "thread-details-widget" | "message-action" | "thread-header" | "composer-above";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
 }
@@ -220,6 +218,7 @@ export interface ViewContributionDeclaration {
 export interface RightPanelTabDeclaration {
   readonly point: "right-panel-tab";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   readonly icon?: SvgIcon;
@@ -229,18 +228,26 @@ export interface RightPanelTabDeclaration {
 export interface ComposerBelowDeclaration {
   readonly point: "composer-below";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   readonly side: "left" | "right";
 }
 
-/** A native menu item without its run function. */
+/** The display members of a menu entry. An entry also has either a run function or one level of items. */
+export interface MenuItemLabel {
+  readonly title: Title;
+  readonly icon?: SvgIcon;
+  readonly checked?: boolean;
+}
+
+/** A menu contribution without its items function. Its title names the switch in settings. */
 export interface MenuDeclaration {
   readonly point: MenuPoint;
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
-  readonly icon: SvgIcon;
 }
 
 /** A settings section contribution without its `mount` function. `manages` lists setting keys from `kiroshi.configuration.settings` that this section renders itself, hiding Kiroshi's generic controls while the section is mounted. */
@@ -260,6 +267,7 @@ export type SvgIcon = string;
 export interface SidebarPageDeclaration {
   readonly point: "sidebar-page";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   /** What opens the page in the sidebar's icon row. Required since 1.3, which added it. */
@@ -270,6 +278,7 @@ export interface SidebarPageDeclaration {
 export interface ComposerButtonDeclaration {
   readonly point: "composer-button" | "cite-button";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   readonly icon: SvgIcon;
@@ -295,6 +304,7 @@ export interface MessageCheckDeclaration {
 export interface TextFieldDeclaration {
   readonly point: "thread-field";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
@@ -311,6 +321,7 @@ export interface TextFieldDeclaration {
 export interface NumberFieldDeclaration {
   readonly point: "thread-field";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
@@ -327,6 +338,7 @@ export interface NumberFieldDeclaration {
 export interface BooleanFieldDeclaration {
   readonly point: "thread-field";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
@@ -343,6 +355,7 @@ export interface BooleanFieldDeclaration {
 export interface ChoiceFieldDeclaration {
   readonly point: "thread-field";
   readonly id: ContributionId;
+  readonly startsHidden?: boolean;
   readonly title: Title;
   readonly order?: Order;
   /** The field's icon in the sidebar's filter menu. Required since 1.3, which added it. */
@@ -444,22 +457,22 @@ export const REPORTED_MESSAGE_MAX_LENGTH = 200;
 /** The members a PluginDeclaration has. The schema allows no others. */
 export const PLUGIN_DECLARATION_MEMBERS = ["pluginId", "contractVersion", "contributions"] as const;
 /** The members a ViewContributionDeclaration has. The schema allows no others. */
-export const VIEW_CONTRIBUTION_MEMBERS = ["point", "id", "title", "order"] as const;
+export const VIEW_CONTRIBUTION_MEMBERS = ["point", "id", "startsHidden", "title", "order"] as const;
 /** The members a RightPanelTabDeclaration has. The schema allows no others. */
-export const RIGHT_PANEL_TAB_MEMBERS = ["point", "id", "title", "order", "icon", "letter"] as const;
+export const RIGHT_PANEL_TAB_MEMBERS = ["point", "id", "startsHidden", "title", "order", "icon", "letter"] as const;
 /** The members a ComposerBelowDeclaration has. The schema allows no others. */
-export const COMPOSER_BELOW_MEMBERS = ["point", "id", "title", "order", "side"] as const;
+export const COMPOSER_BELOW_MEMBERS = ["point", "id", "startsHidden", "title", "order", "side"] as const;
 /** The members a MenuDeclaration has. The schema allows no others. */
-export const MENU_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
+export const MENU_MEMBERS = ["point", "id", "startsHidden", "title", "order"] as const;
 /** The members a SidebarPageDeclaration has. The schema allows no others. */
-export const SIDEBAR_PAGE_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
+export const SIDEBAR_PAGE_MEMBERS = ["point", "id", "startsHidden", "title", "order", "icon"] as const;
 /** The members a SettingsSectionDeclaration has. The schema allows no others. */
 export const SETTINGS_SECTION_MEMBERS = ["point", "id", "title", "order", "manages"] as const;
 /** The members a ComposerButtonDeclaration has. The schema allows no others. */
-export const COMPOSER_BUTTON_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
+export const COMPOSER_BUTTON_MEMBERS = ["point", "id", "startsHidden", "title", "order", "icon"] as const;
 /** The members a MessageCheckDeclaration has. The schema allows no others. */
 export const MESSAGE_CHECK_MEMBERS = ["point", "id", "title", "order", "progress", "tone"] as const;
 /** The members a ChoiceFieldDeclaration has. The schema allows no others. */
-export const CHOICE_FIELD_MEMBERS = ["point", "id", "title", "order", "icon", "singular", "plural", "valueType", "capabilities", "choices"] as const;
+export const CHOICE_FIELD_MEMBERS = ["point", "id", "startsHidden", "title", "order", "icon", "singular", "plural", "valueType", "capabilities", "choices"] as const;
 /** The members a FieldChoice has. The schema allows no others. */
 export const FIELD_CHOICE_MEMBERS = ["value", "label"] as const;
