@@ -331,13 +331,20 @@ export interface SubscribePlugins {
   readonly topic: "plugins";
 }
 
+/** API 1.6. Subscribes to the changes of plugin data that the caller may read. Only a user session may subscribe. */
+export interface SubscribeData {
+  readonly type: "subscribe";
+  readonly subscriptionId: Identifier;
+  readonly topic: "data";
+}
+
 export interface Unsubscribe {
   readonly type: "unsubscribe";
   readonly subscriptionId: Identifier;
 }
 
 /** A message a caller sends on the event WebSocket. */
-export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | Unsubscribe;
+export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeData | Unsubscribe;
 
 export interface ServerWelcome {
   readonly type: "welcome";
@@ -391,7 +398,29 @@ export interface PluginsEvent {
   readonly change: PluginChange;
 }
 
-export type Event = ThreadEvent | AvailabilityEvent | ConfigurationEvent | PluginsEvent;
+/** API 1.6. A plugin's data of this thread was written. It carries no key and no value; whoever shows the data reads it again. */
+export interface ThreadDataEvent {
+  readonly topic: "data";
+  readonly pluginId: PluginId;
+  readonly owner: "thread";
+  readonly thread: T3CodeThreadRef;
+}
+
+/** API 1.6. A plugin's data of the team was written, with `state.write` for the team, `shared.write` or `shared.delete`. */
+export interface TeamDataEvent {
+  readonly topic: "data";
+  readonly pluginId: PluginId;
+  readonly owner: "team";
+}
+
+/** API 1.6. A plugin's data of the caller was written. Nobody else hears it. */
+export interface PersonDataEvent {
+  readonly topic: "data";
+  readonly pluginId: PluginId;
+  readonly owner: "person";
+}
+
+export type Event = ThreadEvent | AvailabilityEvent | ConfigurationEvent | PluginsEvent | ThreadDataEvent | TeamDataEvent | PersonDataEvent;
 
 /** One event. `seq` starts at 1 for each subscription and increases by one, so a gap cannot pass unnoticed. */
 export interface EventMessage {

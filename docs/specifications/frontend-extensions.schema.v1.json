@@ -74,6 +74,23 @@
       "required": ["environmentId", "threadId"],
       "additionalProperties": false
     },
+    "DataOf": {
+      "description": "Since 1.4. Whose plugin data to watch: that of one thread, of any thread when `thread` is absent, of the team or of the person.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "owner": { "const": "thread" }, "thread": { "$ref": "#/$defs/ThreadRef" } },
+          "required": ["owner"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "owner": { "enum": ["team", "person"] } },
+          "required": ["owner"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "ProjectRef": {
       "type": "object",
       "properties": {

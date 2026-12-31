@@ -12,6 +12,7 @@ import type {
   ComposerButtonDeclaration,
   ComposerButtonScope,
   ContractVersion,
+  DataOf,
   ExtensionPointId,
   FieldChoice,
   FieldEntry,
@@ -241,7 +242,17 @@ export interface SignInContext {
   readonly signInSignal?: AbortSignal;
 }
 
-export interface ContributionHost extends SignInContext {
+export interface DataSignal {
+  /**
+   * Since 1.4. Calls `listener` when this plugin's data of a thread, the team or the person may have
+   * changed: somebody wrote it, in any window, or an agent, a job or a trigger did, or the connection was
+   * away. It says nothing of what changed, so read again. Your own writes are heard too. Returns a function
+   * that stops it, and it stops by itself with this view or observation.
+   */
+  onDataChange?(of: DataOf, listener: () => void): () => void;
+}
+
+export interface ContributionHost extends SignInContext, DataSignal {
   readonly parts?: ViewParts;
   /**
    * Opens an http or https address where T3 Code opens a link that the person clicks. Call it only for
@@ -482,7 +493,7 @@ export interface FieldSink {
   fail(message: string): void;
 }
 
-export interface FieldContext extends SignInContext {
+export interface FieldContext extends SignInContext, DataSignal {
   readonly threads: readonly ThreadRef[];
   readonly sink: FieldSink;
   /** Aborted when the observation is disposed, fails or is suspended. */

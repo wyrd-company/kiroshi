@@ -37,6 +37,7 @@ export function createHostOperations({
   connectionExecutor = null,
   readSettings = null,
   setupChanged,
+  dataChanged = () => {},
   sharedUserName = () => null,
   identity,
   accountOf,
@@ -252,8 +253,9 @@ export function createHostOperations({
             return sanitizeError("invalid_input", "State value exceeds the maximum allowed size.", { reason: "malformed_request" });
           }
           const saves = (expectedRevision) => stateStore.write(scope, pluginId, input.key, JSON.parse(serialized), expectedRevision);
-          if (isOwned(callerContext?.backendContract)) return { result: saves(input.expectedRevision) };
-          saves();
+          const saved = saves(isOwned(callerContext?.backendContract) ? input.expectedRevision : undefined);
+          if (saved.written) dataChanged(pluginId, scope);
+          if (isOwned(callerContext?.backendContract)) return { result: saved };
           return { result: { key: input.key, written: true } };
         },
 
@@ -272,11 +274,13 @@ export function createHostOperations({
           }
           const { outcome, entry, current } = sharedStore.write(pluginId, { key, value, expectedRevision, userId });
           if (outcome === "full") return sanitizeError("invalid_input", "This plugin's shared data is full. Delete something first.", { reason: "malformed_request" });
+          if (outcome === "written") dataChanged(pluginId, { team: true });
           return { result: outcome === "written" ? { written: true, entry: sharedEntry(entry) } : { written: false, current: sharedEntry(current) } };
         },
 
         async "shared.delete"({ pluginId, input }) {
           const { outcome, current } = sharedStore.delete(pluginId, input);
+          if (outcome === "deleted") dataChanged(pluginId, { team: true });
           return { result: outcome === "deleted" ? { deleted: true } : { deleted: false, current: sharedEntry(current) } };
         },
 

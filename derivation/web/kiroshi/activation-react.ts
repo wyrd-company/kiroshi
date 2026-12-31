@@ -4,6 +4,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import { useMemo, useSyncExternalStore } from "react";
 import type {
   ActiveTarget,
+  DataOf,
   ExtensionPointId,
   HostNotification,
   InsertComposerTextOptions,
@@ -115,6 +116,9 @@ export function useContributionHostFactory(closeSidebar?: () => void) {
       },
       onSettingsChange(listener: (settings: SettingsSnapshot | null) => void): () => void {
         return controller.onPluginSettingsChange(pluginId, listener);
+      },
+      onDataChange(of: DataOf, listener: () => void): () => void {
+        return controller.onDataChange(pluginId, of, listener);
       },
       insertComposerText(text: string, options?: InsertComposerTextOptions): InsertComposerTextResult {
         return insertComposerText(composerRef?.current, text, options);

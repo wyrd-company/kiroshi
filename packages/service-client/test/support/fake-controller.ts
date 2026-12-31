@@ -399,7 +399,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
           configurations.set(message.subscriptionId, 0);
         } else if (message.topic === "plugins") {
           plugins.push({ subscriptionId: message.subscriptionId, owner: fake.state.owners.includes(caller.userId), seq: 0 });
-        } else {
+        } else if (message.topic === "availability") {
           availabilities.push(openAvailability(fake.state, message.subscriptionId, caller.enabled, caller.pairings));
         }
         return send(socket, { type: "subscribed", subscriptionId: message.subscriptionId });

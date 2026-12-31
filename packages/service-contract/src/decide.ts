@@ -29,6 +29,7 @@ import type {
   ResolvedTarget,
   SubscribeAvailability,
   SubscribeConfiguration,
+  SubscribeData,
   SubscribePlugins,
   SubscribeThread,
   Target,
@@ -193,17 +194,17 @@ export type SubscriptionDecision = { readonly outcome: "subscribed" } | { readon
 /**
  * Decides a subscription. Thread events come only through the caller's own pairing with the
  * server, from whichever of the Controller or the server's Agent holds it, and only while that
- * holder is ready. The `configuration` topic arrived with API 1.1 and `plugins` with 1.3, so a
+ * holder is ready. The `configuration` topic arrived with API 1.1, `plugins` with 1.3 and `data` with 1.6, so a
  * connection that declared an earlier version cannot name them.
  */
 export function decideSubscription(
   state: ControllerModel,
   caller: CallerModel,
-  request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins,
+  request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeData,
   options: { readonly apiVersion: string } = { apiVersion: API_VERSION },
 ): SubscriptionDecision {
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
-  const since = request.topic === "configuration" ? "1.1" : request.topic === "plugins" ? "1.3" : "1.0";
+  const since = request.topic === "configuration" ? "1.1" : request.topic === "plugins" ? "1.3" : request.topic === "data" ? "1.6" : "1.0";
   if (!acceptsVersion(options.apiVersion, since)) {
     return { outcome: "error", error: { code: "invalid_input", message: `The \`${request.topic}\` topic needs API ${since}.`, reason: "malformed_request" } };
   }

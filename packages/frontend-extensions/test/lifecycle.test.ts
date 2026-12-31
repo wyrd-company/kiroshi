@@ -879,6 +879,38 @@ describe("settings section writes", () => {
     assert.equal(capturedHost?.getSettings?.(), null, "getSettings returns null after suspension");
     assert.equal(unsubscribed, 1, "suspending unsubscribes settings listeners");
   });
+
+  it("lets a view hear of its data until it ends, and catches what the listener throws", () => {
+    const asked: unknown[] = [];
+    const heard = new Set<() => void>();
+    let reads = 0;
+    const { view, errors } = start(
+      ({ host }) => {
+        host.onDataChange?.({ owner: "team" }, () => {
+          reads += 1;
+          if (reads === 2) throw new Error("the view's own");
+        });
+      },
+      {
+        host: {
+          onDataChange: (of, listener) => {
+            asked.push(of);
+            heard.add(listener);
+            return () => heard.delete(listener);
+          },
+        },
+      },
+    );
+    assert.deepEqual(asked, [{ owner: "team" }]);
+    const [change] = heard;
+    change!();
+    change!();
+    assert.deepEqual([reads, errors.map(({ phase }) => phase)], [2, ["update"]]);
+    view.dispose();
+    assert.equal(heard.size, 0);
+    change!();
+    assert.equal(reads, 2);
+  });
 });
 
 describe("view parts", () => {

@@ -121,6 +121,7 @@ export function createExtensions({
     pairingPolicy,
     connectionExecutor,
     setupChanged: setup.refresh,
+    dataChanged: events.notifyDataChanged,
     readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(userId === undefined ? null : accounts.user(userId), baseRevision, pluginId),
     sharedUserName: accounts.sharedName,
     identity,
@@ -208,6 +209,7 @@ export function createExtensions({
     const userPairings = pairings.contractPairingsForUser(user.userId);
     return availability(model, enabled, userPairings);
   });
+  events.attachDataReader(({ userId }) => ({ enabled: dispatcher.getUserEnabled(userId), pairings: pairings.contractPairingsForUser(userId) }));
   events.attachConfigurationProvider((user) => {
     const { effective, session, personal } = configuration.get(user, configuration.latestBaseRevision());
     return { baseRevision: effective.baseRevision, latestBaseRevision: session.latestBaseRevision, personalRevision: personal.revision };

@@ -45,6 +45,14 @@ export interface ThreadRef {
   readonly threadId: T3CodeId;
 }
 
+/** Since 1.4. Whose plugin data to watch: that of one thread, of any thread when `thread` is absent, of the team or of the person. */
+export type DataOf = {
+  readonly owner: "thread";
+  readonly thread?: ThreadRef;
+} | {
+  readonly owner: "team" | "person";
+};
+
 export interface ProjectRef {
   readonly environmentId: T3CodeId;
   readonly projectId: T3CodeId;

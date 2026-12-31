@@ -2,7 +2,7 @@
 // observed it, for that server and, when the subscription names one, that thread. Each
 // subscription numbers its events from 1 without gaps, and ends with an error when its access
 // or its source is lost, so a subscriber never mistakes silence for an idle thread.
-import type { ApiError, EventMessage, EnvironmentId, Identifier, InterruptionReason, NamedTarget, PluginsEvent, SubscriptionEnded, ThreadEvent, ThreadId } from "./schema.generated.ts";
+import type { ApiError, EventMessage, EnvironmentId, Identifier, InterruptionReason, NamedTarget, PluginsEvent, SubscriptionEnded, ThreadEvent, ThreadId, ThreadRef } from "./schema.generated.ts";
 import type { ControllerModel, PairingModel } from "./model.ts";
 import { availability } from "./assignment.ts";
 
@@ -115,6 +115,37 @@ export function deliverPluginsEvent(subscriptions: readonly PluginsSubscription[
     if (forOwners && !subscription.owner) return subscription;
     const seq = subscription.seq + 1;
     messages.push({ type: "event", subscriptionId: subscription.subscriptionId, seq, event });
+    return { ...subscription, seq };
+  });
+  return { messages, subscriptions: next };
+}
+
+/** Whose data a plugin wrote, as the host resolved the owner that the plugin named. */
+export type DataScope = { readonly thread: ThreadRef } | { readonly team: true } | { readonly userId: Identifier };
+
+/** An open subscription to the changes of plugin data, with what decides which of them its caller may read. */
+export interface DataSubscription {
+  readonly subscriptionId: Identifier;
+  readonly userId: Identifier;
+  readonly enabled: readonly string[];
+  readonly pairings: readonly PairingModel[];
+  readonly seq: number;
+}
+
+/**
+ * Tells whoever may read the written data that it changed, and never what it is now. As for a call, that
+ * takes the plugin switched on, and a pairing with the thread's server for a thread's data. What belongs
+ * to a person reaches that person's windows alone.
+ */
+export function deliverDataEvent(subscriptions: readonly DataSubscription[], pluginId: string, scope: DataScope): { readonly messages: readonly EventMessage[]; readonly subscriptions: readonly DataSubscription[] } {
+  const event: EventMessage["event"] = { topic: "data", pluginId, ...("thread" in scope ? { owner: "thread", thread: scope.thread } : { owner: "team" in scope ? "team" : "person" }) };
+  const messages: EventMessage[] = [];
+  const next = subscriptions.map((subscription) => {
+    const { subscriptionId, userId, enabled, pairings } = subscription;
+    const reads = "thread" in scope ? pairings.some(({ environmentId }) => environmentId === scope.thread.environmentId) : "team" in scope || scope.userId === userId;
+    if (!reads || !enabled.includes(pluginId)) return subscription;
+    const seq = subscription.seq + 1;
+    messages.push({ type: "event", subscriptionId, seq, event });
     return { ...subscription, seq };
   });
   return { messages, subscriptions: next };

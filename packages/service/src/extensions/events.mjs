@@ -3,7 +3,7 @@
 // closed socket. The session is checked again when it ends: signing out or reaching its expiry
 // closes every socket it authenticated. Thread subscriptions observe the server through the
 // caller's own pairing, so a user receives events only from servers they paired.
-import { acceptsVersion, API_VERSION, decideSubscription, deliverPluginsEvent, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, decideSubscription, deliverDataEvent, deliverPluginsEvent, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { WebSocketServer } from "ws";
 
 import { allowedCaller } from "./api.mjs";
@@ -12,6 +12,8 @@ export const EVENTS_PATH = "/ws";
 /** Node.js clamps setTimeout delays above 2^31 - 1 ms (~24.85 days) to 1 ms. */
 export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const HELLO_MS = 10_000;
+/** Writes to the same data this close together are one change. */
+const DATA_CHANGE_MS = 50;
 const CONTROLLER = { kind: "controller" };
 
 /**
@@ -59,6 +61,9 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
   const availabilitySubs = new Set();
   const configurationSubs = new Set();
   const pluginsSubs = new Set();
+  const dataSubs = new Set();
+  const dataChanges = new Map();
+  let dataReader = null;
   const threadEventListeners = new Set();
   let availabilityProvider = null;
   let configurationProvider = null;
@@ -88,6 +93,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
       if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
       if (subscription.pluginsSub) pluginsSubs.delete(subscription.pluginsSub);
+      if (subscription.dataSub) dataSubs.delete(subscription.dataSub);
       subscription.abort.abort();
       send({ type: "subscription_ended", subscriptionId: id, ...(error ? { error } : {}) });
     };
@@ -205,7 +211,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     function onMessage(message) {
       if (message.type === "unsubscribe") return endSubscription(message.subscriptionId);
       if (subscriptions.has(message.subscriptionId)) return fail(socket, { code: "invalid_input", message: "That subscription ID is in use.", reason: "malformed_request" });
-      if (message.topic === "configuration" || message.topic === "plugins") {
+      if (message.topic === "configuration" || message.topic === "plugins" || message.topic === "data") {
         const model = agents?.getControllerModel?.(entry.user.userId) ?? {
           revision: 0,
           owners: [],
@@ -292,6 +298,19 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         pluginsSubs.add(sub.pluginsSub);
         return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       }
+      if (message.topic === "data") {
+        sub.dataSub = {
+          user: entry.user,
+          push(reader, pluginId, scope) {
+            const [outbound] = deliverDataEvent([{ subscriptionId: message.subscriptionId, userId: entry.user.userId, ...reader, seq: sub.seq }], pluginId, scope).messages;
+            if (outbound === undefined) return;
+            sub.seq = outbound.seq;
+            send(outbound);
+          },
+        };
+        dataSubs.add(sub.dataSub);
+        return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      }
       void subscribeThread(message);
     }
 
@@ -329,6 +348,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
         if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
         if (subscription.pluginsSub) pluginsSubs.delete(subscription.pluginsSub);
+        if (subscription.dataSub) dataSubs.delete(subscription.dataSub);
         subscription.abort.abort();
       }
       if (sessions.delete(socket)) log("events-close", { open: sessions.size });
@@ -365,6 +385,27 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       for (const sub of [...pluginsSubs]) {
         if (userId === undefined || sub.user.userId === userId || sub.user.owner) sub.push({ topic: "plugins", pluginId, change });
       }
+    },
+
+    /** Registers a callback returning what a user has switched on and paired, which decides whose data their windows hear of. */
+    attachDataReader(reader) {
+      dataReader = reader;
+    },
+
+    /** Tells the windows of everyone who may read it that a plugin's data changed. It starts no worker. */
+    notifyDataChanged(pluginId, scope) {
+      const key = JSON.stringify([pluginId, scope]);
+      if (dataChanges.has(key)) return;
+      const timer = setTimeout(() => {
+        dataChanges.delete(key);
+        const readers = new Map();
+        for (const sub of [...dataSubs]) {
+          const { userId } = sub.user;
+          if (!readers.has(userId)) readers.set(userId, dataReader(sub.user));
+          sub.push(readers.get(userId), pluginId, scope);
+        }
+      }, DATA_CHANGE_MS);
+      dataChanges.set(key, timer);
     },
 
     /** Notifies affected availability subscribers (or all when `userId` is omitted) whose visible active targets changed. */
@@ -429,6 +470,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     },
 
     close() {
+      for (const timer of dataChanges.values()) clearTimeout(timer);
       for (const socket of sessions.keys()) socket.terminate();
       for (const client of server.clients) client.terminate();
       return new Promise((done) => server.close(() => done()));

@@ -3,6 +3,8 @@ import { FIELD_TEXT_MAX_LENGTH, MOUNT_TIMEOUT_MS } from "./contract.ts";
 import type {
   ActiveTarget,
   ContributionState,
+  DataOf,
+  DataSignal,
   FailureCode,
   FieldContext,
   FieldChoice,
@@ -138,7 +140,7 @@ export function fieldFilterKey(value: FieldValue | undefined): string {
 
 // The field host
 
-export interface HostFieldOptions {
+export interface HostFieldOptions extends DataSignal {
   /** The rows the sidebar lists. */
   readonly threads: readonly ThreadRef[];
   /** Called with every change of values or choices, including clearing on failure, suspension and disposal. */
@@ -500,6 +502,7 @@ export function observerHost(
   const readTargets = typeof options.activeTargets === "function" ? options.activeTargets : undefined;
   const subscribeTargets = typeof options.onActiveTargetsChange === "function" ? options.onActiveTargetsChange : undefined;
   const readSettings = typeof options.getSettings === "function" ? options.getSettings : undefined;
+  const subscribeData = typeof options.onDataChange === "function" ? options.onDataChange : undefined;
   const subscribeSettings = typeof options.onSettingsChange === "function" ? options.onSettingsChange : undefined;
   return Object.freeze({
     signal: lifetime,
@@ -554,6 +557,11 @@ export function observerHost(
       ? {}
       : {
           onSettingsChange: (listener: (settings: SettingsSnapshot | null) => void) => listenWhile(lifetime, subscribeSettings, listener, raise),
+        }),
+    ...(subscribeData === undefined
+      ? {}
+      : {
+          onDataChange: (of: DataOf, listener: () => void) => listenWhile(lifetime, (heard) => subscribeData(of, heard), listener, raise),
         }),
   });
 }

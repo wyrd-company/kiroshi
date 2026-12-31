@@ -11,6 +11,7 @@ import {
   createSettingsSnapshot,
   EXTENSION_POINTS,
   type ActiveTarget,
+  type DataOf,
   type DefinitionEntry,
   type ExtensionPointId,
   type OperationCallOptions,
@@ -302,6 +303,8 @@ export interface LiveActivationController {
   pluginSettings(pluginId: string): SettingsSnapshot | null;
   /** Subscribes to live updates of one plugin's effective settings snapshot. */
   onPluginSettingsChange(pluginId: string, listener: (settings: SettingsSnapshot | null) => void): () => void;
+  /** Calls `listener` when this plugin's data of a thread, the team or the person may have changed. */
+  onDataChange(pluginId: string, of: DataOf, listener: () => void): () => void;
   /** Feeds a freshly loaded or saved `GET /api/configuration` payload into the cached per-plugin snapshots. */
   syncConfiguration(configuration: unknown): void;
   suspensionReason(pluginId: string): UnavailableReason | null;
@@ -449,6 +452,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   const pluginSettingsMap = new Map<string, SettingsSnapshot>();
   const pluginSettingsKeys = new Map<string, string>();
   const pluginSettingsListeners = new Map<string, Set<(settings: SettingsSnapshot | null) => void>>();
+  const dataListeners = new Set<{ readonly pluginId: string; readonly of: DataOf; readonly listener: () => void }>();
   let configurationLoaded = false;
   let lastConfigurationRevisions = { baseRevision: 0, personalRevision: 0 };
   let lastAppliedPersonalRevision = 0;
@@ -972,6 +976,16 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     updateServers();
   }
 
+  /** Tells the plugin's listeners whose data was written. One for a thread hears that thread, or every thread when it names none. */
+  function notifyData({ pluginId, owner, thread }: { readonly pluginId?: unknown; readonly owner?: unknown; readonly thread?: unknown }): void {
+    const written = thread as ThreadRef | undefined;
+    for (const entry of [...dataListeners]) {
+      if (entry.pluginId !== pluginId || entry.of.owner !== owner) continue;
+      const wanted = entry.of.owner === "thread" ? entry.of.thread : undefined;
+      if (!wanted || (wanted.environmentId === written?.environmentId && wanted.threadId === written.threadId)) entry.listener();
+    }
+  }
+
   function scheduleReconnect(expectedGen: number): void {
     if (closed || expectedGen !== authGeneration || !sessionToken || !state.config || reconnectTimer !== null) return;
     const delay = Math.min(reconnectMaxMs, reconnectBaseMs * Math.max(1, 2 ** reconnectAttempt));
@@ -1001,6 +1015,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     wsSubscriptionId = subId;
     const configurationSubId = `${subId}-configuration`;
     const pluginsSubId = `${subId}-plugins`;
+    const dataSubId = `${subId}-data`;
 
     socket.addEventListener("open", () => {
       if (ws !== socket || expectedGen !== authGeneration) return;
@@ -1021,6 +1036,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         socket.send(JSON.stringify({ type: "subscribe", subscriptionId: subId, topic: "availability" }));
         socket.send(JSON.stringify({ type: "subscribe", subscriptionId: configurationSubId, topic: "configuration" }));
         socket.send(JSON.stringify({ type: "subscribe", subscriptionId: pluginsSubId, topic: "plugins" }));
+        socket.send(JSON.stringify({ type: "subscribe", subscriptionId: dataSubId, topic: "data" }));
         return;
       }
       if (msg.type === "subscribed" && msg.subscriptionId === configurationSubId) {
@@ -1036,6 +1052,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         notifyServiceChange();
         return;
       }
+      if (msg.type === "subscribed" && msg.subscriptionId === dataSubId) {
+        // Anything can have been written before this subscription, also while the connection was away.
+        for (const { listener } of [...dataListeners]) listener();
+        return;
+      }
       if (msg.type === "subscribed" && msg.subscriptionId === subId) {
         emitState({ eventsConnected: true });
         // Reconcile any activation changes that occurred between the initial HTTP fetch and subscription ack.
@@ -1044,6 +1065,10 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       }
       if (msg.type === "event") {
         const event = msg.event as Record<string, unknown> | undefined;
+        if (event?.topic === "data") {
+          notifyData(event);
+          return;
+        }
         if (event?.topic === "availability") void refresh();
         if (event?.topic === "configuration" && (state.activePlugins.length > 0 || pluginSettingsListeners.size > 0 || configurationLoaded)) {
           void refreshConfiguration(expectedGen);
@@ -1666,6 +1691,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         bucket?.delete(listener);
         if (bucket && bucket.size === 0) pluginSettingsListeners.delete(pluginId);
       };
+    },
+
+    onDataChange(pluginId, of, listener) {
+      const entry = { pluginId, of: { ...of }, listener };
+      dataListeners.add(entry);
+      return () => dataListeners.delete(entry);
     },
 
     syncConfiguration(configuration) {

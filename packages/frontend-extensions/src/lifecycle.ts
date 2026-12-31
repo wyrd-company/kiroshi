@@ -3,6 +3,7 @@
 import { MOUNT_TIMEOUT_MS, REPORTED_MESSAGE_MAX_LENGTH } from "./contract.ts";
 import type {
   ActiveTarget,
+  DataOf,
   ContributionState,
   FailureCode,
   HostByPoint,
@@ -341,6 +342,11 @@ export function hostView<P extends ViewPointId>(
     if (typeof onSettingsChange === "function") {
       guarded.onSettingsChange = (listener: unknown) =>
         listenWhile<[SettingsSnapshot | null]>(current.controller.signal, (heard) => onSettingsChange.call(host, heard), listener, raise);
+    }
+    const onDataChange = host.onDataChange;
+    if (typeof onDataChange === "function") {
+      guarded.onDataChange = (of: unknown, listener: unknown) =>
+        listenWhile(current.controller.signal, (heard) => onDataChange.call(host, of as DataOf, heard), listener, raise);
     }
     const parts = options.createParts?.(current.element.ownerDocument, current.controller.signal) ?? options.host.parts;
     if (parts) Object.assign(guarded, { parts });

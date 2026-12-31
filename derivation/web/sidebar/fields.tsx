@@ -241,6 +241,7 @@ export function useObservedThreads({ registered, mounted: { current: mounted }, 
         onActiveTargetsChange: (listener) => activation.onActiveTargetsChange(registration.pluginId, listener),
         getSettings: () => activation.pluginSettings(registration.pluginId),
         onSettingsChange: (listener) => activation.onPluginSettingsChange(registration.pluginId, listener),
+        onDataChange: (of, listener) => activation.onDataChange(registration.pluginId, of, listener),
       });
       const initialSuspension = suspendedByPlugin[registration.pluginId]?.reason ?? null;
       if (initialSuspension !== null) host.suspend(initialSuspension);

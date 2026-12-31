@@ -1159,6 +1159,27 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "SubscribeData": {
+      "description": "API 1.6. Subscribes to the changes of plugin data that the caller may read. Only a user session may subscribe.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "subscribe"
+        },
+        "subscriptionId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "topic": {
+          "const": "data"
+        }
+      },
+      "required": [
+        "type",
+        "subscriptionId",
+        "topic"
+      ],
+      "additionalProperties": false
+    },
     "Unsubscribe": {
       "type": "object",
       "properties": {
@@ -1192,6 +1213,9 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/SubscribePlugins"
+        },
+        {
+          "$ref": "#/$defs/SubscribeData"
         },
         {
           "$ref": "#/$defs/Unsubscribe"
@@ -1360,6 +1384,73 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "ThreadDataEvent": {
+      "description": "API 1.6. A plugin's data of this thread was written. It carries no key and no value; whoever shows the data reads it again.",
+      "type": "object",
+      "properties": {
+        "topic": {
+          "const": "data"
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "owner": {
+          "const": "thread"
+        },
+        "thread": {
+          "$ref": "#/$defs/T3CodeThreadRef"
+        }
+      },
+      "required": [
+        "topic",
+        "pluginId",
+        "owner",
+        "thread"
+      ],
+      "additionalProperties": false
+    },
+    "TeamDataEvent": {
+      "description": "API 1.6. A plugin's data of the team was written, with `state.write` for the team, `shared.write` or `shared.delete`.",
+      "type": "object",
+      "properties": {
+        "topic": {
+          "const": "data"
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "owner": {
+          "const": "team"
+        }
+      },
+      "required": [
+        "topic",
+        "pluginId",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "PersonDataEvent": {
+      "description": "API 1.6. A plugin's data of the caller was written. Nobody else hears it.",
+      "type": "object",
+      "properties": {
+        "topic": {
+          "const": "data"
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "owner": {
+          "const": "person"
+        }
+      },
+      "required": [
+        "topic",
+        "pluginId",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
     "Event": {
       "oneOf": [
         {
@@ -1373,6 +1464,15 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/PluginsEvent"
+        },
+        {
+          "$ref": "#/$defs/ThreadDataEvent"
+        },
+        {
+          "$ref": "#/$defs/TeamDataEvent"
+        },
+        {
+          "$ref": "#/$defs/PersonDataEvent"
         }
       ]
     },

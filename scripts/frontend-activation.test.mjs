@@ -180,6 +180,56 @@ test("authenticated requests carry the session, end it on 401, and configuration
   assert.equal(activation.getState().status, "signed-out");
 });
 
+test("a listener hears of its own plugin's data, of the thread it names, and again after the connection was away", async (t) => {
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3780";
+  const storage = memoryStorage();
+  storage.setItem(kiroshiMemoryKey(origin), JSON.stringify({ session: "tok" }));
+  const wsFactory = fakeSocketFactory();
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: false };
+  const activation = createLiveActivation({
+    storage,
+    reconnectBaseMs: 1,
+    webSocket: wsFactory.open,
+    onDefinitionsChange: () => {},
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+      return jsonResponse(200, { revision: 1, user, plugins: [], suspended: [] });
+    },
+  });
+  t.after(() => activation.close());
+  await activation.start();
+
+  const thread = { environmentId: "env-a", threadId: "one" };
+  const heard = [];
+  const stop = activation.onDataChange("example.links", { owner: "thread", thread }, () => heard.push("this thread"));
+  activation.onDataChange("example.links", { owner: "thread" }, () => heard.push("any thread"));
+  activation.onDataChange("example.links", { owner: "team" }, () => heard.push("team"));
+  activation.onDataChange("example.other", { owner: "team" }, () => heard.push("other plugin"));
+  const listen = () => {
+    const socket = wsFactory.sockets.at(-1);
+    const message = (value) => socket.emit("message", { data: JSON.stringify(value) });
+    message({ type: "welcome", apiVersion: "1.6" });
+    const { subscriptionId } = socket.sent.find(({ topic }) => topic === "data");
+    message({ type: "subscribed", subscriptionId });
+    return { socket, changed: (event) => message({ type: "event", subscriptionId, seq: 1, event: { topic: "data", pluginId: "example.links", ...event } }) };
+  };
+  const { socket, changed } = listen();
+  assert.deepEqual(heard.splice(0), ["this thread", "any thread", "team", "other plugin"], "what was written before the window listened");
+  changed({ owner: "thread", thread });
+  changed({ owner: "thread", thread: { ...thread, threadId: "two" } });
+  changed({ owner: "team" });
+  changed({ owner: "person" });
+  assert.deepEqual(heard.splice(0), ["this thread", "any thread", "any thread", "team"]);
+
+  stop();
+  socket.close();
+  while (wsFactory.sockets.length < 2) await new Promise((done) => setTimeout(done, 5));
+  listen();
+  assert.deepEqual(heard, ["any thread", "team", "other plugin"]);
+});
+
 test("absent or non-JSON /kiroshi-config.json leaves registry empty and writes no storage", async (t) => {
   const { createLiveActivation } = await loadActivationHarness(t);
   const storage = memoryStorage();
