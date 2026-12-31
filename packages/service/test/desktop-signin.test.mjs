@@ -358,6 +358,40 @@ test("the session and a pending sign-in outlive the window, for their own Contro
   assert.deepEqual([window.state().status, window.state().lastError], ["signed-out", null]);
 });
 
+test("a stored session survives optional sign-in and a configuration without the flag, even after a failed or late read", async (t) => {
+  const service = await startController(t);
+  const desktop = installDesktop(t);
+  const first = await desktop.open(service);
+  await signIn(first);
+  first.close();
+  const { session } = desktop.kept(service);
+
+  // 0.6 uses false when nothing comes first. Older configurations can omit the flag altogether.
+  for (const signInRequired of [false, undefined]) {
+    const late = Promise.withResolvers();
+    let reads = 0;
+    const window = await desktop.open(service, {
+      async answer(url, send) {
+        if (!url.endsWith("/kiroshi-config.json")) return send();
+        reads += 1;
+        if (reads === 1) throw new TypeError("offline");
+        if (reads === 2) return late.promise;
+        return Response.json({ ...(await (await send()).json()), signInRequired });
+      },
+    });
+    assert.equal(window.state().unanswered, true);
+    assert.equal(desktop.kept(service).session, session);
+    const earlier = window.activation.readConfiguration();
+    await window.activation.readConfiguration();
+    late.resolve(new Response("", { status: 503 }));
+    await earlier;
+    assert.deepEqual([window.state().status, window.state().user?.name, window.state().unanswered], ["signed-in", ALICE.name, false]);
+    assert.equal(desktop.kept(service).session, session);
+    assert.equal(window.requests.filter(({ url }) => url.endsWith("/auth/session")).length, 1);
+    window.close();
+  }
+});
+
 test("a session that ends stops the plugins, says so and reads the signed configuration again", async (t) => {
   const service = await startController(t);
   const desktop = installDesktop(t);

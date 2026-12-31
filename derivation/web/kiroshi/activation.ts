@@ -63,7 +63,7 @@ export interface ServiceConfiguration {
   readonly origin: string;
   readonly apiUrl: string;
   readonly eventsUrl: string;
-  /** Present and true when the Controller has an identity provider. */
+  /** In 0.6 a provider could allow sign-in without requiring it. Earlier assets omit this flag. */
   readonly signInRequired?: boolean;
 }
 
@@ -485,7 +485,11 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
    * Controller: while that is away, a gateway before it can answer with an error or a page of its own. The Controller
    * answers with a JSON object, and gives a code with each failure of its own.
    */
-  async function send(url: URL | string, init: RequestInit, limited = true): Promise<{ readonly ok: boolean; readonly status: number; readonly type: string; readonly body: unknown }> {
+  async function send(
+    url: URL | string,
+    init: RequestInit,
+    { limited = true, allowMissingSession = false }: { limited?: boolean | undefined; allowMissingSession?: boolean } = {},
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly type: string; readonly body: unknown }> {
     const response = await doFetch!(url, limited ? { ...init, signal: AbortSignal.timeout(answerMs) } : init);
     const body: unknown = await response.json().catch((error: unknown) => {
       if (error instanceof SyntaxError) return null;
@@ -496,7 +500,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     const failure = (body as { readonly error?: { readonly code?: unknown } } | null)?.error;
     // The signed configuration is a file, and a folder without Kiroshi answers for it with a page.
     const own = status >= 500 ? typeof failure?.code === "string" : (typeof body === "object" && body !== null) || (url === configUrl && !type.includes("json"));
-    if (!own) throw new TypeError(`The Kiroshi Controller did not answer (HTTP ${status}).`);
+    // A Controller serving only the frontend has no session endpoint.
+    if (!own && !(allowMissingSession && status === 404 && type.startsWith("text/plain"))) throw new TypeError(`The Kiroshi Controller did not answer (HTTP ${status}).`);
     return { ok, status, type, body };
   }
 
@@ -755,8 +760,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       // Unreadable storage counts as empty.
     }
     // Publish the next step before clearing an outage. The session check may take seconds.
-    emitState({ config, outdated: false, status: config.signInRequired && memory.session ? "checking-session" : "signed-out" });
-    if (!config.signInRequired && (memory.session || memory.signIn)) remember({ session: undefined, signIn: undefined });
+    emitState({ config, outdated: false, status: memory.session ? "checking-session" : "signed-out" });
+    // A stored session may still be valid when sign-in is optional or the Controller predates the flag.
+    if (config.signInRequired === undefined && memory.signIn) remember({ signIn: undefined });
   }
 
   function remember(change: ControllerMemory): void {
@@ -1248,11 +1254,23 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       response = await send(new URL("auth/session", config.apiUrl), {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
-      });
+      }, { allowMissingSession: allowNetworkRetry && config.signInRequired === undefined });
     } catch {
       response = null;
     }
     if (closed || expectedGen !== authGeneration) return false;
+    if (allowNetworkRetry && state.config.signInRequired === undefined) {
+      // Without a provider the browser can also reject the cross-origin request before we see the 404.
+      // In that case leave the window usable but keep the session for the next startup.
+      if (response === null) {
+        emitState({ status: "signed-out" });
+        return false;
+      }
+      if (response.status === 404 && response.type.startsWith("text/plain")) {
+        transitionSignedOut();
+        return false;
+      }
+    }
     // Only the Controller's own refusal ends a session. A proxy's error while it restarts does not.
     if (response === null || (!response.ok && response.status !== 401)) {
       if (!allowNetworkRetry) {
@@ -1399,7 +1417,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
         headers: { Authorization: `Bearer ${token}`, ...(apiVersion && { [KIROSHI_API_VERSION_HEADER]: apiVersion }), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         ...(redirect === undefined ? {} : { redirect }),
-      }, limited);
+      }, { limited });
     } catch (error) {
       if (token === sessionToken) {
         // A person has waited long enough by now. Otherwise the activation request fails the same way, and

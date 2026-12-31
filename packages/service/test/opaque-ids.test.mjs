@@ -9,6 +9,7 @@ import { after, before, describe, test } from "node:test";
 
 import { AGENT_PROTOCOL_VERSION, API_VERSION, API_VERSION_HEADER, checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
+import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { APP, openEvents, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { loadFrontendRuntime, memoryStorage } from "./support/frontend-runtime.mjs";
@@ -85,16 +86,20 @@ function theWholeWay(name, environmentId, serverUrl, threads) {
       await waitFor(async () => (await controller.v1("assignment", { session })).body.targets.every(({ plugins }) => plugins.some(({ status }) => status === "active")), { label: "the plugin on both targets" });
 
       const { createLiveActivation, kiroshiMemoryKey } = await loadFrontendRuntime(scratch);
+      const watch = await openWatch(controller.origin);
+      const asset = await fetchAsset(controller.origin, "/kiroshi-config.json", watch.identity);
+      watch.stream.destroy();
       const storage = memoryStorage();
       storage.setItem(kiroshiMemoryKey(controller.origin), JSON.stringify({ session }));
       activation = createLiveActivation({
         storage,
         async fetch(url, init) {
-          if (url === "/kiroshi-config.json") return Response.json({ kind: "kiroshi-service-configuration", version: 1, origin: controller.origin, apiUrl: `${controller.origin}/api/`, eventsUrl: `${controller.origin.replace("http:", "ws:")}/ws` });
+          if (url === "/kiroshi-config.json") return new Response(asset.body, { status: asset.status, headers: { "Content-Type": asset.type } });
           return fetch(url, { ...init, headers: { Origin: APP, ...init?.headers } });
         },
       });
       await activation.start();
+      assert.equal(activation.getState().status, "signed-in");
     });
 
     after(async () => {

@@ -77,7 +77,7 @@ const serviceConfig = (origin) => ({
   eventsUrl: `${origin.replace(/^http/u, "ws")}/ws`,
 });
 
-test("a Controller without an identity provider forgets stored and pending sessions without calling auth", async (t) => {
+test("a Controller without a session endpoint releases the window and drops the stored session or pending attempt", async (t) => {
   const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
   const origin = "http://127.0.0.1:3780";
   const key = kiroshiMemoryKey(origin);
@@ -98,9 +98,28 @@ test("a Controller without an identity provider forgets stored and pending sessi
     await activation.start();
     assert.equal(activation.getState().status, "signed-out");
     assert.equal(activation.getState().pendingSignIn, null);
-    assert.deepEqual(requests, []);
+    assert.deepEqual(requests, kept.session ? [`${origin}/api/auth/session`] : []);
     assert.deepEqual(JSON.parse(storage.getItem(key)), { account: "alice" });
   }
+});
+
+test("a failed session request without a sign-in flag neither locks the window nor erases a possible older session", async (t) => {
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3780";
+  const storage = memoryStorage();
+  const key = kiroshiMemoryKey(origin);
+  storage.setItem(key, JSON.stringify({ session: "stored" }));
+  const activation = createLiveActivation({
+    storage,
+    fetch: async (input) => {
+      if (String(input).endsWith("/kiroshi-config.json")) return jsonResponse(200, { ...serviceConfig(origin), signInRequired: undefined });
+      throw new TypeError("Failed to fetch");
+    },
+  });
+  t.after(() => activation.close());
+  await activation.start();
+  assert.equal(activation.getState().status, "signed-out");
+  assert.equal(JSON.parse(storage.getItem(key)).session, "stored");
 });
 
 test("authenticated requests carry the session, end it on 401, and configuration events reach listeners", async (t) => {
