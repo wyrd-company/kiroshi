@@ -261,7 +261,7 @@
           "description": "Backend contract 1.4. The operation that answers what is left to do on a target's host, as a `CheckAnswer` of the service API. It is one of `operations`, with no access and no thread, and no job or trigger names it. The Controller alone runs it, with `{}`."
         },
         "sharedReads": {
-          "description": "Backend contract 1.6. Operations that only read, and answer everyone who may call them the same. Kiroshi runs each without a person and answers everybody who asks the same at the same time from one run.",
+          "description": "Backend contract 1.6. Operations that only read, and answer everyone who may call them the same. For calls from people's windows Kiroshi runs each without a person, refuses it every host operation that can do more than read, and answers everybody who asks the same at the same time from one run.",
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/QualifiedOperationName" }

@@ -244,7 +244,11 @@ Every open window reads at the same moment. Your plugin runs four calls at once 
 }
 ```
 
-Kiroshi then runs `list` once for everybody who asks for the same thread with the same input at the same time. It still checks each person. The run belongs to no person, so it cannot read data of `"owner": "person"`, and `config.read` gives it the team's settings. An operation that writes, or answers each person differently, does not belong in the list.
+Kiroshi then runs `list` once for everybody who asks for the same thread with the same input at the same time. It still checks each person. Calls by agents, triggers, jobs and other plugins run on their own as before.
+
+- **Such a run only reads.** It can use `config.read` for the team's settings, `state.read` with the owner `thread` or `team`, `shared.list`, `shared.read` and `thread.read`. Kiroshi refuses everything else as `denied`, also `connection.call` and `plugin.invoke`, because it cannot tell whether they only read.
+- **It has no person.** An operation that answers each person differently does not belong in the list.
+- **Nobody gets an answer older than their question,** as long as you read through Kiroshi. What your code reads by itself, such as a file, can be as old as the start of the run.
 
 ### Read a thread and act in it
 

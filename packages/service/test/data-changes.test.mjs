@@ -28,8 +28,8 @@ describe("a plugin's data that several windows show", () => {
 
   /** The operations that the plugin's workers ran, one for each worker. */
   const runs = () => readFileSync(starts, "utf8").trim().split("\n");
-  const call = async (name, operation, input = {}, { thread, headers } = {}) =>
-    (await controller.v1("calls", { method: "POST", session: people[name], headers, body: { callId: `call-${(calls += 1)}`, operation: `${PLUGIN}/v1/${operation}`, target: { kind: "controller" }, input, ...(thread && { thread }) } })).body;
+  const call = async (name, operation, input = {}, { thread, headers, deadlineMs } = {}) =>
+    (await controller.v1("calls", { method: "POST", session: people[name], headers, body: { callId: `call-${(calls += 1)}`, operation: `${PLUGIN}/v1/${operation}`, target: { kind: "controller" }, input, ...(thread && { thread }), ...(deadlineMs && { deadlineMs }) } })).body;
   const save = (name, input, thread) => call(name, "save", input, { thread });
   const asAgent = (input, thread = THREAD) =>
     controller.extensions.dispatcher.invokeForThread({ origin: "agent", thread, operation: `${PLUGIN}/v1/save`, target: { kind: "controller" }, input });
@@ -49,7 +49,7 @@ describe("a plugin's data that several windows show", () => {
     provider = await startOidcProvider();
     servers.add(SERVER, THREAD.environmentId);
     controller = await startController({ scratch, provider, connector: servers.connector, jobOptions: { tickIntervalMs: 0 } });
-    for (const [name, sub] of [["Ana", "owner-1"], ["Ben", "member-1"], ["Cara", "member-2"]]) {
+    for (const [name, sub] of [["Ana", "owner-1"], ["Ben", "member-1"], ["Cara", "member-2"], ["Dan", "member-3"]]) {
       provider.setUser({ sub, name, email: `${name}@example.com` });
       people[name] = (await signIn(controller, provider)).done.body.session;
     }
@@ -66,8 +66,8 @@ describe("a plugin's data that several windows show", () => {
         kiroshi: {
           pluginId: PLUGIN,
           hostApi: "^1.0.0",
-          uses: ["state.read", "state.write", "shared.read", "shared.write"],
-          backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.6", operations: ["save", "list", "list-alone", "mine"].map(operation), sharedReads: [`${PLUGIN}/v1/list`, `${PLUGIN}/v1/mine`] },
+          uses: ["state.read", "state.write", "shared.read", "shared.write", "setup.changed", "thread.command", "connection.call:issues", "plugin.invoke"],
+          backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.6", operations: ["save", "list", "look"].map(operation), sharedReads: [`${PLUGIN}/v1/list`, `${PLUGIN}/v1/look`] },
         },
       },
       {
@@ -77,7 +77,7 @@ let steps;
 export const invoke = ({ operation, input }) => {
   const name = operation.split("/").at(-1);
   appendFileSync(${JSON.stringify(starts)}, name + "\\n");
-  steps = name === "save" ? [...input.steps] : [["state.read", { owner: name === "mine" ? "person" : input.owner ?? "thread", key: "links" }]];
+  steps = name === "list" ? [["state.read", { owner: "thread", key: "links" }]] : [...input.steps];
   return next();
 };
 const next = () => { const [operation, input] = steps.shift(); return [1, { operation, input }]; };
@@ -87,7 +87,7 @@ export const resume = (outcome) => steps.length ? next() : [0, outcome];
     ));
     await applyOwnerChange(controller, people.Ana, { kind: "policy.put", policy: "links", plugins: [PLUGIN] });
     await applyOwnerChange(controller, people.Ana, { kind: "binding.create", policy: "links", selector: { kind: "controller" } });
-    for (const session of Object.values(people)) await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
+    for (const name of ["Ana", "Ben", "Cara"]) await setPersonalPluginEnabled(controller, people[name], { [PLUGIN]: true });
   });
 
   after(async () => {
@@ -139,6 +139,35 @@ export const resume = (outcome) => steps.length ? next() : [0, outcome];
     assert.equal(cara.heard().length, 2, "someone who switched the plugin off");
   });
 
+  test("a write asks nothing about people it cannot concern, and stores nothing for anybody", async () => {
+    const { accounts, configuration } = controller.extensions;
+    const idOf = (name) => accounts.people().find(({ user }) => user.name === name).user.userId;
+    const asked = new Set();
+    const { get, isEnabledFor } = configuration;
+    configuration.get = (user, ...rest) => (asked.add(user.userId), get(user, ...rest));
+    configuration.isEnabledFor = (userId) => (asked.add(userId), isEnabledFor(userId));
+    try {
+      const [ben, dan] = [await open("Ben"), await open("Dan")];
+      await open("Cara");
+      asked.clear();
+      await save("Ben", write("person", 2));
+      assert.ok(await ben.next(({ type }) => type === "event"));
+      assert.deepEqual([...asked], [idOf("Ben")]);
+
+      const stored = () => readFileSync(join(controller.state, "controller", "configuration.json"), "utf8");
+      const before = stored();
+      await asAgent(write("thread", ["for two"]));
+      assert.ok(await ben.next(({ type, seq }) => type === "event" && seq === 2));
+      assert.equal(asked.has(idOf("Cara")) || asked.has(idOf("Dan")), false, "people who cannot open the thread");
+      await save("Ben", write("team", 3));
+      assert.ok(await ben.next(({ type, seq }) => type === "event" && seq === 3));
+      assert.deepEqual(dan.heard(), [], "someone who never turned the plugin on");
+      assert.ok(stored() === before, "asking whether the plugin is on changed what is stored");
+    } finally {
+      Object.assign(configuration, { get, isEnabledFor });
+    }
+  });
+
   test("the topic belongs to API 1.6", async () => {
     const socket = await openEvents(controller);
     windows.push(socket);
@@ -174,8 +203,36 @@ export const resume = (outcome) => steps.length ? next() : [0, outcome];
     await first;
   });
 
-  test("a shared read has no person, checks each caller, and ends for one caller alone", async () => {
-    assert.equal((await call("Ben", "mine")).result.error.code, "denied", "a person's data in a shared read");
+  test("a caller with little time ends its own call alone", async () => {
+    const options = { thread: THREAD };
+    const [ana, ben] = await Promise.all([call("Ana", "list", {}, { ...options, deadlineMs: 5 }), call("Ben", "list", {}, { ...options, deadlineMs: 10_000 })]);
+    assert.equal(ana.error.code, "timeout");
+    assert.deepEqual(ben.result?.result.value, ["later"], JSON.stringify(ben));
+  });
+
+  test("a shared read only reads what Kiroshi keeps for the thread and the team", async () => {
+    const look = async (operation, input) => (await call("Ben", "look", { steps: [[operation, input]] }, { thread: THREAD })).result;
+    for (const [operation, input] of [
+      ["state.write", { owner: "team", key: "looked", value: true }],
+      ["shared.write", { key: "looked", value: true, expectedRevision: null }],
+      ["shared.delete", { key: "board", expectedRevision: 1 }],
+      ["setup.changed", {}],
+      ["thread.command", { command: "send" }],
+      ["connection.call", { connection: "issues", action: "list" }],
+      ["plugin.invoke", { operation: `${PLUGIN}/v1/save`, target: { kind: "controller" }, input: write("team", "looked") }],
+      ["state.read", { owner: "person", key: "links" }],
+    ]) {
+      const answer = await look(operation, input);
+      assert.ok(answer, `${operation} ended the call`);
+      const { error } = answer;
+      assert.deepEqual(error, { code: "denied", reason: "grant_missing", message: `\`${PLUGIN}/v1/look\` is a shared read, so it cannot use \`${operation}\`${operation === "state.read" ? " for a person" : ""}.` }, operation);
+    }
+    assert.equal((await look("state.read", { owner: "team", key: "looked" })).result.exists, false);
+    assert.equal((await look("shared.read", { key: "looked" })).result.entry, null);
+    assert.equal((await look("shared.read", { key: "board" })).result.entry.value, 1);
+  });
+
+  test("a shared read checks each caller, and ends for one caller alone", async () => {
     assert.equal((await call("Cara", "list", {}, { thread: THREAD })).error.reason, "plugin_disabled");
     const [ana, ben] = [call("Ana", "list", {}, { thread: THREAD }), call("Ben", "list", {}, { thread: THREAD })];
     await waitFor(() => controller.extensions.controllerWorkerHost.activeCount() > 0);

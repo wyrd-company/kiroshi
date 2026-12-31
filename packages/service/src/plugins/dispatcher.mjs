@@ -40,6 +40,9 @@ import { cancelledError, interruptedError, timeoutError } from "../runtime/error
 const DEFAULT_DEADLINE_MS = 30_000;
 const MAX_DEADLINE_MS = 3_600_000;
 
+/** What a shared read can ask for: what Kiroshi keeps for the thread and the team. Everything else writes, acts or can. */
+const SHARED_READ_OPERATIONS = new Set(["config.read", "state.read", "shared.list", "shared.read", "thread.read"]);
+
 const ORIGINS = { agent: "agent", job: "job", trigger: "trigger" };
 
 function validateSchema(schema, value) {
@@ -138,8 +141,8 @@ export function createOperationDispatcher({
 
   /**
    * Answers everybody who asks the same from one run at a time. A caller joins a run that has not read
-   * anything yet. A later one can know of a write that this run missed, so it waits for the next run and
-   * never gets an older answer. However many ask at once, two runs at most answer them.
+   * anything through Kiroshi yet. A later one can know of a write that this run missed, so it waits for the
+   * next run and never gets an older answer of what Kiroshi keeps. However many ask at once, two runs at most answer them.
    */
   const sharedRead = (asked, run) => {
     const start = () => {
@@ -232,7 +235,9 @@ export function createOperationDispatcher({
     recordId = undefined,
     onAccepted = null,
     onInvocationStarted = null,
-    onHostOperation = null,
+    // A person's own call may be answered by a shared read, whose run gets `onSharedRead`.
+    mayShare = false,
+    onSharedRead = null,
   }) {
     const callerModel = buildCallerModel(caller);
     const now = clock();
@@ -472,7 +477,7 @@ export function createOperationDispatcher({
       const recheckAccess = async (stage, details) => {
         const baseCheck = recheckInvocationAuthority();
         if (!baseCheck.ok) return baseCheck;
-        if (stage === "host_operation") onHostOperation?.();
+        if (stage === "host_operation") onSharedRead?.();
         if (stage === "host_operation" && !declaresHostOperation(details.operation, details.input, manifest.uses)) {
           return { ok: false, reason: "access_revoked" };
         }
@@ -516,11 +521,18 @@ export function createOperationDispatcher({
           }),
       });
 
+      /** Why this invocation cannot ask for a host operation, as the outcome of the request, or null. */
+      const refusedHostOp = (name, input) => {
+        const check = validateHostOperationRequest(name, input, manifest.backend.backendContract);
+        if (!check.ok) return { error: { code: "invalid_input", reason: "malformed_request", message: check.message } };
+        const isPersonal = name === "state.read" && input.owner === "person";
+        if (!onSharedRead || (SHARED_READ_OPERATIONS.has(name) && !isPersonal)) return null;
+        return { error: { code: "denied", reason: "grant_missing", message: `\`${operation.name}\` is a shared read, so it cannot use \`${name}\`${isPersonal ? " for a person" : ""}.` } };
+      };
+
       const handleHostOpOnController = async ({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) => {
-        const reqCheck = validateHostOperationRequest(hostOpName, hostInput, manifest.backend.backendContract);
-        if (!reqCheck.ok) {
-          return { error: { code: "invalid_input", reason: "malformed_request", message: reqCheck.message } };
-        }
+        const refused = refusedHostOp(hostOpName, hostInput);
+        if (refused) return refused;
         const handler = controllerHostHandlers[hostOpName];
         if (typeof handler !== "function") {
           return { error: { code: "denied", reason: "grant_missing", message: `Host operation \`${hostOpName}\` is not available.` } };
@@ -552,17 +564,16 @@ export function createOperationDispatcher({
             progress: "not_started",
           };
         }
-        // The caller was checked like any other. The run has no person, so it can read nothing of one.
-        if (isPersons && manifest.backend.sharedReads?.includes(operation.name)) {
-          const { deadlineMs, input } = request;
+        // The caller was checked like any other and keeps its own deadline. The run has the ordinary one and no person.
+        if (mayShare && manifest.backend.sharedReads?.includes(operation.name)) {
+          const { input } = request;
           const answer = await Promise.race([
-            sharedRead(JSON.stringify([plugin, operation.name, target, verifiedThread, input]), (onHostOperation) => executeAuthorized({
+            sharedRead(JSON.stringify([plugin, operation.name, target, verifiedThread, input]), (onSharedRead) => executeAuthorized({
               caller: verifiedThread ? { kind: "trigger", thread: verifiedThread } : { kind: "job" },
-              rawRequest: { callId: `shared-${randomUUID()}`, operation: operation.name, target: targetNamed, input, ...(deadlineMs !== undefined && { deadlineMs }) },
+              rawRequest: { callId: `shared-${randomUUID()}`, operation: operation.name, target: targetNamed, input },
               apiVersion,
               admitInLedger: false,
-              parentBegun: { origin: () => null },
-              onHostOperation,
+              onSharedRead,
             })),
             once(abortController.signal, "abort").then(() => null),
           ]);
@@ -611,8 +622,8 @@ export function createOperationDispatcher({
           deadlineAt,
           recheckAccess,
           authorizeAgentHostOp: ({ operation: hostOpName, input: hostInput }) => {
-            const check = validateHostOperationRequest(hostOpName, hostInput, manifest.backend.backendContract);
-            if (!check.ok) return { perform: false, outcome: { error: { code: "invalid_input", reason: "malformed_request", message: check.message } } };
+            const refused = refusedHostOp(hostOpName, hostInput);
+            if (refused) return { perform: false, outcome: refused };
             return hostOperations.authorizeForAgent({
               operation: hostOpName,
               input: hostInput,
@@ -657,7 +668,7 @@ export function createOperationDispatcher({
       // Whose call it is, once that is settled, and apart from it who began it.
       let about = { userId: caller.userId };
       const onInvocationStarted = (_invocationId, called, thread) => (about = { ...called, ...thread });
-      const outcome = await executeAuthorized({ caller, rawRequest: request, apiVersion, admitInLedger: true, signal, onInvocationStarted });
+      const outcome = await executeAuthorized({ caller, rawRequest: request, apiVersion, admitInLedger: true, mayShare: true, signal, onInvocationStarted });
       log("operation-dispatched", {
         callerKind: caller.kind ?? "user",
         ...about,

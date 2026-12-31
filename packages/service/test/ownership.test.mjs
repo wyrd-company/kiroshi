@@ -107,7 +107,7 @@ describe("a thread that two people and an agent work in", () => {
     provider = await startOidcProvider();
     servers.add(SERVER, THREAD.environmentId);
     servers.addThread(SERVER, THREAD.threadId, { title: "Release notes" });
-    controller = await startController({ scratch, provider, connector: servers.connector, jobOptions: { tickIntervalMs: 0 } });
+    controller = await startController({ scratch, provider, connector: servers.connector, connectionExecutor: async () => ({ issues: 3 }), jobOptions: { tickIntervalMs: 0 } });
     for (const [name, sub] of [["Ana", "owner-1"], ["Ben", "member-1"]]) {
       provider.setUser({ sub, name, email: `${name}@example.com` });
       people[name] = (await signIn(controller, provider)).done.body.session;
@@ -161,6 +161,21 @@ describe("a thread that two people and an agent work in", () => {
       const runs = dispatched().slice(before);
       assert.ok(runs.length >= 1 && runs.length <= 2, `${runs.length} runs`);
       for (const { caller, thread } of runs) assert.deepEqual([caller, thread], [{ owner: "thread", origin: "trigger" }, THREAD]);
+    });
+
+    test("only a person's own call is shared: a plugin on a server cannot use one to reach a connection for the Controller alone, and a job keeps its person", async () => {
+      const registered = await controller.api("connections", { method: "POST", session: people.Ana, body: { name: "issues", url: "https://tracker.example.com/api", allowedActions: ["list"], controllerOnly: true } });
+      assert.equal(registered.status, 201, JSON.stringify(registered.body));
+      const look = { operation: "plugin.invoke", input: { operation: `${PLUGIN}/v1/look`, target: PLACES["the Controller"], input: { steps: [{ operation: "connection.call", input: { connection: "issues", action: "list" } }] } } };
+      const through = async (target) => (await asPerson("Ben", [look], { target, thread: THREAD }))[0].result.outcomes[0];
+      assert.match((await through(PLACES["the server's Agent"])).error?.message ?? "it was served", /only calls that run on the Controller/u);
+      assert.deepEqual((await through(PLACES["the Controller"])).result, { issues: 3 });
+
+      await asPerson("Ben", [write("person", "width", 320)]);
+      const { userId } = controller.extensions.accounts.people().find(({ user }) => user.name === "Ben").user;
+      let accepted = 0;
+      const job = await controller.extensions.dispatcher.invokeJob({ userId, operation: `${PLUGIN}/v1/look`, target: PLACES["the Controller"], thread: THREAD, input: { steps: [read("person", "width")] }, onAccepted: () => (accepted += 1) });
+      assert.deepEqual([values(answersOf(job)), accepted], [[320], 1]);
     });
 
     test("everyone in a thread has the same data, and another thread has its own", async () => {
