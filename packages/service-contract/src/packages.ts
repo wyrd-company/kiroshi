@@ -141,6 +141,8 @@ export interface BackendEntryPoint {
   readonly triggers?: readonly ManifestTrigger[];
   /** The operation that answers what is left to do on a target's host. The Controller alone runs it. */
   readonly check?: QualifiedOperationName;
+  /** Operations that only read and answer everyone the same, so one run can answer many callers. */
+  readonly sharedReads?: readonly QualifiedOperationName[];
 }
 
 export interface ParsedPluginManifest {
@@ -535,7 +537,7 @@ export function validatePluginManifest(
     if (!isRecord(k.backend)) {
       issues.push({ field: "kiroshi.backend", message: "`kiroshi.backend` must be an object." });
     } else {
-      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs", "triggers", "check"]);
+      const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs", "triggers", "check", "sharedReads"]);
       for (const key of Object.keys(k.backend)) {
         if (!allowedBackendKeys.has(key)) issues.push({ field: `kiroshi.backend.${key}`, message: `Unknown backend field \`${key}\`.` });
       }
@@ -791,6 +793,16 @@ export function validatePluginManifest(
         }
       }
 
+      const { sharedReads } = k.backend;
+      if (sharedReads !== undefined) {
+        if (!Array.isArray(sharedReads) || new Set(sharedReads).size !== sharedReads.length || !sharedReads.every((name) => operations.some((operation) => operation.name === name))) {
+          issues.push({ field: "kiroshi.backend.sharedReads", message: "`kiroshi.backend.sharedReads` must list declared operations of this plugin, each once." });
+        }
+        if (backendContract && !acceptsVersion(backendContract, OWNED_CONTRACT_VERSION)) {
+          issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.backend.sharedReads\` needs \`backendContract\` ${OWNED_CONTRACT_VERSION} or a later minor version.` });
+        }
+      }
+
       if (runtime && modulePath && backendContract) {
         backend = {
           runtime,
@@ -801,6 +813,7 @@ export function validatePluginManifest(
           ...(jobs.length > 0 ? { jobs } : {}),
           ...(triggers.length > 0 ? { triggers } : {}),
           ...(check !== undefined ? { check } : {}),
+          ...(sharedReads !== undefined ? { sharedReads: sharedReads as readonly QualifiedOperationName[] } : {}),
         };
       }
     }

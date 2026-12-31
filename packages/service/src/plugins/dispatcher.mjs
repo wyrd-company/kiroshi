@@ -12,6 +12,7 @@
 // remote work on revocation/withdrawal/disconnect/server-loss, and keeps credentials and raw
 // errors strictly inside the service.
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 
 import {
   admitCall,
@@ -131,6 +132,26 @@ export function createOperationDispatcher({
       pairings: userPairings,
       ...(caller.thread ? { thread: caller.thread } : {}),
     };
+  };
+
+  const sharedReads = new Map(); // what is asked -> { running, next }
+
+  /**
+   * Answers everybody who asks the same from one run at a time. A run that has started may have read
+   * before a write that its caller knows of, so a later caller waits for the next run and never gets an
+   * older answer. However many ask at once, two runs answer them.
+   */
+  const sharedRead = (asked, run) => {
+    const start = () => {
+      const entry = {};
+      sharedReads.set(asked, entry);
+      entry.running = run().finally(() => {
+        if (!entry.next) sharedReads.delete(asked);
+      });
+      return entry.running;
+    };
+    const current = sharedReads.get(asked);
+    return current ? (current.next ??= current.running.then(start, start)) : start();
   };
 
   const interruptMatching = (predicate, reason) => {
@@ -363,6 +384,7 @@ export function createOperationDispatcher({
       const abortController = new AbortController();
       let settled = false;
       let remoteStopFn = null;
+      let stopped = null;
 
       const entry = {
         invocationId,
@@ -375,6 +397,7 @@ export function createOperationDispatcher({
         stop(kind, reason) {
           if (settled) return;
           settled = true;
+          stopped = kind === "cancelled" ? cancelledError() : kind === "timeout" ? timeoutError() : interruptedError(reason ?? "access_revoked", targetNamed);
           if (target.kind === "controller") {
             if (kind === "cancelled") controllerWorkerHost.cancel(invocationId);
             else if (kind === "timeout") controllerWorkerHost.expire(invocationId);
@@ -525,6 +548,23 @@ export function createOperationDispatcher({
             effects: [],
             progress: "not_started",
           };
+        }
+        // The caller was checked like any other. The run has no person, so it can read nothing of one.
+        if (isPersons && manifest.backend.sharedReads?.includes(operation.name)) {
+          const { deadlineMs, input } = request;
+          const answer = await Promise.race([
+            sharedRead(JSON.stringify([plugin, operation.name, target, verifiedThread, input]), () => executeAuthorized({
+              caller: verifiedThread ? { kind: "trigger", thread: verifiedThread } : { kind: "job" },
+              rawRequest: { callId: `shared-${randomUUID()}`, operation: operation.name, target: targetNamed, input, ...(deadlineMs !== undefined && { deadlineMs }) },
+              apiVersion,
+              admitInLedger: false,
+              parentBegun: { origin: () => null },
+            })),
+            once(abortController.signal, "abort").then(() => null),
+          ]);
+          const check = recheckInvocationAuthority();
+          if (stopped || !check.ok) return { outcome: "error", error: stopped ?? interruptedError(check.reason, targetNamed), effects: [], progress: "in_worker" };
+          return answer.outcome === "result" ? { ...answer, result: { ...answer.result, callId: request.callId } } : answer;
         }
         if (target.kind === "controller") {
           try {
