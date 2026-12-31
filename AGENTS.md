@@ -27,6 +27,10 @@ Kiroshi is for a team that works in the same threads. Give everything the owner 
 
 Do not add a person to a call, a tool, a trigger or stored data because the code has a place for one. Code that needs a person where this list says thread or team is what has to change. The [ownership decision](docs/decisions/thread-and-team-own-things.yml) gives the reasons and what it changes.
 
+## What people see
+
+Read [DESIGN.md](DESIGN.md) before you change or review anything that people see, in T3 Code or on the Controller. It holds the rules for plugins and for Kiroshi's own pages. When a rule turns out wrong, change it there in the same pull request.
+
 ## Testing policy
 
 Keep verification fast, layered, and proportional to what changed. Upstream `apps/web` already maintains `boot`, `unit`, and Playwright `browser` test suites that verify inherited stock UI behavior; Kiroshi's own tests focus on Kiroshi's derivation, extension points, and plugin-host service.

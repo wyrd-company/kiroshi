@@ -19,6 +19,7 @@ Read the [user documentation on wyrd.foo](https://wyrd.foo/docs/kiroshi) (source
 - [Sign-in](docs/technical-designs/sign-in.yml) describes how a person signs in from Desktop or a browser with nothing to type, how long they stay signed in, and what a sign-in link from someone else can and cannot do.
 - [Plugin policies](docs/technical-designs/plugin-policies.yml) describes the Controller's page and where each plugin runs: everywhere it can, or on the places an owner chooses, through policies bound to the Controller, individual Agents or Agent tags.
 - [Plugin settings](docs/technical-designs/plugin-settings.yml) describes the plugin list and pages in T3 Code Settings, required plugins, the forms in which owners set values for everyone, its [hybrid settings contract](docs/decisions/hybrid-plugin-settings-contract.yml), [Settings navigation and sign-in placement](docs/decisions/settings-plugins-navigation-and-signin.yml), and [self-consent grants and `config.read` delivery](docs/decisions/plugin-settings-grants-and-config-read.yml).
+- [Design](DESIGN.md) says how plugins look and behave inside T3 Code, what belongs in each place, and how Kiroshi's own pages look.
 - [Terms](docs/terms/) define the language of the design.
 - [Assumptions](docs/assumptions/) and [experiments](docs/spikes/) distinguish what we expect from what we have verified.
 - [Risks](docs/risks/) describe what could go wrong and how to respond. Likelihood and impact are initial estimates on a scale from 1 to 5.
