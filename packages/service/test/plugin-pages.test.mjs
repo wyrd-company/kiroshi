@@ -206,7 +206,8 @@ test("an owner changes where a plugin runs and removes it, and is told what keep
 
   const window = await openWindow(t, controller, owner);
   await window.says("Runs nowhere", "Choose where it runs");
-  await window.follow("Open");
+  assert.equal(window.find("a", "Open"), undefined);
+  await window.follow("Link Titles");
   await window.says("It runs nowhere.");
   window.press("Change where it runs");
   await window.says("The plugin stays installed and runs nowhere.");
