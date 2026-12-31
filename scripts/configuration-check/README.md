@@ -1,6 +1,6 @@
 # Layered configuration live browser check
 
-This check exercises the configuration sections under **Advanced** on the Controller's page (`/controller/advanced`), team base publication, ordered personal layering, provenance, a publish that applies at once, two-session isolation, invalid revision rollback, visible conflict details, optimistic revision conflicts, and no permission grant from enabling, using two isolated real Chromium sessions (`agent-browser`) against an isolated Kiroshi Controller and synthetic OIDC provider. No live plugins are installed or activated, and stock Desktop signed frontend serving is verified independently without sign-in.
+This check exercises the configuration sections under **Advanced** on the Controller's page (`/controller/advanced`), team base publication, ordered personal layering, provenance, a publish that applies at once, two-session isolation, invalid revision rollback, visible conflict details, optimistic revision conflicts, and the dispatch decision for an enabled plugin, using two isolated real Chromium sessions (`agent-browser`) against an isolated Kiroshi Controller and synthetic OIDC provider. No live plugins are installed or activated, and stock Desktop signed frontend serving is verified independently without sign-in.
 
 ## Run
 

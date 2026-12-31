@@ -248,7 +248,7 @@ async function main() {
     );
 
     // Ben applies ordered synthetic personal layers (workstation + focus) and checks provenance,
-    // whole-value list replacement, inheritance, and no permission grant.
+    // whole-value list replacement, inheritance and enablement.
     await ab(benSession, ["click", "#tab-personal"]);
     await ab(benSession, ["click", "#personal-load-example-btn"]);
     await ab(benSession, ["click", "#personal-save-btn"]);
@@ -260,9 +260,9 @@ async function main() {
     const benEffectiveText = await ab(benSession, ["get", "text", "#effective-tbody"]);
     await shot(benSession, "04-member-effective-provenance-desktop.png");
 
-    // Verify no permission grant via decideCall on Ben's enabled example.probe.
+    // Check that Ben can call the enabled plugin when it is assigned to the Controller.
     const benApiState = await service.api("configuration", { session: benToken });
-    const benProbeGrantCheck = decideCall(
+    const benProbeCall = decideCall(
       {
         revision: 1,
         owners: ["owner"],
@@ -296,8 +296,8 @@ async function main() {
             ],
           },
         ],
-        policies: [],
-        bindings: [],
+        policies: [{ name: "team", plugins: ["example.probe"] }],
+        bindings: [{ id: "team:controller", policy: "team", selector: { kind: "controller" } }],
         agents: [],
         pairings: [],
         sessions: [],
@@ -309,29 +309,25 @@ async function main() {
         enabled: Object.values(benApiState.body.effective.plugins)
           .filter((p) => p.enabled)
           .map((p) => p.pluginId),
-        grants: {},
         pairings: [],
       },
-      { callId: "live-grant-check", operation: "example.probe/v1/inspect", target: { kind: "controller" }, input: {} },
+      { callId: "live-enabled-check", operation: "example.probe/v1/inspect", target: { kind: "controller" }, input: {} },
       { apiVersion: "1.0" },
     );
 
     record(
-      "member_personal_layers_provenance_whole_list_and_no_grant",
+      "member_personal_layers_provenance_whole_list_and_enabled_call",
       benEffectiveText.includes('["urgent"]') &&
         !benEffectiveText.includes('"local"') &&
         benEffectiveText.includes("Focus mode · personal rev 1") &&
         benEffectiveText.includes("Workstation defaults · personal rev 1") &&
         benEffectiveText.includes("Team base · rev 1") &&
-        benEffectiveText.includes("Grants: none (enabling grants none)") &&
         benEffectiveText.includes("Targets: none (managed by policies)") &&
-        benProbeGrantCheck.outcome === "error" &&
-        benProbeGrantCheck.error.code === "denied" &&
-        benProbeGrantCheck.error.reason === "grant_missing",
+        benProbeCall.outcome === "dispatch",
       {
         tagsEffective: benApiState.body.effective.plugins["example.notes"].settings.tags,
         probeEnabled: benApiState.body.effective.plugins["example.probe"].enabled,
-        decideCallOutcome: benProbeGrantCheck.error,
+        decideCallOutcome: benProbeCall,
       },
     );
 
