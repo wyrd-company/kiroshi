@@ -698,7 +698,7 @@ try {
       code: `return (await apiCall(${JSON.stringify(httpsOrigin)}, "v1/agents", { session: ${JSON.stringify(ownerSession)}, v1: true })).body;`,
     });
 
-  // Approve Agent, pair `env-docker-agent-1`, install/trust/grant/enable/bind `example.memo@1.0.0`.
+  // Approve Agent, pair `env-docker-agent-1`, install/trust/enable/bind `example.memo@1.0.0`.
   runNodeOnNetwork({
     network: netName,
     tlsDir,
@@ -732,11 +732,6 @@ try {
         session,
         body: { stagedId: staged.stagedId },
       }), [201]);
-      must("grant", await apiCall(origin, "plugins/example.memo/grants", {
-        method: "POST",
-        session,
-        body: { access: ["state.read", "state.write"] },
-      }), [200]);
       must("base", await apiCall(origin, "configuration/base", {
         method: "POST",
         session,
@@ -1030,11 +1025,6 @@ try {
         session,
         body: { stagedId: staged.stagedId },
       }), [201]);
-      must("grant", await apiCall(origin, "plugins/example.memo/grants", {
-        method: "POST",
-        session,
-        body: { access: ["state.read", "state.write"] },
-      }), [200]);
       must("base", await apiCall(origin, "configuration/base", {
         method: "POST",
         session,

@@ -804,7 +804,7 @@ try {
   w1.close();
 
   // Exercise REAL combined mode: OIDC sign-in, approve the local
-  // Agent that requested enrollment, pair local T3 server, install/trust/grant/enable/
+  // Agent that requested enrollment, pair local T3 server, install/trust/enable/
   // confirm-reach/bind `example.memo@1.0.0`, and write durable state!
   const { session: combSession } = runInContainerJson(devC1, `return { session: await oidcSignIn(${JSON.stringify(combinedOrigin)}) };`);
 
@@ -846,11 +846,6 @@ try {
         session,
         body: { stagedId: staged.stagedId },
       }), [201]);
-      must("grant", await apiCall(origin, "plugins/example.memo/grants", {
-        method: "POST",
-        session,
-        body: { access: ["state.read", "state.write"] },
-      }), [200]);
       must("base", await apiCall(origin, "configuration/base", {
         method: "POST",
         session,
@@ -1141,11 +1136,6 @@ try {
       session,
       body: { stagedId: staged.stagedId },
     }), [201]);
-    must("grant", await apiCall(origin, "plugins/example.memo/grants", {
-      method: "POST",
-      session,
-      body: { access: ["state.read", "state.write"] },
-    }), [200]);
     must("base", await apiCall(origin, "configuration/base", {
       method: "POST",
       session,
