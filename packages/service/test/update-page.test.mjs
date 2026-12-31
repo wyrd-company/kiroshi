@@ -82,6 +82,15 @@ test("an owner sees on the start page that an update is there, reads what it cha
   assert.deepEqual(others.sent.filter(({ path }) => path !== "plugins"), []);
 });
 
+test("an update that leaves the Controller distinguishes the installation check from running on a server", async (t) => {
+  const setup = await withPlugin(t, { manifest: { configuration } }, (here, controller, owner) => here.agent(controller, owner, "a"));
+  const window = await openWindow(t, setup.controller, setup.owner);
+  await released(setup, window, writePlugin(setup.here.scratch, "1.1.0", { manifest: { configuration, places: ["server"] }, backend: { requires: ["server-host"] } }));
+  await window.follow("Update ");
+  await window.says("Stops running on: Kiroshi Controller", "The Controller loads the code once", "On server-a, its code can read everything", "Everything Kiroshi stores");
+  assert.doesNotMatch(window.text(), /On the Kiroshi Controller's machine/u);
+});
+
 test("a server that cannot run the new version is named with what to do, and the button leaves it and updates the rest", async (t) => {
   const platforms = reportPlatforms(t);
   const agents = {};

@@ -384,7 +384,7 @@ test("an owner reads what a plugin's code can do, whichever parts it has", () =>
   const agent = { target: { kind: "agent", agentId: "studio", label: "studio" }, reach: account("agent") };
   const window = "In T3 Code, it can do everything that T3 Code's own window can do.";
   const backend = (where) => `On ${where}, its code can read everything that the account Kiroshi runs under can read there.`;
-  assert.deepEqual(codeCanRead({ controllerReach: account("controller"), hasFrontend: true }, [agent]).sentences, [backend("the Kiroshi Controller's machine and studio"), window]);
+  assert.deepEqual(codeCanRead({ controllerReach: account("controller"), hasFrontend: true }, [agent]).sentences, ["The Controller loads the code once to check it during installation. During that check, the code can read everything Kiroshi can read on the Controller.", backend("studio"), window]);
   assert.deepEqual(codeCanRead({ hasFrontend: true }, []).sentences, [window], "a browser part alone");
   const wasm = { kind: "host-operations" };
   assert.deepEqual(codeCanRead({ controllerReach: wasm, hasFrontend: false }, [{ ...agent, reach: wasm }]), { sentences: [], details: [] }, "a backend that reads nothing by itself");
