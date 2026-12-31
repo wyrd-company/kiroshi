@@ -28,6 +28,7 @@ const freePort = () =>
   });
 
 const env = isolatedCliEnv(scratch);
+const startTestSupervisor = (options) => startSupervised({ ...options, env });
 const cli = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env });
 
 const isAlive = (pid) => {
@@ -80,7 +81,7 @@ test("supervisor starts once, reuses on repeated start, replaces crashed child o
     await stopSupervised(state).catch(() => {});
   });
 
-  const first = await startSupervised({
+  const first = await startTestSupervisor({
     stateDir: state,
     role: "controller",
     childArgs: ["--build", build, "--origin", origin],
@@ -100,7 +101,7 @@ test("supervisor starts once, reuses on repeated start, replaces crashed child o
   assert.equal(health1.version, packageInfo().version);
 
   // Repeating start reuses the exact same supervisor and child without spawning duplicates.
-  const second = await startSupervised({
+  const second = await startTestSupervisor({
     stateDir: state,
     role: "controller",
     childArgs: ["--build", build, "--origin", origin],
@@ -153,7 +154,7 @@ test("supervisor enforces bounded restart retries and stops in failed state when
   // Missing build causes child exit code 3 on every start; supervisor retries maxRestarts=2 then exits failed.
   await assert.rejects(
     () =>
-      startSupervised({
+      startTestSupervisor({
         stateDir: state,
         role: "controller",
         childArgs: ["--origin", `http://127.0.0.1:${61234}`],
@@ -193,7 +194,7 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
 
   // An Agent without an enrollment code starts cleanly even while Controller/server are offline, actively
   // retrying enrollment and reporting ready without serving a frontend or scheduler.
-  const started = await startSupervised({
+  const started = await startTestSupervisor({
     stateDir: state,
     role: "agent",
     childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll"],
@@ -213,7 +214,7 @@ test("supervisor runs agent-only role with active enrollment retry, no frontend 
   assert.equal(existsSync(join(state, "builds")), false);
 
   // Repeated start reuses the single Agent supervisor.
-  const again = await startSupervised({
+  const again = await startTestSupervisor({
     stateDir: state,
     role: "agent",
     childArgs: ["--agent-controller", controllerOrigin, "--agent-server", serverUrl, "--retry-enroll"],
@@ -266,6 +267,7 @@ exec ${JSON.stringify(process.execPath)} "$@"
   });
 
   const runPromise = runSupervisor({
+    env,
     stateDir: state,
     role: "controller",
     nodePath: shimNode,
@@ -320,7 +322,7 @@ test("supervisor reclaims stale lock left by a destroyed container even when PID
   // Status must recognize the lock as stale (different container hostname).
   assert.equal(readSupervisorStatus(state).running, false);
 
-  const started = await startSupervised({
+  const started = await startTestSupervisor({
     stateDir: state,
     role: "agent",
     childArgs: ["--agent-controller", `http://127.0.0.1:${await freePort()}`, "--agent-server", `http://127.0.0.1:${await freePort()}`, "--retry-enroll"],
@@ -418,7 +420,7 @@ test("sole supervisor starts reliably while tight status polling overlaps acquis
   const supPollerB = spawnPoller(state);
   await new Promise((done) => setTimeout(done, 50));
 
-  const first = await startSupervised({
+  const first = await startTestSupervisor({
     stateDir: state,
     role: "controller",
     childArgs: ["--build", build, "--origin", origin],
@@ -472,7 +474,7 @@ test("sole supervisor starts reliably while tight status polling overlaps acquis
   await waitUntil(() => !isAlive(first.supervisorPid) && !readSupervisorStatus(state).running, 5_000);
   assert.equal(readSupervisorStatus(state).running, false);
 
-  const recovered = await startSupervised({
+  const recovered = await startTestSupervisor({
     stateDir: state,
     role: "controller",
     childArgs: ["--build", build, "--origin", origin],

@@ -913,14 +913,18 @@ test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args
   );
   const cmdlineHttps = join(root, "cmdline-https");
   writeFileSync(cmdlineHttps, ["node", BIN, "run", "--config", httpsYaml].join("\0"));
-  const probedUrls = [];
-  const okHttps = await runHealthcheck({
-    cmdlinePath: cmdlineHttps,
+  const checkHealth = (options) => runHealthcheck({
+    ...options,
+    env: cliEnv,
     execConfigShow: (args, env) => {
       const res = runCli(["config", "show", "--json", ...args], { env });
       assert.equal(res.status, 0, res.stderr);
       return JSON.parse(res.stdout).config;
     },
+  });
+  const probedUrls = [];
+  const okHttps = await checkHealth({
+    cmdlinePath: cmdlineHttps,
     probeHttp: async (url) => {
       probedUrls.push(url);
       return true;
@@ -945,13 +949,8 @@ test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args
   );
   const cmdlineAgent = join(root, "cmdline-agent");
   writeFileSync(cmdlineAgent, ["node", BIN, "run", "-c", agentYaml].join("\0"));
-  const okAgent = await runHealthcheck({
+  const okAgent = await checkHealth({
     cmdlinePath: cmdlineAgent,
-    execConfigShow: (args, env) => {
-      const res = runCli(["config", "show", "--json", ...args], { env });
-      assert.equal(res.status, 0, res.stderr);
-      return JSON.parse(res.stdout).config;
-    },
   });
   assert.equal(okAgent, true);
 
@@ -971,13 +970,8 @@ test("Round 1 regressions: container healthcheck follows PID 1 CLI --config args
   );
   const cmdlineExplicitAgent = join(root, "cmdline-explicit-agent");
   writeFileSync(cmdlineExplicitAgent, ["node", BIN, "agent", "--config", explicitAgentYaml].join("\0"));
-  const okExplicitAgent = await runHealthcheck({
+  const okExplicitAgent = await checkHealth({
     cmdlinePath: cmdlineExplicitAgent,
-    execConfigShow: (args, env) => {
-      const res = runCli(["config", "show", "--json", ...args], { env });
-      assert.equal(res.status, 0, res.stderr);
-      return JSON.parse(res.stdout).config;
-    },
   });
   assert.equal(okExplicitAgent, true);
 });
