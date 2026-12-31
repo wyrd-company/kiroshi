@@ -165,18 +165,22 @@ export function serveFrontends(world: ReturnType<typeof fakeController>["world"]
 export let controller = fakeController();
 /** Tells the open window about a change on the Controller. */
 export let announce = (_topic: string): void => {};
-const globals = [
-  stubGlobal("fetch", (input: unknown, init?: RequestInit) => controller.answer(input, init)),
-  stubGlobal("WebSocket", class {
-    addEventListener(type: string, listener: (event: { data: string }) => void) {
-      if (type === "message") announce = (topic) => listener({ data: JSON.stringify({ type: "event", event: { topic } }) });
-    }
-    send() {}
-    close() {}
-  }),
-];
-afterAll(() => globals.forEach((stubbed) => stubbed[Symbol.dispose]()));
-export const activation = getKiroshiActivation();
+const socket = stubGlobal("WebSocket", class {
+  addEventListener(type: string, listener: (event: { data: string }) => void) {
+    if (type === "message") announce = (topic) => listener({ data: JSON.stringify({ type: "event", event: { topic } }) });
+  }
+  send() {}
+  close() {}
+});
+afterAll(() => socket[Symbol.dispose]());
+
+// Activation captures fetch when it is created. Restore T3 Code's discovery handler before the app
+// can ask the fake Controller for its environment and get a 404.
+function controllerActivation() {
+  using _fetch = stubGlobal("fetch", (input: unknown, init?: RequestInit) => controller.answer(input, init));
+  return getKiroshiActivation();
+}
+export const activation = controllerActivation();
 
 /** Puts another Controller behind the window, on which Ana is signed in or nobody is. */
 export async function startOver(change: (world: ReturnType<typeof fakeController>["world"]) => void, { signedIn = true } = {}): Promise<void> {
