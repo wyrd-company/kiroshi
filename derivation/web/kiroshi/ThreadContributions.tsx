@@ -54,10 +54,10 @@ export const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "server-unreachable": "cannot reach its paired server right now.",
 };
 
-function useViewNavigation(
+export function viewNavigation(
+  router: ReturnType<typeof useRouter>,
   pluginId: string,
 ): Pick<HostByPoint[Point], "openThread" | "openPage" | "openSettings"> {
-  const router = useRouter();
   return {
     openThread: (thread) => {
       router.history.push(
@@ -105,7 +105,7 @@ export function ContributionView<P extends Point>({
   const notice = useRef<HTMLDivElement>(null);
   const pendingFailureFocus = useRef<ContributionState | null>(null);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
-  const navigation = useViewNavigation(contribution.pluginId);
+  const navigation = viewNavigation(useRouter(), contribution.pluginId);
   const hostBridge = useContributionHostBridge(contribution.pluginId);
   const suspendedReason = usePluginSuspensionReason(contribution.pluginId);
   const mount = useEffectEvent((element: HTMLDivElement) => {

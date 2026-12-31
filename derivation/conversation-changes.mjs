@@ -7,6 +7,18 @@ const load = (file, names, anchor) => edit(file.split("/").pop().toLowerCase(), 
   `import { ${names} } from "~/kiroshi/host/ConversationPlaces";\n`, "Load the views for this row.");
 
 export const conversationChanges = [
+  edit("thread-menu-import", "Sidebar", 'import type { SidebarThreadSummary } from "../types";\n',
+    'import { useThreadMenu } from "~/kiroshi/host/ConversationMenus";\n', "Load the thread menu bridge."),
+  edit("thread-menu-hook", "Sidebar", "  const handleThreadContextMenu = useStableCallback(\n",
+    "  const showThreadMenu = useThreadMenu();\n", "Read the enabled contributions in the sidebar.", null, "before"),
+  edit("thread-menu", "Sidebar", "          api.contextMenu.show(\n            buildSidebarThreadMenuItems(\n",
+    "          showThreadMenu(api.contextMenu, thread,\n            buildSidebarThreadMenuItems(\n",
+    "Add actions for the thread clicked, leaving multi-selection alone.", "thread-menu", "replace"),
+  edit("group-menu-import", "sidebar/SidebarThreadGroup", 'import { ThreadGroupIcon } from "../ProjectFavicon";\n',
+    'import { GroupMenuItems } from "~/kiroshi/host/ConversationMenus";\n', "Load the group entries."),
+  edit("group-menu", "sidebar/SidebarThreadGroup", "            <T>Ungroup threads</T>\n          </MenuItem>\n",
+    "          {menuOpen ? <GroupMenuItems groupId={group.id} /> : null}\n",
+    "Ask for group actions once on opening the group menu.", "group-menu"),
   edit("cite-import", "chat/AssistantCitationCommentEditor", 'import { ComposerDictationLevel } from "./ComposerSpeechButton";\n',
     'import { CiteButtons } from "~/kiroshi/host/CiteButtons";\n', "Load the buttons for the citation comment."),
   edit("cite", "chat/AssistantCitationCommentEditor", '      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">\n',

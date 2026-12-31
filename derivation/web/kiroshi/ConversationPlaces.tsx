@@ -5,7 +5,7 @@ import { ComposerSurface } from "../../components/chat/ComposerSurface";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
-import { createComposerButtonScope, type ExtensionPointId, type MessageActionScope, type ThreadScope } from "../frontend-extensions/index.ts";
+import { createComposerButtonScope, createMessageActionScope, type ExtensionPointId, type MessageActionScope, type ThreadScope } from "../frontend-extensions/index.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
 import { useKiroshiRegistry } from "./registry.ts";
 import { ContributionView } from "./ThreadContributions.tsx";
@@ -65,7 +65,7 @@ function Inline({ children, bottom = false }: { children: ReactNode; bottom?: bo
 export function MessageActions({ role, messageId, text, standalone }: MessageActionScope["message"] & { standalone?: boolean }) {
   const chat = use(Conversation);
   const actions = usePlaces("message-action");
-  const scope = useMemo(() => chat && ({ thread: chat.thread, message: { role, messageId, text } }), [chat, role, messageId, text]);
+  const scope = useMemo(() => chat && createMessageActionScope({ thread: chat.thread, message: { role, messageId, text } }), [chat, role, messageId, text]);
   if (!scope || !actions.length) return null;
   const items = actions.map((action) => (
     <Inline key={action.qualifiedId}>

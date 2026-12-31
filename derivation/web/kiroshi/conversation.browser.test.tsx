@@ -1,8 +1,9 @@
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import "../../components/ChatView";
+import { persistClientSettingsPatch } from "../../hooks/useSettings";
 import { type FakeDriver } from "../../../test/fakeEnvironment";
 import type { FrontendPluginDefinition } from "../frontend-extensions/index.ts";
 import { openTeamApp } from "../sidebar/app.fixture.ts";
@@ -118,4 +119,126 @@ it("keeps inserts in the citation comment and returns to its caret", async () =>
   await expect.element(input).not.toBeInTheDocument();
   await button("Edit citation comment").click();
   await expect.element(input).toHaveValue("Please Explain this again");
+});
+
+const group = { id: "shop", name: "Shop" };
+const threads = [
+  { id: "shipping", title: "Shipping step before payment", project: "storefront", shell: { group } },
+  { id: "address", title: "Address form validation", project: "storefront", shell: { group } },
+];
+const menus = {
+  pluginId: "example.budget",
+  contractVersion: "1.4",
+  contributions: [
+    { point: "thread-menu", id: "one", title: "Budget",
+      items({ scope, signal }) {
+        if (scope.thread.threadId !== "address") return [];
+        return [
+          { title: "Set budget", icon, items: [{ title: "Small", checked: true, run() { picked(scope.thread, signal); } }] },
+          { title: "Use my Git identity", run() { picked(scope.thread, signal); } },
+        ];
+      } },
+    { point: "group-menu", id: "all", title: "Group budget",
+      items({ scope, signal }) {
+        return [{ title: "Set budget for the group", icon, items: [
+          { title: "Small", checked: true, run() { picked(scope, signal); } },
+          { title: "Large", checked: false, run() { picked(scope, signal); } },
+        ] }];
+      } },
+  ],
+} satisfies FrontendPluginDefinition;
+
+const threadMenu = async () => page.getByText("Address form validation", { exact: true }).first().click({ button: "right" });
+const groupMenu = () => button("Group actions for Shop");
+const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+
+it("uses the clicked thread, and captures the threads of a group on opening", async () => {
+  await using _app = await openTeamApp({ plugins: [menus], threads, settings: { threadGroupsEnabled: true } });
+  picked.mockClear();
+  await threadMenu();
+  await expect.element(item("Use my Git identity")).toBeVisible();
+  await item("Set budget").hover();
+  await page.getByRole("menuitemradio", { name: "Small" }).click();
+  await vi.waitFor(() => expect(picked).toHaveBeenCalledWith(expect.objectContaining({ threadId: "address" }), expect.objectContaining({ aborted: true })));
+  (groupMenu().element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(item("Set budget for the group")).toBeVisible();
+  await userEvent.keyboard("{End}{ArrowRight}");
+  await expect.element(page.getByRole("menuitemcheckbox", { name: "Small" })).toBeChecked();
+  await userEvent.keyboard("{End}{Enter}");
+  await vi.waitFor(() => expect(picked).toHaveBeenCalledTimes(2));
+  expect(picked.mock.calls[1]![0].groupId).toBe("shop");
+  expect(picked.mock.calls[1]![0].threads.map((thread: { threadId: string }) => thread.threadId).sort()).toEqual(["address", "shipping"]);
+  expect(picked.mock.calls[1]![1].aborted).toBe(true);
+});
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const shots = [1120, 390].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));
+
+it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conversation at $width in $theme", { timeout: 120_000 }, async ({ width, theme }) => {
+  const root = document.documentElement;
+  using _theme = { [Symbol.dispose]() { root.classList.remove("dark"); } };
+  root.classList.toggle("dark", theme === "dark");
+  await using _app = await openTeamApp({ threads, settings: { threadGroupsEnabled: true }, width, height: 844 });
+  await persistClientSettingsPatch({ persistComposerContextStrip: true }, async () => {});
+  await expect.element(button("Copy message").first()).toBeInTheDocument();
+  for (const enabled of [false, true]) {
+    const prefix = `${theme}-${width}-${enabled ? "with" : "without"}`;
+    const snap = async (name: string) => {
+      await document.fonts.ready;
+      await wait(400);
+      await page.screenshot({ path: `./pictures/${prefix}-${name}.png` });
+    };
+    setKiroshiDefinitions(enabled ? [{ source: "views", definition: plugin }, { source: "menus", definition: menus }] : []);
+    if (enabled) await expect.element(button("Save question")).toBeVisible();
+    await commands.resetPointer();
+    await wait(450);
+    for (const [name, stock] of [["Save answer", "Copy message"], ["Save question", "Copy message"], ["Bookmarks", "Toggle thread details panel"]] as const) {
+      const title = name.replace(" ", "-").toLowerCase();
+      const own = enabled ? button(name).element() : null;
+      const row = own?.closest("[data-kiroshi-filled]")?.parentElement;
+      const target = row
+        ? (name === "Bookmarks" ? row.parentElement! : row).querySelector<HTMLElement>(`button[aria-label="${stock}"]`)!
+        : button(stock).nth(name === "Save answer" ? 1 : 0).element();
+      await page.elementLocator(target).hover();
+      await wait(320);
+      if (own) {
+        const hover = box(target);
+        const idle = box(own);
+        await page.elementLocator(own).hover();
+        await wait(700);
+        console.log("MEASURE", JSON.stringify({ prefix, title, idle, hover, own: box(own), other: box(target), tip: document.querySelector('[role="tooltip"]')?.textContent }));
+      }
+      await snap(title);
+    }
+    await commands.resetPointer();
+    const field = await cite();
+    await expect.element(field).toBeVisible();
+    await snap("cite");
+    if (enabled) {
+      await button("Quick prompts").click();
+      await snap("picker");
+      await userEvent.keyboard("{Escape}");
+    }
+    await field.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    if (width < 600) await button("Toggle main sidebar").first().click();
+    await threadMenu();
+    await expect.element(item("Copy link")).toBeVisible();
+    await snap("thread");
+    await userEvent.keyboard("{Escape}");
+    await groupMenu().click();
+    await expect.element(item("Ungroup threads")).toBeVisible();
+    await snap("group");
+    if (enabled) {
+      await item("Set budget for the group").hover();
+      await wait(450);
+      await snap("choice");
+      await userEvent.keyboard("{Escape}");
+    }
+    await userEvent.keyboard("{Escape}");
+    if (width < 600) await userEvent.keyboard("{Escape}");
+    await wait(450);
+  }
 });

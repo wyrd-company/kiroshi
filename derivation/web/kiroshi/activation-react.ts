@@ -89,12 +89,18 @@ const stockProjectRef = (project: ProjectRef) =>
 
 /** `closeSidebar` closes the sidebar where it covers the view a call opens. */
 export function useContributionHostBridge(pluginId: string, closeSidebar?: () => void) {
+  const host = useContributionHostFactory(closeSidebar);
+  return useMemo(() => host(pluginId), [host, pluginId]);
+}
+
+/** A menu can ask several plugins for entries at once. Each gets only its own bridge. */
+export function useContributionHostFactory(closeSidebar?: () => void) {
   const router = useRouter();
   // The composer of the window and thread view this contribution is drawn in.
   const composerRef = useComposerHandleContext();
   return useMemo(() => {
     const controller = getKiroshiActivation();
-    return {
+    return (pluginId: string) => ({
       callOperation<Result = unknown>(operation: string, options: OperationCallOptions): Promise<OperationCallResult<Result>> {
         return controller.callOperation<Result>(pluginId, operation, options);
       },
@@ -141,6 +147,6 @@ export function useContributionHostBridge(pluginId: string, closeSidebar?: () =>
           draftText: (draftId) => useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "",
         }, project, options);
       },
-    };
-  }, [pluginId, composerRef, router, closeSidebar]);
+    });
+  }, [composerRef, router, closeSidebar]);
 }
