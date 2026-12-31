@@ -44,10 +44,14 @@ import type {
   ViewPointId,
 } from "./schema.generated.ts";
 
+import { EXTENSION_POINTS_THROUGH_13, INLINE_POINTS, MENU_POINTS, VIEW_POINTS_THROUGH_13 } from "./schema.generated.ts";
 export * from "./schema.generated.ts";
 
+export const EXTENSION_POINTS = [...EXTENSION_POINTS_THROUGH_13, ...INLINE_POINTS, ...MENU_POINTS] as const;
+export const VIEW_POINTS = [...VIEW_POINTS_THROUGH_13, ...INLINE_POINTS] as const;
+
 /** The contract version the current extension runtime implements. */
-export const CONTRACT_VERSION = "1.3" satisfies ContractVersion;
+export const CONTRACT_VERSION = "1.4" satisfies ContractVersion;
 
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;

@@ -14,6 +14,7 @@ import {
   hostThreadField,
   hostView,
   VIEW_POINTS,
+  VIEW_POINTS_THROUGH_13,
 } from "../src/index.ts";
 import type { ContributionState, FieldValue, MessageCheckContext, ThreadRef } from "../src/index.ts";
 import places from "../fixtures/places.ts";
@@ -50,12 +51,19 @@ describe("contract schema", () => {
     assert.ok(ajv.getSchema(schema.$id));
   });
 
-  it("validates 1.4 places and scopes independently of the running registry", () => {
+  it("agrees with the registry on 1.4 places and their version boundaries", () => {
     const accepts = validator("PluginDeclaration");
     const plugin = declarationOf(places) as Record<string, unknown>;
     assert.equal(accepts(plugin), true);
     for (const contribution of places.contributions) {
-      const withOne = (version: string, value: unknown) => declarationOf({ ...places, contractVersion: version, contributions: [value] });
+      const withOne = (version: string, value: unknown) => {
+        const definition = { ...places, contractVersion: version, contributions: [value] };
+        const declaration = declarationOf(definition);
+        const registry = createRegistry([{ source: "places", definition }]);
+        assert.equal(registry.diagnostics.length === 0, accepts(declaration), contribution.point);
+        return declaration;
+      };
+      assert.equal(accepts(withOne("1.4", contribution)), true, contribution.point);
       assert.equal(accepts(withOne("1.3", contribution)), false, contribution.point);
       if (contribution.point === "composer-below") assert.equal(accepts(withOne("1.4", { ...contribution, side: "middle" })), false);
       if (contribution.point === "right-panel-tab") assert.equal(accepts(withOne("1.4", { ...contribution, letter: "KK" })), false);
@@ -64,6 +72,24 @@ describe("contract schema", () => {
     const thread = { environmentId: "local", threadId: "one" };
     for (const role of ["user", "assistant"]) assert.ok(validator("MessageActionScope")({ thread, message: { messageId: "m", role, text: "Hello" } }));
     assert.ok(validator("GroupMenuScope")({ groupId: "g", threads: [thread] }));
+  });
+
+  it("registers new places alongside existing views without invoking callbacks", () => {
+    const details = { point: "thread-details-widget", id: "details", title: "Details", mount() { assert.fail("mounted during registration"); } };
+    const definition = { ...places, contributions: [...places.contributions, details] };
+    const registry = createRegistry([{ source: "places", definition }]);
+    assert.deepEqual(registry.diagnostics, []);
+    for (const { point, id } of places.contributions) assert.ok(registry.find(point, places.pluginId, id));
+    assert.equal(registry.contributions("thread-details-widget")[0]?.mount, details.mount);
+    assert.equal(registry.contributions("right-panel-tab")[0]?.letter, "K");
+    assert.deepEqual(registry.contributions("composer-below").map(({ side }) => side), ["left", "right"]);
+    assert.equal(typeof registry.contributions("group-menu")[0]?.run, "function");
+    const menu = places.contributions.find((item) => item.point === "thread-menu");
+    for (const invalid of [{ ...menu, run: null }, { ...menu, icon: "bad" }, { ...details, point: "sidebar-widget" }]) {
+      const rejected = createRegistry([{ source: "invalid", definition: { ...places, contributions: [invalid] } }]);
+      assert.equal(rejected.plugins.length, 0);
+    }
+    assert.equal(checkIntegration({ point: "sidebar-widget", contractVersion: "1.4" }).ok, false);
   });
 
   it("can keep a sign-in context across message checks", () => {
@@ -103,8 +129,8 @@ describe("registry and schema agreement", () => {
   const plugin = (contributions: unknown[], extra: Record<string, unknown> = {}) => ({ pluginId: "agree.probe", contractVersion: "1.0", contributions, ...extra });
   const cases: readonly (readonly [string, unknown])[] = [
     ["a widget", plugin([widget])],
-    ["every view point under 1.2", plugin(VIEW_POINTS.filter((point) => point !== "message-check").map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" ? { icon } : {}) })), { contractVersion: "1.2" })],
-    ["every view point under 1.3", plugin(VIEW_POINTS.map((point, index) => (point === "message-check" ? messageCheck : { ...widget, id: `view-${index}`, point, ...(point === "composer-button" || point === "sidebar-page" ? { icon } : {}) })), { contractVersion: "1.3" })],
+    ["every view point under 1.2", plugin(VIEW_POINTS_THROUGH_13.filter((point) => point !== "message-check").map((point, index) => ({ ...widget, id: `view-${index}`, point, ...(point === "composer-button" ? { icon } : {}) })), { contractVersion: "1.2" })],
+    ["every view point under 1.3", plugin(VIEW_POINTS_THROUGH_13.map((point, index) => (point === "message-check" ? messageCheck : { ...widget, id: `view-${index}`, point, ...(point === "composer-button" || point === "sidebar-page" ? { icon } : {}) })), { contractVersion: "1.3" })],
     ...["1.0", "1.1", "1.2"].map((contractVersion) => [`a message check under ${contractVersion}`, plugin([messageCheck], { contractVersion })] as const),
     ["a message check with a tone", plugin([{ ...messageCheck, tone: "warning" }], { contractVersion: "1.3" })],
     ["a message check with another tone", plugin([{ ...messageCheck, tone: "error" }], { contractVersion: "1.3" })],
@@ -213,7 +239,13 @@ describe("values the package produces", () => {
   const threadA: ThreadRef = { environmentId: "env-a", threadId: "thread-1" };
 
   it("scopes conform to their definitions", () => {
+    const threadInput = { thread: threadA, project: null, isServerThread: true };
     const inputs = {
+      "message-action": { ...threadInput, message: { messageId: "m", text: "", role: "user", private: "dropped" } },
+      "composer-below": threadInput,
+      "composer-above": threadInput,
+      "thread-header": threadInput,
+      "cite-button": threadInput,
       "sidebar-widget": { activeThread: { ...threadA, extra: "dropped" }, activeProject: null },
       "sidebar-page": { location: { path: "/a/b/", search: JSON.parse('{"__proto__":"x","q":"1"}') } },
       "thread-details-widget": { thread: threadA, project: { environmentId: "env-a", projectId: "p" }, isServerThread: false },
@@ -238,6 +270,11 @@ describe("values the package produces", () => {
       },
     } as const;
     const definitions = {
+      "message-action": "MessageActionScope",
+      "composer-below": "ThreadScope",
+      "composer-above": "ThreadScope",
+      "thread-header": "ThreadScope",
+      "cite-button": "ThreadScope",
       "sidebar-widget": "SidebarWidgetScope",
       "sidebar-page": "SidebarPageScope",
       "thread-details-widget": "ThreadDetailsWidgetScope",

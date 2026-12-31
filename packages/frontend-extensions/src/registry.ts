@@ -9,6 +9,11 @@ import {
   CONTRIBUTION_ID_MAX_LENGTH,
   CONTRIBUTION_ID_PATTERN,
   EXTENSION_POINTS,
+  INLINE_POINTS,
+  MENU_POINTS,
+  MENU_MEMBERS,
+  RIGHT_PANEL_TAB_MEMBERS,
+  COMPOSER_BELOW_MEMBERS,
   FIELD_CAPABILITIES,
   FIELD_CHOICES_MAX,
   FIELD_TEXT_MAX_LENGTH,
@@ -44,6 +49,8 @@ import type {
   FieldCapability,
   FieldChoice,
   FieldValueType,
+  MenuContribution,
+  MenuPoint,
   MessageCheckContribution,
   ThreadFieldContribution,
   ViewContribution,
@@ -80,8 +87,13 @@ export interface RegisteredView<P extends ViewPointId> extends RegisteredBase<P>
   readonly mount: ViewContribution<P>["mount"];
   /** For `settings-section`, setting keys the section renders itself (frozen, empty when omitted). */
   readonly manages?: readonly string[];
-  /** For `composer-button` and `sidebar-page`, the validated SVG image. A page written before 1.3 has none. */
+  /** A validated SVG image, where the view supplies one. */
   readonly icon?: string;
+}
+
+export interface RegisteredMenu<P extends MenuPoint> extends RegisteredBase<P> {
+  readonly icon: string;
+  readonly run: MenuContribution<P>["run"];
 }
 
 export interface RegisteredMessageCheck extends RegisteredView<"message-check"> {
@@ -104,13 +116,21 @@ export interface RegisteredField extends RegisteredBase<"thread-field"> {
   readonly choices: readonly FieldChoice[] | null;
 }
 
+type RegisteredPlacement<P> = P extends "composer-below"
+  ? Pick<ContributionOf<"composer-below">, "side">
+  : P extends "right-panel-tab"
+    ? Pick<ContributionOf<"right-panel-tab">, "letter">
+    : unknown;
+
 export type RegisteredContribution<P extends ExtensionPointId> = P extends "thread-field"
   ? RegisteredField
   : P extends "message-check"
     ? RegisteredMessageCheck
-    : P extends ViewPointId
-      ? RegisteredView<P>
-      : never;
+    : P extends MenuPoint
+      ? RegisteredMenu<P>
+      : P extends ViewPointId
+        ? RegisteredView<P> & RegisteredPlacement<P>
+        : never;
 
 export interface RegisteredPlugin {
   readonly pluginId: string;
@@ -138,7 +158,10 @@ export type VersionCheck =
     };
 
 /** Extension points a later minor version than 1.0 added, and that version. */
-const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = { "settings-section": "1.1", "composer-button": "1.2", "message-check": "1.3" };
+const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = {
+  "settings-section": "1.1", "composer-button": "1.2", "message-check": "1.3",
+  ...Object.fromEntries([...INLINE_POINTS, ...MENU_POINTS].map((point) => [point, "1.4"])),
+};
 
 /** The members that say how a page or a field is shown, and the version that added and requires them. */
 const APPEARANCE_VERSION: ContractVersion = "1.3";
@@ -219,6 +242,9 @@ export function checkIntegration(declaration: unknown): IntegrationCheck {
   }
   const version = checkContractVersion(contractVersion);
   if (!version.ok) return { ok: false, code: version.code, message: `${point}: ${version.message}` };
+  if (point === "sidebar-widget" && !predates(contractVersion, "1.4")) {
+    return { ok: false, code: "unknown-extension-point", message: "sidebar-widget retired in 1.4" };
+  }
   const since = laterVersionOf(point, contractVersion);
   return since === undefined ? version : { ok: false, code: "unknown-extension-point", message: `extension point ${point} needs contract version ${since}` };
 }
@@ -320,6 +346,9 @@ interface ContributionSnapshot {
   readonly choices: unknown;
   readonly manages: unknown;
   readonly icon: unknown;
+  readonly side: unknown;
+  readonly letter: unknown;
+  readonly run: unknown;
   readonly singular: unknown;
   readonly plural: unknown;
   readonly progress: unknown;
@@ -399,7 +428,7 @@ export function readFieldChoices(value: unknown): readonly FieldChoice[] | null 
 
 function snapshotContribution(value: unknown): ContributionSnapshot {
   if (!isRecord(value)) {
-    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, singular: undefined, plural: undefined, progress: undefined, tone: undefined, check: undefined, mount: undefined, observe: undefined, dataMembers: [] };
+    return { isObject: false, object: undefined, point: undefined, id: undefined, title: undefined, order: undefined, valueType: undefined, capabilities: undefined, choices: undefined, manages: undefined, icon: undefined, side: undefined, letter: undefined, run: undefined, singular: undefined, plural: undefined, progress: undefined, tone: undefined, check: undefined, mount: undefined, observe: undefined, dataMembers: [] };
   }
   // Each member is read once. Validation and registration use only these values.
   const read: Record<string, unknown> = {
@@ -412,6 +441,9 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     choices: value.choices,
     manages: value.manages,
     icon: value.icon,
+    side: value.side,
+    letter: value.letter,
+    run: value.run,
     singular: value.singular,
     plural: value.plural,
     progress: value.progress,
@@ -440,6 +472,9 @@ function snapshotContribution(value: unknown): ContributionSnapshot {
     choices: read.choices === undefined ? undefined : snapshotChoices(read.choices),
     manages: managesCopy === undefined ? undefined : managesCopy === "not-array" ? managesRaw : managesCopy,
     icon: read.icon,
+    side: read.side,
+    letter: read.letter,
+    run: read.run,
     singular: read.singular,
     plural: read.plural,
     progress: read.progress,
@@ -493,6 +528,22 @@ function fieldProblems(value: ContributionSnapshot): string[] {
   return problems;
 }
 
+function declarationMembers(point: ExtensionPointId): readonly string[] {
+  switch (point) {
+    case "thread-field": return [...CHOICE_FIELD_MEMBERS, "observe"];
+    case "settings-section": return [...SETTINGS_SECTION_MEMBERS, "mount"];
+    case "composer-button":
+    case "cite-button": return [...COMPOSER_BUTTON_MEMBERS, "mount"];
+    case "sidebar-page": return [...SIDEBAR_PAGE_MEMBERS, "mount"];
+    case "message-check": return [...MESSAGE_CHECK_MEMBERS, "mount", "check"];
+    case "composer-below": return [...COMPOSER_BELOW_MEMBERS, "mount"];
+    case "right-panel-tab": return [...RIGHT_PANEL_TAB_MEMBERS, "mount"];
+    case "thread-menu":
+    case "group-menu": return [...MENU_MEMBERS, "run"];
+    default: return [...VIEW_CONTRIBUTION_MEMBERS, "mount"];
+  }
+}
+
 function contributionProblems(value: ContributionSnapshot, index: number, contractVersion: unknown): Problem[] {
   if (!value.isObject) {
     return [{ code: "invalid-contribution", message: `contribution ${index} must be an object` }];
@@ -519,6 +570,7 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   if (value.order !== undefined && (!Number.isInteger(value.order) || (value.order as number) < ORDER_MIN || (value.order as number) > ORDER_MAX)) {
     invalid(`order must be an integer from ${ORDER_MIN} to ${ORDER_MAX}`);
   }
+  if (value.point === "sidebar-widget" && !predates(contractVersion, "1.4")) invalid("sidebar-widget retired in 1.4");
   if (isViewPoint(value.point)) {
     if (typeof value.mount !== "function") invalid("mount must be a function");
     if (value.point === "settings-section" && value.manages !== undefined) {
@@ -532,15 +584,24 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
         invalid(`manages must list at most ${SETTINGS_MANAGES_MAX} distinct valid setting keys`);
       }
     }
-    if (value.point === "composer-button" && !isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
+    if ((value.point === "composer-button" || value.point === "cite-button") && !isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
+    if (value.point === "composer-below" && value.side !== "left" && value.side !== "right") invalid("side must be left or right");
+    if (value.point === "right-panel-tab") {
+      if ((value.icon !== undefined || value.letter !== undefined) && predates(contractVersion, "1.4")) invalid("icon and letter need contractVersion 1.4");
+      if (value.icon !== undefined && !isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
+      if (value.letter !== undefined && (typeof value.letter !== "string" || !/^[A-Za-z]$/u.test(value.letter))) invalid("letter must be a single ASCII letter");
+    }
     if (value.point === "message-check") {
       if (typeof value.check !== "function") invalid("check must be a function");
       const progress = titleProblem(value.progress);
       if (progress !== null) invalid(`progress ${progress}`);
       if (value.tone !== undefined && !(CHOICES_TONES as readonly unknown[]).includes(value.tone)) invalid(`tone must be one of ${CHOICES_TONES.join(", ")}`);
     }
-  } else {
+  } else if (value.point === "thread-field") {
     for (const problem of fieldProblems(value)) invalid(problem);
+  } else {
+    if (typeof value.run !== "function") invalid("run must be a function");
+    if (!isSvgIcon(value.icon)) invalid(ICON_PROBLEM);
   }
   for (const member of APPEARANCE_MEMBERS[value.point] ?? []) {
     if (predates(contractVersion, APPEARANCE_VERSION)) {
@@ -554,18 +615,7 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   }
   // A definition is its declaration plus functions: any other data member is one the schema does
   // not define. A non-function `mount` or `observe` and a misplaced `choices` have their own diagnostics.
-  const members: readonly string[] =
-    value.point === "settings-section"
-      ? [...SETTINGS_SECTION_MEMBERS, "mount"]
-      : value.point === "composer-button"
-        ? [...COMPOSER_BUTTON_MEMBERS, "mount"]
-        : value.point === "sidebar-page"
-          ? [...SIDEBAR_PAGE_MEMBERS, "mount"]
-          : value.point === "message-check"
-            ? [...MESSAGE_CHECK_MEMBERS, "mount", "check"]
-            : isViewPoint(value.point)
-              ? [...VIEW_CONTRIBUTION_MEMBERS, "mount"]
-              : [...CHOICE_FIELD_MEMBERS, "observe"];
+  const members = declarationMembers(value.point);
   for (const member of value.dataMembers) {
     if (members.includes(member)) continue;
     invalid(`has unknown member ${describeValue(member)}`);
@@ -590,9 +640,18 @@ function register(source: string, pluginId: string, contributions: readonly Cont
     if (point === "message-check") {
       return Object.freeze({ ...base, mount: value.mount, check: value.check, progress: value.progress, tone: value.tone ?? "neutral" }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
+    if (point === "thread-menu" || point === "group-menu") {
+      return Object.freeze({ ...base, run: value.run, icon: value.icon }) as unknown as RegisteredContribution<ExtensionPointId>;
+    }
     if (point !== "thread-field") {
       const manages = point === "settings-section" ? Object.freeze(Array.isArray(value.manages) ? [...(value.manages as readonly string[])] : []) : undefined;
-      return Object.freeze({ ...base, mount: value.mount, ...(manages === undefined ? {} : { manages }), ...(value.icon === undefined ? {} : { icon: value.icon }) }) as unknown as RegisteredContribution<ExtensionPointId>;
+      return Object.freeze({
+        ...base, mount: value.mount,
+        ...(manages === undefined ? {} : { manages }),
+        ...(value.icon === undefined ? {} : { icon: value.icon }),
+        ...(point === "composer-below" ? { side: value.side } : {}),
+        ...(point === "right-panel-tab" && value.letter !== undefined ? { letter: value.letter } : {}),
+      }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
     const choices = Array.isArray(value.choices) ? freezeChoices(value.choices as readonly ChoiceSnapshot[]) : null;
     return Object.freeze({

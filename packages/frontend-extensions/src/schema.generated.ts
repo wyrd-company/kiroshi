@@ -6,19 +6,21 @@ export type ContractVersion = string;
 
 export type ExtensionPointId = ExtensionPointThrough13 | InlinePoint | MenuPoint;
 
-export type InlinePoint = "message-action" | "composer-below" | "thread-header" | "composer-above" | "cite-button";
+export const INLINE_POINTS = ["message-action", "composer-below", "thread-header", "composer-above", "cite-button"] as const;
+export type InlinePoint = (typeof INLINE_POINTS)[number];
 
-export type MenuPoint = "thread-menu" | "group-menu";
+export const MENU_POINTS = ["thread-menu", "group-menu"] as const;
+export type MenuPoint = (typeof MENU_POINTS)[number];
 
 /** Where a contribution appears. `settings-section` arrived with contract version 1.1, `composer-button` with 1.2 and `message-check` with 1.3. */
-export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button", "message-check"] as const;
-export type ExtensionPointThrough13 = (typeof EXTENSION_POINTS)[number];
+export const EXTENSION_POINTS_THROUGH_13 = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button", "message-check"] as const;
+export type ExtensionPointThrough13 = (typeof EXTENSION_POINTS_THROUGH_13)[number];
 
 export type ViewPointId = ViewPointThrough13 | InlinePoint;
 
 /** Extension points whose contributions mount a view into a host element. */
-export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button", "message-check"] as const;
-export type ViewPointThrough13 = (typeof VIEW_POINTS)[number];
+export const VIEW_POINTS_THROUGH_13 = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button", "message-check"] as const;
+export type ViewPointThrough13 = (typeof VIEW_POINTS_THROUGH_13)[number];
 
 /** Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters. */
 export type PluginId = string;
@@ -443,6 +445,12 @@ export const REPORTED_MESSAGE_MAX_LENGTH = 200;
 export const PLUGIN_DECLARATION_MEMBERS = ["pluginId", "contractVersion", "contributions"] as const;
 /** The members a ViewContributionDeclaration has. The schema allows no others. */
 export const VIEW_CONTRIBUTION_MEMBERS = ["point", "id", "title", "order"] as const;
+/** The members a RightPanelTabDeclaration has. The schema allows no others. */
+export const RIGHT_PANEL_TAB_MEMBERS = ["point", "id", "title", "order", "icon", "letter"] as const;
+/** The members a ComposerBelowDeclaration has. The schema allows no others. */
+export const COMPOSER_BELOW_MEMBERS = ["point", "id", "title", "order", "side"] as const;
+/** The members a MenuDeclaration has. The schema allows no others. */
+export const MENU_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
 /** The members a SidebarPageDeclaration has. The schema allows no others. */
 export const SIDEBAR_PAGE_MEMBERS = ["point", "id", "title", "order", "icon"] as const;
 /** The members a SettingsSectionDeclaration has. The schema allows no others. */

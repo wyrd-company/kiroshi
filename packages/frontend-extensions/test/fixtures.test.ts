@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import {
-  VIEW_POINTS,
+  VIEW_POINTS_THROUGH_13,
   createRegistry,
   createScope,
   fieldFilterChoices,
@@ -112,7 +112,7 @@ function hostCalls(log: string[]): SidebarPageHost & RightPanelTabHost & Compose
 const syntheticLine = (root: FakeElement, point: string) => root.find((element) => element.getAttribute("data-synthetic-point") === point);
 
 describe("pinned synthetic contribution", () => {
-  for (const point of VIEW_POINTS) {
+  for (const point of VIEW_POINTS_THROUGH_13) {
     it(`${point}/synthetic mounts, receives its scope, updates and is disposed`, () => {
       const contribution = registry.find(point, SYNTHETIC_PLUGIN_ID, synthetic.contributions.find((entry) => entry.point === point)!.id);
       assert.ok(contribution);

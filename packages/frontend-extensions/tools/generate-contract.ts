@@ -30,8 +30,10 @@ type Schema = {
 /** Enumerations that the runtime also needs as arrays, named for their constants. */
 const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
   // Enumerate only the points the registry and scope builders implement.
-  ExtensionPointThrough13: "EXTENSION_POINTS",
-  ViewPointThrough13: "VIEW_POINTS",
+  ExtensionPointThrough13: "EXTENSION_POINTS_THROUGH_13",
+  InlinePoint: "INLINE_POINTS",
+  MenuPoint: "MENU_POINTS",
+  ViewPointThrough13: "VIEW_POINTS_THROUGH_13",
   FieldValueType: "FIELD_VALUE_TYPES",
   FieldCapability: "FIELD_CAPABILITIES",
   DiagnosticCode: "DIAGNOSTIC_CODES",
@@ -44,6 +46,9 @@ const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
 const MEMBER_CONSTANTS: Readonly<Record<string, string>> = {
   PluginDeclaration: "PLUGIN_DECLARATION_MEMBERS",
   ViewContributionDeclaration: "VIEW_CONTRIBUTION_MEMBERS",
+  RightPanelTabDeclaration: "RIGHT_PANEL_TAB_MEMBERS",
+  ComposerBelowDeclaration: "COMPOSER_BELOW_MEMBERS",
+  MenuDeclaration: "MENU_MEMBERS",
   SidebarPageDeclaration: "SIDEBAR_PAGE_MEMBERS",
   SettingsSectionDeclaration: "SETTINGS_SECTION_MEMBERS",
   ComposerButtonDeclaration: "COMPOSER_BUTTON_MEMBERS",

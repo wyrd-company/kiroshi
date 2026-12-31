@@ -20,7 +20,8 @@ import type {
   ThreadDetailsWidgetScope,
   ThreadRef,
   ThreadScope,
-  ViewPointThrough13 as ViewPointId,
+  MessageActionScope,
+  ViewPointId,
 } from "./contract.ts";
 import { setOwn } from "./internal.ts";
 
@@ -125,6 +126,18 @@ export function createCheckedMessage(input: unknown): CheckedMessage {
     providerInstanceId: text(source.providerInstanceId, "message.providerInstanceId"),
     model: text(source.model, "message.model"),
     delivery: delivery satisfies MessageDelivery,
+  });
+}
+
+export function createMessageActionScope(input: unknown): MessageActionScope {
+  const source = record(input, "scope");
+  const message = record(source.message, "scope.message");
+  const { role, text: body } = message;
+  if (role !== "user" && role !== "assistant") throw new TypeError("scope.message.role must be user or assistant");
+  if (typeof body !== "string") throw new TypeError("scope.message.text must be a string");
+  return Object.freeze({
+    thread: createThreadRef(source.thread),
+    message: Object.freeze({ messageId: text(message.messageId, "scope.message.messageId"), role, text: body }),
   });
 }
 
@@ -236,6 +249,11 @@ const builders: { readonly [P in ViewPointId]: (input: unknown) => ScopeByPoint[
   "settings-section": createSettingsSectionScope,
   "composer-button": createComposerButtonScope,
   "message-check": createMessageCheckScope,
+  "message-action": createMessageActionScope,
+  "composer-below": createThreadDetailsWidgetScope,
+  "composer-above": createThreadDetailsWidgetScope,
+  "thread-header": createThreadDetailsWidgetScope,
+  "cite-button": createThreadDetailsWidgetScope,
 };
 
 export function createScope<P extends ViewPointId>(point: P, input: unknown): ScopeByPoint[P] {
