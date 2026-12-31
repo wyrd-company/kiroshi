@@ -1,13 +1,19 @@
 import type { RegisteredContribution } from "../frontend-extensions/index.ts";
 import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuSeparator } from "../../components/ui/menu";
+import { getKiroshiActivation } from "./activation.ts";
 import { setContributionVisible, useContributionVisibility } from "./activation-react.ts";
 import { pluginTitle } from "./plugin-status.ts";
 import { useKiroshiRegistry } from "./registry.ts";
 import { usePluginSettings } from "./settings-parts.tsx";
 
-export function KiroshiDetailsMenu() {
+export function useKiroshiDetailsMenu() {
   const widgets = useKiroshiRegistry().contributions("thread-details-widget");
-  return widgets.length ? <PluginItems widgets={widgets} /> : null;
+  const visible = useContributionVisibility();
+  return {
+    items: widgets.length ? <PluginItems widgets={widgets} /> : null,
+    isDefault: widgets.every((widget) => visible(widget) === !widget.startsHidden),
+    reset: () => getKiroshiActivation().resetContributionVisibility(widgets.map((widget) => widget.qualifiedId)),
+  };
 }
 
 function PluginItems({ widgets }: { widgets: readonly RegisteredContribution<"thread-details-widget">[] }) {

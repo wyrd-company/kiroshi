@@ -182,13 +182,13 @@ What your team publishes applies at once, without signing in again. When it conf
 
 ## Choose where a plugin shows up
 
-Right-click the thread details card. Under **Plugins**, check or uncheck an item to show or hide it. You can bring it back from the same menu, even when the card shows no plugins.
+Right-click the thread details card. Under **Plugins**, check or uncheck an item to show or hide it. You can bring it back from the same menu, even when the card shows no plugins. **Reset to default** restores all the items in this menu, including those that start hidden. It leaves your choices for other places alone.
 
 For other places, open **Settings → Plugins** and choose the plugin. Under **Where it shows**, switch each item on or off. The thread details switches make the same changes as the menu. A plugin needs to be on and loaded for its switches to appear.
 
 ![Where it shows on the Issue Links page with switches for Linked issue and Reviewer](assets/plugin-places.png)
 
-These choices apply to your account on this computer. Hiding an item leaves the plugin running. Anything you hid before upgrading stays off. Older plugins can still open pages from the sidebar, but the block below the icons is gone.
+These choices apply across windows signed in to the same account on this computer. Hiding an item leaves the plugin running. Anything you hid before upgrading stays off. Older plugins can still open pages from the sidebar, but the block below the icons is gone.
 
 ## Keep several personal layers
 

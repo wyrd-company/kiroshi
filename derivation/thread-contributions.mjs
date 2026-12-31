@@ -18,16 +18,29 @@ const edit = (point, id, file, anchor, text, reason, mode = "after") => ({
 const store = "rightPanelStore.ts";
 const tabs = "components/RightPanelTabs.tsx";
 const chat = "components/ChatView.tsx";
+const detailsMenu = "components/chat/ThreadDetailsItemsMenu.tsx";
 const detailsPanel = "components/chat/ThreadDetailsPanel.tsx";
 
 export const threadContributionEdits = [
-  edit(details, "menu-import", "components/chat/ThreadDetailsItemsMenu.tsx",
+  edit(details, "menu-import", detailsMenu,
     'import { T, useMessages } from "gt-react";\n',
-    'import { KiroshiDetailsMenu } from "../../kiroshi/host/DetailsMenu";\n',
+    'import { useKiroshiDetailsMenu } from "../../kiroshi/host/DetailsMenu";\n',
     "Use the same plugin choices in both stock thread details menus."),
-  edit(details, "menu", "components/chat/ThreadDetailsItemsMenu.tsx",
+  edit(details, "menu-state", detailsMenu,
+    '  const m = useMessages();\n',
+    '  const kiroshiMenu = useKiroshiDetailsMenu();\n',
+    "Share the registered items between the plugin group and the reset action."),
+  edit(details, "menu-defaults", detailsMenu,
+    '          isDefaultThreadDetailsVisibility(visibility) && isDefaultThreadDetailsOrder(order)',
+    ' && kiroshiMenu.isDefault',
+    "Enable reset when a plugin item differs from its default."),
+  edit(details, "menu-reset", detailsMenu,
+    '        onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}',
+    '        onClick={() => {\n          kiroshiMenu.reset();\n          updateClientSettings(RESET_THREAD_DETAILS_ITEMS);\n        }}',
+    "Reset only the plugins in this menu alongside the stock items.", "replace"),
+  edit(details, "menu", detailsMenu,
     '      </MenuGroup>\n',
-    '      <KiroshiDetailsMenu />\n',
+    '      {kiroshiMenu.items}\n',
     "List plugin widgets after the built-in items."),
   edit(details, "import", detailsPanel,
     'import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";\n',
@@ -152,11 +165,11 @@ export const threadContributionEdits = [
     "Omits unassigned shortcuts.", "replace"),
   edit(panel, "chat-import", chat,
     'import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";\n',
-    'import { KiroshiPanelSlot, useKiroshiPanelViews } from "../kiroshi/host/ThreadContributions";\nimport { kiroshiPanelSurface } from "../kiroshi/host/panel-storage";\nimport { useKiroshiRegistry } from "../kiroshi/host/registry";\n',
+    'import { KiroshiPanelSlot, useKiroshiPanelViews } from "../kiroshi/host/ThreadContributions";\nimport { kiroshiPanelSurface } from "../kiroshi/host/panel-storage";\nimport { useVisibleContributions } from "../kiroshi/host/activation-react";\n',
     "Connects the conversation to the plugin panels and the shared host registry."),
   edit(panel, "chat-scope", chat,
     '  const activeProject = useProject(activeProjectRef);\n',
-    '  const kiroshiPanel = useKiroshiPanelViews(view.document, embedded ? null : activeThreadRef, activeProject?.id ?? null, isServerThread, rightPanelState.surfaces, activeRightPanelSurface?.id ?? null);\n  const kiroshiTabs = useKiroshiRegistry().contributions("right-panel-tab");\n',
+    '  const kiroshiPanel = useKiroshiPanelViews(view.document, embedded ? null : activeThreadRef, activeProject?.id ?? null, isServerThread, rightPanelState.surfaces, activeRightPanelSurface?.id ?? null);\n  const kiroshiTabs = useVisibleContributions("right-panel-tab");\n',
     "Passes the selected environment, project, thread and visibility to plugin instances."),
   edit(panel, "chat-launcher", chat,
     '          onAddDiff={addDiffSurfaceStable}\n',
