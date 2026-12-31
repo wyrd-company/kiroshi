@@ -82,7 +82,6 @@ function theWholeWay(name, environmentId, serverUrl, threads) {
       await applyOwnerChange(controller, session, { kind: "policy.put", policy: "keeper", plugins: [PLUGIN] });
       for (const selector of [{ kind: "controller" }, { kind: "agent", agentId: agent.agentId }]) await applyOwnerChange(controller, session, { kind: "binding.create", policy: "keeper", selector });
       await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
-      assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access: ["state.read", "state.write", "thread.read", "plugin.invoke"] } })).status, 200);
       await waitFor(async () => (await controller.v1("assignment", { session })).body.targets.every(({ plugins }) => plugins.some(({ status }) => status === "active")), { label: "the plugin on both targets" });
 
       const { createLiveActivation, kiroshiMemoryKey } = await loadFrontendRuntime(scratch);

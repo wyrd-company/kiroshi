@@ -139,7 +139,7 @@ describe("a thread that two people and an agent work in", () => {
     const [onServer] = dispatched();
     assert.deepEqual([onServer.caller, onServer.thread], [{ owner: "thread", origin: "agent" }, THREAD]);
 
-    // A person's own call still needs both.
+    // A person's own call still needs the plugin turned on.
     const refused = await controller.v1("calls", { method: "POST", session: people.Ben, body: { callId: "ben-off", operation: RUN, target: PLACES["the Controller"], input: { steps: [] } } });
     assert.deepEqual([refused.status, refused.body.error.reason], [403, "plugin_disabled"]);
   });
@@ -260,6 +260,22 @@ describe("a thread that two people and an agent work in", () => {
       assert.deepEqual(values(elsewhere), ["invalid_input/target_conflict"]);
     });
 
+    test("both targets check declared access before input and reject malformed requests before performing them", async () => {
+      const performed = () => controller.extensions.agents.transcripts().flatMap(({ frames }) => frames).filter(({ message }) => message.type === "host_perform").length;
+      const before = performed();
+      for (const target of Object.values(PLACES)) {
+        const options = { target, thread: THREAD };
+        const malformed = await asPerson("Ben", [{ operation: "thread.read", input: [] }], options);
+        assert.deepEqual(values(malformed), ["invalid_input/malformed_request"]);
+        for (const input of [{ command: "send" }, []]) {
+          const steps = [{ operation: "thread.command", input }];
+          const { body } = await controller.v1("calls", { method: "POST", session: people.Ben, body: { callId: `call-${(calls += 1)}`, operation: RUN, ...options, input: { steps } } });
+          assert.equal(body.error?.reason, "access_revoked", JSON.stringify(body));
+        }
+      }
+      assert.equal(performed(), before);
+    });
+
     test("no person's pairing serves a call without a person", async () => {
       const steps = [{ operation: "thread.read", input: {} }];
       assert.equal((await asPerson("Ana", steps, { target: PLACES["the server's Agent"], thread: THREAD }))[0].result.title, "Release notes");
@@ -341,6 +357,12 @@ test("an Agent of protocol 1.5 runs what a person began, and nothing without one
   assert.deepEqual([error.code, error.reason], ["unavailable", "incompatible"]);
   const dispatches = controller.extensions.agents.transcripts().flatMap(({ frames }) => frames.map(({ message }) => message)).filter(({ type }) => type === "dispatch");
   assert.deepEqual(dispatches.map(({ caller }) => caller.kind), ["user"]);
+
+  for (const input of [{}, []]) {
+    const steps = [{ operation: "thread.read", input }];
+    const { body } = await controller.v1("calls", { method: "POST", session, body: { ...call, callId: Array.isArray(input) ? "read-array" : "read-object", thread: THREAD, input: { steps } } });
+    assert.equal(body.error?.reason, "access_revoked", JSON.stringify(body));
+  }
 });
 
 test("what a plugin made for 0.6 kept for a person is still there, for it and for the version that names owners", async (t) => {

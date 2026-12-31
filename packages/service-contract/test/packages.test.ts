@@ -14,6 +14,7 @@ import {
   checkPinCompatibility,
   checkPluginRemoval,
   describeBackendExposure,
+  declaresHostOperation,
   hasHostOperationAccess,
   pluginRelease,
   validateDependencyGraph,
@@ -350,6 +351,19 @@ describe("plugin package schema and rules", () => {
     assertSchema("StartupValidationResult", tamperedStartup);
     assert.equal(tamperedStartup.ok, false);
     assert.equal(tamperedStartup.issues[0]?.code, "integrity_mismatch");
+  });
+
+  it("requires the declared operation even when the input is malformed", () => {
+    for (const input of [{}, []]) {
+      assert.equal(declaresHostOperation("thread.read", input, []), false);
+      assert.equal(declaresHostOperation("thread.read", input, ["thread.read"]), true);
+      assert.equal(declaresHostOperation("shared.list", input, ["shared.read"]), true);
+      assert.equal(declaresHostOperation("shared.delete", input, ["shared.read"]), false);
+      assert.equal(declaresHostOperation("shared.delete", input, ["shared.write"]), true);
+    }
+    assert.equal(declaresHostOperation("connection.call", { connection: "other" }, ["connection.call:issues"]), false);
+    assert.equal(declaresHostOperation("connection.call", { connection: "issues" }, ["connection.call:issues"]), true);
+    assert.equal(declaresHostOperation("plugin.invoke", { operation: "example.notes/v1/add" }, ["plugin.invoke:example.other"]), false);
   });
 
   it("validates host operation request inputs and access matching", () => {

@@ -23,7 +23,7 @@ import {
   decideCall,
   emptyLedger,
   finishCall,
-  hasHostOperationAccess,
+  declaresHostOperation,
   invocationCaller,
   pairingThrough,
   parseOperationName,
@@ -512,9 +512,8 @@ export function createOperationDispatcher({
       const recheckAccess = async (stage, details) => {
         const baseCheck = recheckInvocationAuthority();
         if (!baseCheck.ok) return baseCheck;
-        if (stage === "host_operation") {
-          const check = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
-          if (check.ok && !hasHostOperationAccess(check.requiredAccess, manifest.uses)) return { ok: false, reason: "access_revoked" };
+        if (stage === "host_operation" && !declaresHostOperation(details.operation, details.input, manifest.uses)) {
+          return { ok: false, reason: "access_revoked" };
         }
         return { ok: true };
       };
@@ -640,8 +639,10 @@ export function createOperationDispatcher({
           thread: verifiedThread,
           deadlineAt,
           recheckAccess,
-          authorizeAgentHostOp: ({ operation: hostOpName, input: hostInput }) =>
-            hostOperations.authorizeForAgent({
+          authorizeAgentHostOp: ({ operation: hostOpName, input: hostInput }) => {
+            const check = validateHostOperationRequest(hostOpName, hostInput, manifest.backend.backendContract);
+            if (!check.ok) return { perform: false, outcome: { error: { code: "invalid_input", reason: "malformed_request", message: check.message } } };
+            return hostOperations.authorizeForAgent({
               operation: hostOpName,
               input: hostInput,
               userId: callerModel.userId,
@@ -649,7 +650,8 @@ export function createOperationDispatcher({
               target,
               thread: verifiedThread,
               begun,
-            }),
+            });
+          },
           runControllerHostOp: ({ requestId, operation: hostOpName, input: hostInput, signal: opSignal }) =>
             handleHostOpOnController({
               requestId,

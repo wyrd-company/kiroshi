@@ -1239,6 +1239,24 @@ export function validateInstalledSet(options: {
 const isStateKey = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
 const isRevision = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
+// Resolve access even for malformed input. An undeclared operation is refused before checking its arguments.
+function hostOperationAccess(operation: HostOperationName, input: unknown): AccessName {
+  if (operation === "shared.list") return "shared.read";
+  if (operation === "shared.delete") return "shared.write";
+  if (isRecord(input)) {
+    if (operation === "connection.call" && typeof input.connection === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/u.test(input.connection)) return `connection.call:${input.connection}`;
+    if (operation === "plugin.invoke" && typeof input.operation === "string") {
+      const target = parseOperationName(input.operation);
+      if (target) return `plugin.invoke:${target.pluginId}`;
+    }
+  }
+  return operation;
+}
+
+export function declaresHostOperation(operation: string, input: unknown, uses: readonly AccessName[]): boolean {
+  return HOST_OP_SET.has(operation) && hasHostOperationAccess(hostOperationAccess(operation as HostOperationName, input), uses);
+}
+
 /**
  * Validates the input object of one Kiroshi host operation, as the backend contract version that the
  * plugin declares defines it, and returns the required access name.
@@ -1255,26 +1273,27 @@ export function validateHostOperationRequest(
     return { ok: false, message: `Host operation \`${operation}\` input must be a JSON object.` };
   }
   const op = operation as HostOperationName;
+  const requiredAccess = hostOperationAccess(op, input);
   if ((op === "state.read" || op === "state.write") && acceptsVersion(backendContract, OWNED_CONTRACT_VERSION)) {
-    if (isApiValue(op === "state.read" ? "StateRead" : "StateWrite", input, "1.6")) return { ok: true, operation: op, requiredAccess: op };
+    if (isApiValue(op === "state.read" ? "StateRead" : "StateWrite", input, "1.6")) return { ok: true, operation: op, requiredAccess };
     return { ok: false, message: `\`${op}\` requires an \`owner\` (\`thread\`, \`team\` or \`person\`), a string \`key\` (1..128 chars)${op === "state.write" ? ", a `value` and at most an `expectedRevision`" : ""}, and nothing else.` };
   }
   switch (op) {
     case "config.read": {
       if (Object.keys(input).length > 0) return { ok: false, message: "`config.read` takes an empty object." };
-      return { ok: true, operation: op, requiredAccess: "config.read" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "state.read": {
       if (typeof input.key !== "string" || input.key.length === 0 || input.key.length > 128) {
         return { ok: false, message: "`state.read` requires a non-empty string `key` (1..128 chars)." };
       }
-      return { ok: true, operation: op, requiredAccess: "state.read" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "state.write": {
       if (typeof input.key !== "string" || input.key.length === 0 || input.key.length > 128 || !Object.hasOwn(input, "value")) {
         return { ok: false, message: "`state.write` requires a non-empty string `key` and a `value`." };
       }
-      return { ok: true, operation: op, requiredAccess: "state.write" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "shared.list": {
       if (input.prefix !== undefined && (typeof input.prefix !== "string" || input.prefix.length > 128)) {
@@ -1283,11 +1302,11 @@ export function validateHostOperationRequest(
       if (input.after !== undefined && !isStateKey(input.after)) {
         return { ok: false, message: "`shared.list` takes the `next` of an earlier page as `after`." };
       }
-      return { ok: true, operation: op, requiredAccess: "shared.read" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "shared.read": {
       if (!isStateKey(input.key)) return { ok: false, message: "`shared.read` requires a non-empty string `key` (1..128 chars)." };
-      return { ok: true, operation: op, requiredAccess: "shared.read" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "shared.write": {
       if (!isStateKey(input.key) || !Object.hasOwn(input, "value")) {
@@ -1296,38 +1315,37 @@ export function validateHostOperationRequest(
       if (input.expectedRevision !== null && !isRevision(input.expectedRevision)) {
         return { ok: false, message: "`shared.write` requires `expectedRevision`: the revision last read, or null for a new key." };
       }
-      return { ok: true, operation: op, requiredAccess: "shared.write" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "shared.delete": {
       if (!isStateKey(input.key) || !isRevision(input.expectedRevision)) {
         return { ok: false, message: "`shared.delete` requires a non-empty string `key` (1..128 chars) and the `expectedRevision` last read." };
       }
-      return { ok: true, operation: op, requiredAccess: "shared.write" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "thread.read": {
-      return { ok: true, operation: op, requiredAccess: "thread.read" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "thread.command": {
       if (typeof input.command !== "string" || input.command.length === 0 || input.command.length > 128) {
         return { ok: false, message: "`thread.command` requires a non-empty string `command`." };
       }
-      return { ok: true, operation: op, requiredAccess: "thread.command" };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "connection.call": {
-      if (typeof input.connection !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(input.connection)) {
+      if (requiredAccess === "connection.call") {
         return { ok: false, message: "`connection.call` requires a valid `connection` identifier." };
       }
       if (typeof input.action !== "string" || input.action.length === 0 || input.action.length > 128) {
         return { ok: false, message: "`connection.call` requires a non-empty string `action`." };
       }
-      return { ok: true, operation: op, requiredAccess: `connection.call:${input.connection}` };
+      return { ok: true, operation: op, requiredAccess };
     }
     case "plugin.invoke": {
-      if (typeof input.operation !== "string" || !QUALIFIED_OPERATION_NAME_PATTERN.test(input.operation)) {
+      if (requiredAccess === "plugin.invoke") {
         return { ok: false, message: "`plugin.invoke` requires a qualified `operation` name." };
       }
-      const parsed = parseOperationName(input.operation)!;
-      return { ok: true, operation: op, requiredAccess: `plugin.invoke:${parsed.pluginId}` };
+      return { ok: true, operation: op, requiredAccess };
     }
   }
 }

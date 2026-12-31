@@ -8,7 +8,7 @@ import {
   API_VERSION,
   assignedPlugins,
   decideCall,
-  hasHostOperationAccess,
+  declaresHostOperation,
   pairingThrough,
   reachConfirmed,
   validateHostOperationRequest,
@@ -251,9 +251,8 @@ export function createPluginRunner({
           async recheckAccess(stage, details) {
             const baseCheck = recheckInvocationAuthority();
             if (!baseCheck.ok) return baseCheck;
-            if (stage === "host_operation") {
-              const check = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
-              if (check.ok && !hasHostOperationAccess(check.requiredAccess, manifest.uses)) return { ok: false, reason: "access_revoked" };
+            if (stage === "host_operation" && !declaresHostOperation(details.operation, details.input, manifest.uses)) {
+              return { ok: false, reason: "access_revoked" };
             }
             return { ok: true };
           },
