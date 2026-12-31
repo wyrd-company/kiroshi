@@ -17,7 +17,7 @@ It writes `results.json`, four screenshots of each page (computer and phone, lig
 
 Add `--docs` to also replace the images of the walk in `docs/user/assets/`: those of the plugin pages (including `controller-add-list.png` and `controller-add-plugin.png`), Servers and People, with `updates` those of an update, with `settings` those of a plugin's settings, with `people` those of the required plugin flow (`controller-plugin-people.png` and `controller-plugin-people.gif`), with `checks` those of a step that is left on a server, and with `sources` and `source-failures` those of GitHub organizations.
 
-The `places` walk imports and restores team settings, inspects a setting’s source, adds a package from a folder and shows what the page says of the same version, a newer one and a folder that is not there, changes groups and an existing shared rule, removes an offline server and lets a rejected server ask again. Its Agent retries every half second to keep the walk short. With `--docs` it also replaces the screenshots of those steps.
+The `places` walk imports and restores team settings, inspects a setting’s source, adds a package from a folder and installs the same version again, and shows what the page says of a newer one and a folder that is not there, changes groups and an existing shared rule, removes an offline server and lets a rejected server ask again. Its Agent retries every half second to keep the walk short. With `--docs` it also replaces the screenshots of those steps.
 
 In the walk `checks`, the server studio runs the `kiroshi agent` program in a process of its own beside a synthetic T3 Code server, with its own home folder and programs. The command of the step runs there for real, and npm fetches the program from the walk's own registry.
 

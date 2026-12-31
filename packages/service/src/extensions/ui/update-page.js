@@ -4,7 +4,7 @@ import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
 import { ADD, back, byStaged, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { closed, useLines, lacks, listed, nameOf, organizationOf, originOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
+import { countedInstall, useLines, lacks, listed, nameOf, organizationOf, originOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot, whyUnread } from "./words.js";
 
 /** What an author does with a package that holds the version that is installed. */
 export const RAISE = "To install a change, give it a higher version.";
@@ -35,7 +35,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
   }
 
   /** Why the Controller did not take the new version. The installed one runs in each case. */
-  function refused({ reason, names = [], message }) {
+  function refused({ code, reason, names = [], message }) {
     const { version, source: origin } = installed(pluginId);
     const source = sourceOf(origin) ?? "npm";
     const works = `${version} keeps working. Nothing was changed.`;
@@ -45,11 +45,11 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       source_unreachable: () => box("warning", `${siteOf(source)} is not available right now`, works, retry()),
       source_refused: () => box("warning", `GitHub needs another token for ${organizationOf(source)}`, `Enter it under Add a plugin, beside the organization's name. ${works}`, h("a", { class: "btn", href: ADD }, "Add a plugin")),
       unknown_version: () => box("warning", `This version is no longer on ${siteOf(source)}`, works, retry()),
-      invalid_package: () => box("error", "This version cannot be installed", `${staged ? "Its code does not start. The Controller's log says why." : "Its package is damaged, or its code does not start."} ${works}`),
+      invalid_package: () => box("error", "This version cannot be installed", `${staged ? "Its code does not start. The Controller's log says why." : "Its package is damaged, or its code does not start."} ${works}`, staged && from && retry()),
       incompatible_upgrade: () => box("error", "This version does not fit here", `${others.length > 0 ? `It does not suit ${listed(others)}, which it needs or which needs it.` : "It needs another version of Kiroshi."} ${works}`),
     };
     // Only the person who chose a folder or a registry can put right what is wrong there, so they read what it is.
-    if (from && !staged && reason !== "unreachable") return box("error", "This version cannot be installed", `${closed(message)} ${works}`, retry());
+    if (from && !staged && reason !== "unreachable") return box("error", ...whyUnread({ code, message }, from, "This version cannot be installed", works), retry());
     return (known[reason] ?? (() => box("error", "The update was not installed", message ?? works)))();
   }
 
@@ -66,7 +66,9 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     const other = h("a", { class: "btn", href: `${pluginAddress(pluginId)}/versions` }, "Back to Versions");
     if (brought.pluginId !== pluginId) return box("warning", "This package holds another plugin", `It is ${nameOf(brought)} (${brought.pluginId}). Nothing was changed.`, other);
     if (!same) return box("warning", "This package comes from somewhere else", `The installed plugin is ${originOf(installed(pluginId))}, and takes versions only from there. Nothing was changed.`, other);
-    return offer ? undefined : box("warning", `${brought.version} is not newer`, `Version ${version} is installed. ${RAISE}`, other);
+    if (offer) return undefined;
+    if (from.kind === "local" && brought.version === version) return box("info", "Nothing changed in the folder", `It holds exactly what is installed, ${version}.`, retry());
+    return box("warning", `${brought.version} is not newer`, `Version ${version} is installed. ${RAISE}`, other);
   }
 
   async function stage(version) {
@@ -176,7 +178,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     const { version } = published;
     const stops = blocked.length > 0;
     const isKept = blocked.some(({ policies }) => policies.length > 0);
-    const label = stops ? `Stop on ${listed(blocked.map(({ target }) => placeName(target)))} and update` : `Update to ${version}`;
+    const label = staged.again && !stops ? "Install again" : stops ? `Stop on ${listed(blocked.map(({ target }) => placeName(target)))} and update` : `Update to ${version}`;
     const button = h("button", { type: "submit", id: "update", class: "btn btn-primary" }, label);
     // Beside the button, where the person who pressed it looks.
     const problem = h("div", {}, notice);
@@ -198,7 +200,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       updating = true;
       button.disabled = true;
       if (corrections) corrections.element.disabled = true;
-      button.replaceChildren("Updating…");
+      button.replaceChildren(staged.again ? "Installing…" : "Updating…");
       problem.replaceChildren();
       notice = null;
       const answer = await request("plugins/update", { method: "POST", body: { requestId: sent.requestId, ...body } });
@@ -211,7 +213,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       if (corrections) corrections.element.disabled = false;
       await takeRefusal(errorOf(answer));
       draw();
-      return document.getElementById("update")?.focus();
+      return document.getElementById(staged ? "update" : "retry")?.focus();
     }
 
     /** Shows what an update was refused for, and what is true now. */
@@ -224,7 +226,12 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       }
       const places = new Set(staged.places.map(({ target }) => targetKey(target)));
       const isOutdated = ["exposure_unconfirmed", "revision_conflict", "unknown_version", "unknown_agent", "unknown_plugin", "runtime_unknown"].includes(error.reason) || error.names?.some((target) => places.has(target));
-      if (!isOutdated) return void (notice = error.reason === "unreachable" ? box("error", "Kiroshi does not answer", "Press the button again. The update is not installed twice.") : refused(error));
+      if (!isOutdated) {
+        notice = error.reason === "unreachable" ? box("error", "Kiroshi does not answer", "Press the button again. The update is not installed twice.") : refused(error);
+        // Its author changes the folder now, so trying again has to read it again.
+        if (from && error.reason === "invalid_package") staged = null;
+        return;
+      }
       // Something else changed since this page was read, or the Controller started again and dropped the package.
       await readInstalled();
       if (!installed(pluginId) || !(from || installed(pluginId).update)) return;
@@ -236,11 +243,11 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       "form",
       { class: "stack", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void submit(); } },
       stops && blockedBox(plugin, version),
-      newsPanel(published),
+      !(staged.again && staged.notes.length === 0) && newsPanel(published),
       changesPanel(),
       corrections && h("section", { class: "panel" }, corrections.element),
       problem,
-      h("div", { class: "actions" }, !isKept && button, h("a", { class: "btn", href: pluginAddress(pluginId) }, stops ? `Keep ${plugin.version}` : "Not now"), !isKept && h("span", { class: "muted" }, `You cannot go back to ${plugin.version} afterwards.`)),
+      h("div", { class: "actions" }, !isKept && button, h("a", { class: "btn", href: pluginAddress(pluginId) }, stops ? `Keep ${plugin.version}` : "Not now"), !isKept && h("span", { class: "muted" }, staged.again ? "You cannot go back to what is installed now." : `You cannot go back to ${plugin.version} afterwards.`)),
     );
   }
 
@@ -255,7 +262,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     fill(
       `Update ${name}`,
       link,
-      h("div", { class: "page-head plugin-head" }, mark(staged?.plugin ?? plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, `Update ${name}${version ? ` to ${version}` : ""}`), h("p", {}, `You have ${plugin.version}.`), staged && byStaged(staged))),
+      h("div", { class: "page-head plugin-head" }, mark(staged?.plugin ?? plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, staged?.again ? `Install ${name} again` : `Update ${name}${version ? ` to ${version}` : ""}`), h("p", {}, `You have ${plugin.version}. `, staged?.again && countedInstall(staged.source, version)), staged && byStaged(staged))),
       h("div", { class: "stack narrow" }, staged ? (form ??= makeForm(plugin)) : (notice ?? h("p", { class: "muted", role: "status" }, "Fetching the new version and checking it…"))),
     );
   }

@@ -142,9 +142,10 @@ export function packTarball(entries, { prefix = "package" } = {}) {
 
 /**
  * Packs a local package directory into a deterministic gzipped tarball without running any scripts.
- * Rejects symbolic links and special files inside the package directory.
+ * Rejects symbolic links and special files inside the package directory. `version` takes the place of
+ * the one in its package.json.
  */
-export function packDirectoryToTarball(directoryPath) {
+export function packDirectoryToTarball(directoryPath, { version } = {}) {
   const root = resolve(directoryPath);
   const entries = [];
 
@@ -161,7 +162,8 @@ export function packDirectoryToTarball(directoryPath) {
       if (stat.isDirectory()) {
         walk(full, rel);
       } else if (stat.isFile()) {
-        entries.push({ path: rel, content: readFileSync(full) });
+        const content = readFileSync(full);
+        entries.push({ path: rel, content: version !== undefined && rel === "package.json" ? Buffer.from(`${JSON.stringify({ ...JSON.parse(content), version }, null, 2)}\n`) : content });
       } else {
         throw new Error(`Refusing to pack non-regular file in local package: ${rel}`);
       }

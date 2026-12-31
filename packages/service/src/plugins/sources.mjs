@@ -2,8 +2,8 @@
 // registries, private authenticated registries, and local development directories. Credentials stay
 // strictly on the Controller, never cross to another origin or persist to Agent records, and
 // lifecycle scripts are never executed.
-import { statSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { packDirectoryToTarball, sha512Integrity, verifyIntegrity } from "./tarball.mjs";
 
@@ -197,6 +197,15 @@ export async function downloadListed(site, url, integrity, { token, maxBytes = D
   return { bytes, integrity };
 }
 
+/** A folder's package.json, or undefined when it has none that can be read. Its check says so later. */
+function readPackageJson(dir) {
+  try {
+    return JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Fetches or packs a plugin package and any locked dependencies from:
  * - `public-registry`: `{ kind: "public-registry", registryUrl, packageName, version }`
@@ -205,9 +214,12 @@ export async function downloadListed(site, url, integrity, { token, maxBytes = D
  * - `local`: `{ kind: "local", directory, lockedDependencies?: [{ name, version, directory }] }`
  *
  * Lifecycle scripts are never executed on any source. `metadata` is what the list read of the version, with
- * the `token` for GitHub. Such a package is held to the addresses and the hash of its source.
+ * the `token` for GitHub. Such a package is held to the addresses and the hash of its source. `versionFor`
+ * answers the version that a folder's package gets in place of its own, or undefined to keep that. It gets
+ * the package.json and a function that says what the package's hash would be with a version. The version
+ * that the folder has stays in the source.
  */
-export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX_TARBALL_BYTES, metadata, token } = {}) {
+export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX_TARBALL_BYTES, metadata, token, versionFor } = {}) {
   if (!source || typeof source !== "object") {
     throw new PackageSourceError("invalid_source", "Package source must be an object.");
   }
@@ -226,7 +238,10 @@ export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX
     if (!stat.isDirectory()) {
       throw new PackageSourceError("invalid_source", `${dir} on the Controller is not a folder.`);
     }
-    const primaryBytes = packDirectoryToTarball(dir);
+    const own = readPackageJson(dir);
+    const pack = (version) => packDirectoryToTarball(dir, { version });
+    const version = versionFor?.(own, (candidate) => sha512Integrity(pack(candidate)));
+    const primaryBytes = pack(version);
     if (primaryBytes.byteLength > maxTarballBytes) {
       throw new PackageSourceError("tarball_too_large", "Packed local package exceeds maximum byte limit.", 413);
     }
@@ -242,7 +257,7 @@ export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX
       });
     }
     return {
-      sourceDescriptor: { kind: "local", directory: dir },
+      sourceDescriptor: { kind: "local", directory: dir, ...(version !== undefined && { version: own.version }) },
       primary: {
         name: null,
         version: null,

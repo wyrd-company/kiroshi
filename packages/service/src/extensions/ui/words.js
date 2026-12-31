@@ -47,7 +47,15 @@ export function sourceName(source) {
 }
 
 /** What the Controller said, closed so that a sentence can follow. */
-export const closed = (message) => (/[.!?]$/u.test(message) ? message : `${message}.`);
+const closed = (message) => (!message ? "Kiroshi refused it." : /[.!?]$/u.test(message) ? message : `${message}.`);
+
+/** Why a package from a folder or a registry was not read, for the owner who chose it: a title when it is another than `title`, and what to do. `then` says what stays. */
+export const whyUnread = ({ code, message }, from, title, then) => code === "not_found" && from.kind === "local"
+  ? [`There is no folder ${from.directory}`, `Check its path. Kiroshi looks for it on the machine that the Controller runs on. ${then}`]
+  : [title, `${closed(message)} ${then}`];
+
+/** Why a version from a folder is another than its author wrote, or undefined when it is not. */
+export const countedInstall = (source, version) => source?.version && `Its package.json says ${source.version}. Kiroshi counts each install of it from the folder, so this one is ${version}.`;
 
 /** An installed package and where it came from, inside a sentence. */
 export const originOf = ({ packageName, source }) => `${packageName} from ${sourceName(source).replace(/^A /u, "a ")}`;

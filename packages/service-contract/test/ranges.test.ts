@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { acceptsVersion, comparePackageVersions, negotiateVersion, parseRange, satisfiesRange } from "../src/index.ts";
+import { acceptsVersion, comparePackageVersions, isSameRelease, negotiateVersion, parseRange, satisfiesRange } from "../src/index.ts";
 
 // [version, range, npm's answer], from `semver.satisfies` for release versions.
 const CASES: readonly (readonly [string, string, boolean])[] = [
@@ -55,7 +55,14 @@ describe("version order", () => {
     for (const [index, version] of ordered.entries()) {
       for (const [other, candidate] of ordered.entries()) assert.equal(Math.sign(comparePackageVersions(candidate, version)), Math.sign(other - index), `${candidate} against ${version}`);
     }
-    assert.equal(comparePackageVersions("1.0.0+build.2", "1.0.0+build.1"), 0, "build metadata does not count");
+    assert.equal(comparePackageVersions("1.0.0+build.2", "1.0.0+build.1"), 0, "other build metadata does not count");
+    const again = ["1.0.0", "1.0.0+2", "1.0.0+3", "1.0.0+10", "1.0.1", "1.0.1+2"];
+    for (const [index, version] of again.entries()) {
+      for (const [other, candidate] of again.entries()) assert.equal(Math.sign(comparePackageVersions(candidate, version)), Math.sign(other - index), `${candidate} against ${version}`);
+      assert.equal(satisfiesRange(version, "^1.0.0"), true);
+      assert.equal(satisfiesRange(version, "1.0.0"), index < 4);
+      assert.equal(isSameRelease(version, "1.0.0"), index < 4);
+    }
   });
 });
 

@@ -122,7 +122,8 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
     /**
      * Stages a package that no source lists, from a folder or another registry. It answers what the same
      * pages need as for a listed one: `installed` when the plugin is there from the same place, and what
-     * an update changes when the package is newer.
+     * an update changes when the package is newer. `again` says that a folder has the installed version
+     * again, which installs as an update of its own.
      */
     async stageUnlisted(user, source, controllerModel) {
       const report = await plugins.stagePackage(user, source, { controllerModel });
@@ -132,7 +133,8 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
       const installed = plugins.hasSameOrigin(entry) ? plugins.getInstalledPlugin(pluginId).version : undefined;
       const plugin = { packageName, version, pluginId, ...disclosureOf(manifest), ...wordsOf(manifest, entry.description) };
       const isNewer = installed !== undefined && comparePackageVersions(version, installed) > 0;
-      return [201, { ...report, plugin, ...partsOf(report), ...(installed && { installed }), ...(isNewer ? adding.reviewUpdate(user, stagedId) : adding.review(user, stagedId)) }];
+      const again = isNewer && report.source.kind === "local" && report.source.version !== undefined;
+      return [201, { ...report, plugin, ...partsOf(report), ...(installed && { installed }), ...(again && { again }), ...(isNewer ? adding.reviewUpdate(user, stagedId) : adding.review(user, stagedId)) }];
     },
 
     /** Stages a newer version of an installed plugin from where the plugin came from. */

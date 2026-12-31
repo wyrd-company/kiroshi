@@ -222,22 +222,23 @@ export function resume(o) { return [0, o]; }`,
     assert.equal(syncRevokedReach.rejected[0]?.reason, "exposure_unconfirmed");
     assert.equal(agentStore.resolveBackend("ex.js", "1.0.0"), null);
 
-    // P1-11: Re-activate JS v1.0.0, then edit local fixture WITHOUT bumping version 1.0.0 -> Agent MUST detect changed hash and fetch new bytes!
+    // P1-11: Re-activate JS v1.0.0. A Controller that lost its store installs an edited package as 1.0.0 too -> Agent MUST detect changed hash and fetch new bytes!
     await agentStore.syncAssignment([jsConfirmed], async (i) => manager.getTarballBytes(i));
     writeJsPluginDir(jsDir, {
       pluginId: "ex.js",
       version: "1.0.0",
       backendCode: `export function invoke(m) { return [0, { echoed: "v1-edited:" + m.input.text }]; }\nexport function resume(o) { return [0, o]; }\n`,
     });
-    const sJsEdited = await manager.stagePackage(OWNER, { kind: "local", directory: jsDir });
-    await manager.trustAndPin(OWNER, { stagedId: sJsEdited.stagedId });
-    const jsEditedEntry = manager.buildAgentAssignmentEntry("ex.js", { reachConfirmed: true });
+    const fresh = createPluginManager({ storeDir: join(dir, "ctrl-p-fresh"), controllerRuntime: CONTROLLER_RUNTIME, workerHost: ctrlHost });
+    const sJsEdited = await fresh.stagePackage(OWNER, { kind: "local", directory: jsDir });
+    await fresh.trustAndPin(OWNER, { stagedId: sJsEdited.stagedId });
+    const jsEditedEntry = fresh.buildAgentAssignmentEntry("ex.js", { reachConfirmed: true });
     assert.notEqual(jsEditedEntry.packages[0].integrity, jsConfirmed.packages[0].integrity);
 
     let fetchedCount = 0;
     const syncUpdated = await agentStore.syncAssignment([jsEditedEntry], async (i) => {
       fetchedCount += 1;
-      return manager.getTarballBytes(i);
+      return fresh.getTarballBytes(i);
     });
     assert.equal(fetchedCount, 1, "Agent must fetch changed tarball even when version string is unchanged");
     assert.deepEqual(syncUpdated.active, [{ pluginId: "ex.js", version: "1.0.0" }]);

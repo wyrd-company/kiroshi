@@ -9,6 +9,8 @@ export function packageActions({ request, installed, navigate, refresh }) {
   /** Asks where the package is. The page that adds a listed plugin, or updates `plugin`, does the rest. */
   function open(plugin) {
     const folder = input("package-folder", "/srv/plugins/example");
+    // Its author comes back here after each change.
+    if (plugin?.source.kind === "local") folder.value = plugin.source.directory;
     const name = input("package-name", "@example/links");
     const version = input("package-version", "1.0.0");
     const registry = input("package-registry", "https://registry.npmjs.org", "url");

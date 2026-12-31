@@ -1,7 +1,7 @@
 // Newer versions of the installed plugins: the Controller looks for each at the source it came from,
 // and keeps what it found in memory. A plugin from a folder or from another registry has no source
 // to look at.
-import { comparePackageVersions, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { comparePackageVersions, isApiValue, isSameRelease } from "@wyrd-company/kiroshi-service-contract";
 
 import { PackageSourceError, sourceOf } from "../plugins/sources.mjs";
 import { StoredSecretError } from "./stored-secrets.mjs";
@@ -30,7 +30,7 @@ export function createPluginUpdates({ plugins, catalogOf, changed, clock = Date.
   /** The newer version of an installed plugin, or null when none is known. */
   function updateOf(plugin) {
     const latest = looked.get(originOf(plugin)?.key)?.latest;
-    return latest && comparePackageVersions(latest.version, plugin.version) > 0 ? latest : null;
+    return latest && comparePackageVersions(latest.version, plugin.version) > 0 && !isSameRelease(latest.version, plugin.version) ? latest : null;
   }
 
   async function lookAt(pluginId, { source, catalog, packageName, key }, began) {

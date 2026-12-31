@@ -11,8 +11,8 @@ import { createSettings } from "./plugin-settings.js";
 import { createSources } from "./plugin-sources.js";
 import { createUpdatePage, RAISE } from "./update-page.js";
 import {
-  closed,
   codeCanRead,
+  countedInstall,
   counted,
   descriptionOf,
   exposureOf,
@@ -31,6 +31,7 @@ import {
   targetKey,
   useLines,
   whyNot,
+  whyUnread,
 } from "./words.js";
 
 function usesList(plugin) {
@@ -407,7 +408,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       },
     };
     /** Only the person who chose a folder or a registry can put right what is wrong there, so they read what it is. */
-    const refusedUnread = (error) => (error.reason === "unreachable" ? unreachable(again) : box("error", "This plugin cannot be added", `${closed(error.message)} Nothing was added.`, retry()));
+    const refusedUnread = (error) => (error.reason === "unreachable" ? unreachable(again) : box("error", ...whyUnread(error, from, "This plugin cannot be added", "Nothing was added."), retry()));
     const refused = (error) => from && plugin === null ? refusedUnread(error) : (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
 
     const calls = (one) => `${nameOf(one)} ${one.version} (${one.pluginId})`;
@@ -483,13 +484,15 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         } else {
           const known = {
             unreachable: () => box("error", "Kiroshi does not answer", "Press the button again. The plugin is not added twice."),
-            invalid_package: () => box("error", "This plugin cannot be added", "Its code does not start. The Controller's log says why. Nothing was added."),
+            invalid_package: () => box("error", "This plugin cannot be added", "Its code does not start. The Controller's log says why. Nothing was added.", from && retry()),
           };
           notice = (known[error.reason] ?? (() => refused(error)))();
+          // Its author changes the folder now, so trying again has to read it again.
+          if (from && error.reason === "invalid_package") plugin = staged = null;
           form = null;
         }
         draw();
-        document.getElementById("add")?.focus();
+        document.getElementById(staged ? "add" : "retry")?.focus();
       }
 
       const { element: users } = useChoices(chosen.use, (use) => { chosen.use = use; });
@@ -512,8 +515,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         if (from && staged.installed) {
           const { version } = plugin;
           const update = () => navigate(updateAddress(plugin.pluginId), { state: { from } });
+          if (staged.again) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, h("button", { type: "button", id: "open-update", class: "btn", onclick: update }, "Review it again"));
           if (staged.offer) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed, and this package holds ${version}.`, h("button", { type: "button", id: "open-update", class: "btn", onclick: update }, `Update to ${version}`));
-          return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed. ${RAISE}`, open);
+          return box("success", `${nameOf(plugin)} is already added`, same.version !== version ? `Version ${same.version} is installed, and this package holds ${version}. ${RAISE}` : `Version ${version} is installed. ${from.kind === "local" ? "The folder holds nothing new." : RAISE}`, open);
         }
         if (!from && isListedAs(same, { source, packageName })) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, open);
         return box("warning", `Another package is installed as ${plugin.pluginId}`, `${originOf(same)} has the same ID, so this one cannot be added beside it.`, open);
@@ -759,6 +763,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
             ),
           ),
           whereNewer(plugin.source),
+          plugin.source.version && h("p", { class: "muted" }, countedInstall(plugin.source, plugin.version)),
           h("button", { type: "button", class: "btn-quiet", id: "package-version-add", onclick: () => packages.open(plugin) }, "Install from a folder or registry"),
         ),
         h(

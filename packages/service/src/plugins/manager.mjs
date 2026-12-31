@@ -26,6 +26,7 @@ import {
   blockedTargets,
   checkPinCompatibility,
   checkPluginRemoval,
+  isSameRelease,
   describeBackendExposure,
   exposure as computeModelExposure,
   leavesTargets,
@@ -328,11 +329,20 @@ export function createPluginManager({
     return pinned !== undefined && pinned.manifest.packageName === packageName && placeOf(pinned.source) === placeOf(source);
   }
 
+  /** Keeps what is installed from being replaced under its own version. Only a folder can hold other content for the same release, which gets a number of its own. */
+  function assertOwnVersion({ manifest: { pluginId, version }, source, integrity }) {
+    const record = pluginStore.plugins[pluginId];
+    const isOther = version === record.version ? integrity !== record.releases[version].integrity : source.kind !== "local" && isSameRelease(version, record.version);
+    if (!isOther) return;
+    throw new PluginLifecycleError(409, "refused", `Version ${record.version} of \`${pluginId}\` is installed with other content, and only a higher version can take its place.`, { reason: "incompatible_upgrade", names: [`${pluginId}@${record.version}`] });
+  }
+
   /** Keeps the working pin when a request brings another package, or one from elsewhere than the installed plugin. Somebody else can own the same name there. */
   function assertSameOrigin(entry) {
     const { manifest: { pluginId, packageName }, source } = entry;
     const record = pluginStore.plugins[pluginId];
-    if (record === undefined || hasSameOrigin(entry)) return;
+    if (record === undefined) return;
+    if (hasSameOrigin(entry)) return assertOwnVersion(entry);
     const pinned = record.releases[record.version];
     const said = (name, from) => `\`${name}\` from ${placeOf(from)}`;
     const [own, brought] = [said(pinned.manifest.packageName, pinned.source), said(packageName, source)];
@@ -343,6 +353,25 @@ export function createPluginManager({
   function assertRemovable({ pluginId, policies }) {
     const check = checkPluginRemoval({ pluginId, installed: installedSummaryList(), policies });
     if (!check.ok) throw new PluginLifecycleError(409, check.error.code, check.error.message, check.error);
+  }
+
+  /**
+   * The version for a folder's package that is installed from a folder already with the same version: that
+   * version with a number behind it, such as 1.0.0+2. An author installs again and again while they work, and
+   * everything that asks whether it has a plugin asks for its version: servers, open windows and checks. The
+   * number comes after the version without one wherever versions are compared, and satisfies the same ranges.
+   * A folder that holds exactly what is installed keeps the installed version.
+   */
+  function versionAgain(packageJson, hashWith) {
+    const { name, version, kiroshi } = packageJson ?? {};
+    if (typeof version !== "string" || version.includes("+") || typeof kiroshi?.pluginId !== "string" || !Object.hasOwn(pluginStore.plugins, kiroshi.pluginId)) return undefined;
+    const record = pluginStore.plugins[kiroshi.pluginId];
+    const { source, manifest, integrity } = record.releases[record.version];
+    if (source.kind !== "local" || manifest.packageName !== name || (source.version ?? record.version) !== version) return undefined;
+    const same = source.version === undefined ? undefined : record.version;
+    if (hashWith(same) === integrity) return same;
+    // No version goes back, so one more than the installed number was never given.
+    return `${version}+${Number(record.version.split("+")[1] ?? 1) + 1}`;
   }
 
   /** Keeps the working pin when a release's settings schema contradicts the latest team base. */
@@ -418,7 +447,20 @@ export function createPluginManager({
       revokedAt: null,
       revokedBy: null,
     };
-    return { pluginId, version, releases: { ...existing?.releases, [version]: { version, integrity, source, manifest, packages, trust } } };
+    // Of what was installed again and again, only the one that runs until now stays: a call can still be in it.
+    const kept = Object.entries(existing?.releases ?? {}).filter(([other]) => source.kind !== "local" || other === existing.version || !isSameRelease(other, version));
+    return { pluginId, version, releases: { ...Object.fromEntries(kept), [version]: { version, integrity, source, manifest, packages, trust } } };
+  }
+
+  /** Removes the files of a release that no record names any more, and its packages unless another release has them. */
+  function dropFiles(pluginId, version, packages) {
+    const used = new Set(Object.values(pluginStore.plugins).flatMap(({ releases }) => Object.values(releases)).flatMap((release) => release.packages.map(({ integrity }) => integrity)));
+    try {
+      rmSync(releaseDir(pluginId, version), { recursive: true, force: true });
+      for (const { integrity } of packages) if (!used.has(integrity)) rmSync(tarballPath(integrity), { force: true });
+    } catch ({ message }) {
+      log("plugin-files-left", { pluginId, message });
+    }
   }
 
   /**
@@ -431,7 +473,8 @@ export function createPluginManager({
     const loaded = loadVerifiedReleaseTarballs(record.releases[record.version]);
     if (!loaded.ok) throw new Error(`The kept package ${loaded.ref.name}@${loaded.ref.version} failed verification (${loaded.status}).`);
     extractPackageWithDependencies(releaseDir(record.pluginId, record.version), loaded.primaryBytes, loaded.depEntries);
-    const change = pluginStore.plugins[record.pluginId] ? "updated" : "installed";
+    const before = pluginStore.plugins[record.pluginId];
+    const change = before ? "updated" : "installed";
     const plugins = { ...pluginStore.plugins, [record.pluginId]: record };
     return {
       file: pluginsFile,
@@ -439,6 +482,9 @@ export function createPluginManager({
       done() {
         pluginStore.plugins = plugins;
         verifiedForSetup.add(record.releases[record.version]);
+        for (const [version, { packages }] of Object.entries(before?.releases ?? {})) {
+          if (!Object.hasOwn(record.releases, version)) dropFiles(record.pluginId, version, packages);
+        }
         notifyChanged(record.pluginId, change);
       },
     };
@@ -497,7 +543,7 @@ export function createPluginManager({
      */
     async stagePackage(actor, source, { controllerModel = null, metadata, token, published } = {}) {
       assertOwner(actor, "stage a plugin package");
-      const fetched = await fetchPackageSource(source, { metadata, token });
+      const fetched = await fetchPackageSource(source, { metadata, token, versionFor: versionAgain });
       const stagedId = `stage-${randomUUID()}`;
       const stageDir = join(stagingRoot, stagedId);
 
@@ -561,6 +607,9 @@ export function createPluginManager({
           }
         }
 
+        const sourceRead = { ...fetched.sourceDescriptor, ...published };
+        if (hasSameOrigin({ manifest, source: sourceRead })) assertOwnVersion({ manifest, source: sourceRead, integrity: fetched.primary.integrity });
+
         const existingRecord = pluginStore.plugins[manifest.pluginId];
         const existingManifest = existingRecord ? existingRecord.releases[existingRecord.version]?.manifest ?? null : null;
         const trustChange = assessTrustChange(existingManifest, manifest);
@@ -579,7 +628,7 @@ export function createPluginManager({
           manifest,
           description: pkgJson.description,
           integrity: fetched.primary.integrity,
-          source: { ...fetched.sourceDescriptor, ...published },
+          source: sourceRead,
           primaryBytes: fetched.primary.tarballBytes,
           dependencies: fetched.dependencies,
           packages,

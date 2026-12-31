@@ -851,7 +851,8 @@ async function places(world, ana) {
   };
   const id = "northwind.issue-links";
   const plugin = `/plugins/${id}`;
-  const click = (selector) => ab("click", selector);
+  // The page can draw itself again between the look and the click.
+  const click = (selector) => waitFor(() => ab("click", selector).then(() => true, () => false), { timeoutMs: 15_000, intervalMs: 100, label: `a click on ${selector}` });
   const dialog = (page) => shoot(page, { full: false });
   await world.install(id);
   await world.setForEveryone(id, { shown: true });
@@ -897,13 +898,19 @@ async function places(world, ana) {
     await ab("fill", "#package-folder", folder);
     await press("button", "Review package", text);
   };
-  await fromFolder("/plugins/add", "#package-add", world.folder("mira.standup-notes"), "To install a change, give it a higher version.");
+  await fromFolder("/plugins/add", "#package-add", world.folder("mira.standup-notes"), "The folder holds nothing new.");
+  await shoot("package-unchanged");
+  const changed = world.folder("mira.standup-notes", { description: "Writes a short summary of what your threads did yesterday, by project." });
+  await fromFolder("/plugins/add", "#package-add", changed, "Review it again");
   await shoot("package-same");
+  await press("button", "Review it again", "Install Standup Notes again");
+  await shoot("package-again");
+  await press("button", "Install again", "Standup Notes 0.0.9+2 is installed");
   await fromFolder("/plugins/add", "#package-add", world.folder("mira.standup-notes", { version: "0.1.0" }), "and this package holds 0.1.0.");
   await shoot("package-newer");
   await press("button", "Update to 0.1.0", "Its author wrote no notes for this version.");
   await shoot("package-update");
-  await fromFolder("/plugins/mira.standup-notes/versions", "#package-version-add", "/srv/plugins/not-there", "This version cannot be installed");
+  await fromFolder("/plugins/mira.standup-notes/versions", "#package-version-add", "/srv/plugins/not-there", "There is no folder /srv/plugins/not-there");
   await shoot("package-missing");
   await go("/plugins/mira.standup-notes", "Change where it runs");
   await click("#change-places");
