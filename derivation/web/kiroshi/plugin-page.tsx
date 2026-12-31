@@ -32,7 +32,7 @@ function AccessRequest({ plugin, title, missing, disabled, error }: { plugin: In
     <SettingsSection title="Waiting for you" data-kiroshi-access-request="">
       <div className="space-y-3 px-3 py-4 sm:px-4">
         <h3 dir="auto" className="text-sm font-medium">{wants}</h3>
-        <Permissions pluginId={plugin.pluginId} access={missing} allowed={() => true} />
+        <Permissions plugin={plugin} access={missing} allowed={() => true} />
         <div className="flex flex-wrap items-center gap-2">
           <Button className={BUSY} disabled={disabled} aria-disabled={busy || undefined} onClick={() => run(() => pluginSettings().setGrants(plugin.pluginId, missing, true))}>
             Allow
@@ -84,7 +84,7 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
     <SettingsSection title="What it can do" data-kiroshi-access-section="">
       {required.length > 0 ? (
         <div className="px-3 py-3 sm:px-4">
-          <Permissions pluginId={plugin.pluginId} access={required} allowed={(name) => !missing.includes(name)} />
+          <Permissions plugin={plugin} access={required} allowed={(name) => !missing.includes(name)} />
         </div>
       ) : null}
       {missing.length > asked.length ? (
@@ -111,7 +111,7 @@ function AccessSection({ plugin, asked, disabled, error }: { plugin: InstalledPl
       ) : null}
       {optional.map((name) => {
         const allowed = plugin.userGrants.includes(name);
-        const label = accessText(name, plugin.pluginId);
+        const label = accessText(name, plugin.pluginId, plugin.connections);
         return (
           <SettingsRow
             key={name}

@@ -3,6 +3,7 @@
 // write, unsaved drafts, permission grants, and the host calls and scope of each plugin's
 // `settings-section`. Every write goes through `PUT /api/configuration/personal`.
 import type { ActiveTarget, SettingsSnapshot, SettingsUpdateOptions, SettingsUpdateResult } from "../frontend-extensions/index.ts";
+import type { ConnectionTitle } from "../plugin-uses.js";
 import type { StringFormat } from "../setting-text.ts";
 import { KiroshiOperationError, type KiroshiUser, type LiveActivationController } from "./activation.ts";
 import { applyEdit, declaredEnabled, editedParts, isEmptyEdit, isPersonal, mergeEdits, NO_EDIT, RESET_PART, settleEdit, type ConfigurationLayer, type Enablement, type PluginEdit } from "./personal-layers.ts";
@@ -96,6 +97,7 @@ export interface InstalledPlugin {
   readonly update?: { readonly version: string } | null;
   readonly packageName: string;
   readonly hasFrontend: boolean;
+  readonly connections?: readonly ConnectionTitle[];
   readonly access: { readonly required: readonly string[]; readonly optional: readonly string[] };
   readonly userGrants: readonly string[];
   /** How far the person is with a plugin that their team requires. Absent for every other plugin. */

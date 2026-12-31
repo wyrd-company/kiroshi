@@ -35,25 +35,7 @@ const LIST = new Intl.ListFormat("en-GB");
 export const listed = (names: readonly string[]): string => LIST.format(names);
 const are = (names: readonly string[]): string => (names.length === 1 ? "is" : "are");
 
-const ACCESS_TEXT: Readonly<Record<string, string>> = {
-  "config.read": "Read your settings for this plugin",
-  "state.read": "Read what it saved for you",
-  "state.write": "Save data for you",
-  "shared.read": "Read data shared by everyone who uses this plugin here, including who last changed it",
-  "shared.write": "Add, change and delete data shared by everyone who uses this plugin here, shown with your name",
-  "thread.read": "Read the thread you use it in",
-  "thread.command": "Act in the thread you use it in",
-  "message.check": "See when you send a message, and hold it back. Kiroshi does not give it the message",
-  "connection.call": "Call an external service",
-  "plugin.invoke": "Run another plugin",
-};
-
-export function accessText(access: string, pluginId: string): string {
-  const [name = access, scope] = access.split(/:(.*)/su);
-  if (name === "plugin.invoke" && scope === pluginId) return "Run another part of this plugin";
-  if (access === "plugin.invoke") return "Run any plugin you use";
-  return `${ACCESS_TEXT[name] ?? name}${scope ? ` (${scope})` : ""}`;
-}
+export { accessText, useLines } from "../plugin-uses.js";
 
 /** Who stands behind a package: its scope, or the maintainers that npm names, which only service owners get. */
 export function publisherOf({ packageName, source }: InstalledPlugin): string | undefined {

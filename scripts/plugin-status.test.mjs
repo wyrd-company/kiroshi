@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-plugin-status-unit-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 cpSync(new URL("../packages/frontend-extensions/src/", import.meta.url), join(scratch, "frontend-extensions"), { recursive: true });
+cpSync(new URL("../packages/service/src/extensions/ui/plugin-uses.js", import.meta.url), join(scratch, "plugin-uses.js"));
 for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", "plugin-settings.ts", "plugin-status.ts"]) {
   cpSync(new URL(`../derivation/web/kiroshi/${file}`, import.meta.url), join(scratch, "host", file));
 }
@@ -198,11 +199,12 @@ test("a place says what stops the plugin there, to an owner and to everybody els
 });
 
 test("permissions and publishers in words", () => {
-  assert.equal(accessText("connection.call:issues", "example.notes"), "Call an external service (issues)");
-  assert.equal(accessText("future.power", "example.notes"), "future.power");
+  assert.equal(accessText("connection.call:issues", "example.notes"), "Call a service that you name");
+  assert.equal(accessText("connection.call:example.notes.issues", "example.notes", [{ name: "issues", title: "Issue tracker" }]), "Call Issue tracker");
+  assert.equal(accessText("future.power", "example.notes"), "The publisher lists “future.power”, which Kiroshi does not recognize");
   assert.equal(accessText("plugin.invoke:example.notes", "example.notes"), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.links", "example.notes"), "Run another plugin (example.links)");
-  assert.equal(accessText("plugin.invoke", "example.notes"), "Run any plugin you use");
+  assert.equal(accessText("plugin.invoke", "example.notes"), "Run any available plugin");
   assert.equal(publisherOf(installed("notes")), "acme");
   assert.equal(publisherOf(installed("notes", { packageName: "notes" })), undefined);
   assert.equal(publisherOf(installed("notes", { packageName: "notes", source: { owner: { kind: "maintainers", names: ["mira", "sol"] } } })), "mira and sol");

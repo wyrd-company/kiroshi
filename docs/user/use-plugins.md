@@ -98,9 +98,9 @@ When a service owner adds or updates a plugin, they accept what it declares for 
 
 **Upgrading from 0.6.1** keeps your switches and settings. A plugin that is on for everyone now works for you even if you never allowed it. If you refused an optional permission and the plugin is on for you, it can now use that permission. Turn the plugin off if you do not want it to run. To work without Kiroshi, choose **Restore Bundled Frontend** in Desktop.
 
-**See when you send a message, and hold it back** lets a plugin [ask about a message](#when-a-plugin-asks-about-your-message) before it goes.
+**See which thread and model a message goes to and hold it back before sending, without seeing its text** lets a plugin [ask about a message](#when-a-plugin-asks-about-your-message) before it goes.
 
-**Run another plugin (example.votes)** lets a plugin use the one in brackets as you do, with everything that plugin declares, and what it does there counts as done by you. **Run any plugin you use** is every plugin you use, also those that you turn on later. What comes this way does not count as done by you, so a service that keeps some actions for people refuses them.
+**Run another plugin (example.votes)** lets a plugin use the one in brackets as you do, with everything that plugin declares, and what it does there counts as done by you. **Run any available plugin** is every plugin you use, also those that you turn on later. What comes this way does not count as done by you, so a service that keeps some actions for people refuses them.
 
 **About** names the version, who published it and every place it runs. A place where it does not run says why.
 
@@ -150,7 +150,7 @@ In thread details, a divider separates each plugin from the rows above it. Press
 
 ![A message that was not sent. Above it, a plugin says that Codex has had its 40 messages of today, and offers to continue with Claude, a few more messages, or to send it and wait](assets/message-check.png)
 
-A plugin that declares **See when you send a message, and hold it back** can ask what to do before a message goes. Your message then stays in the message box, and the plugin's choices stand above it. Kiroshi does not give the plugin what you wrote. Like every plugin, it runs in T3 Code's window, so allow only plugins that you trust.
+A plugin that declares **See which thread and model a message goes to and hold it back before sending, without seeing its text** can ask what to do before a message goes. Your message then stays in the message box, and the plugin's choices stand above it. Kiroshi does not give the plugin what you wrote. Like every plugin, it runs in T3 Code's window, so allow only plugins that you trust.
 
 - **Choose** when you like. The message waits, also while you are in another thread.
 - **Edit the message, press Escape or close the choices** to go on writing. Nothing is sent.

@@ -179,7 +179,7 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
           {access.length > 0 ? (
             <>
               <h3 dir="auto" className="text-sm font-medium">{`${title} will ${access.length < plugin.access.required.length ? "also " : ""}be able to`}</h3>
-              <Permissions pluginId={pluginId} access={access} allowed={() => true} />
+              <Permissions plugin={plugin} access={access} allowed={() => true} />
             </>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">

@@ -37,7 +37,7 @@ Declare `message.check` in `package.json`:
 }
 ```
 
-An owner sees **See when you send a message, and hold it back. Kiroshi does not give it the message** before adding the plugin. Kiroshi calls your check while the plugin is on.
+An owner sees **See which thread and model a message goes to and hold it back before sending, without seeing its text** before adding the plugin. Kiroshi calls your check while the plugin is on.
 
 ## 2. Answer for each message, and draw the choices
 

@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { getKiroshiActivation, pluginSettingsHref, type KiroshiUser } from "./activation.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { accessText, pluginTitle } from "./plugin-status.ts";
-import { createPluginSettings, lockedSettingKeys, needsRepair, requiredSettingKeys, savedSettings, shownConflicts, shownValues, suggestedSettingValue, type PluginSettingsController, type PluginSettingsState, type SettingSchema } from "./plugin-settings.ts";
+import { createPluginSettings, lockedSettingKeys, needsRepair, requiredSettingKeys, savedSettings, shownConflicts, shownValues, suggestedSettingValue, type InstalledPlugin, type PluginSettingsController, type PluginSettingsState, type SettingSchema } from "./plugin-settings.ts";
 import { same, SettingFieldRow, withoutSubject } from "./settings-fields.tsx";
 
 let controller: PluginSettingsController | null = null;
@@ -157,14 +157,14 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
 }
 
 /** Permissions in words. `allowed` says which ones the person has allowed. */
-export function Permissions({ pluginId, access, allowed }: { pluginId: string; access: readonly string[]; allowed: (name: string) => boolean }) {
+export function Permissions({ plugin, access, allowed }: { plugin: InstalledPlugin; access: readonly string[]; allowed: (name: string) => boolean }) {
   return (
     <ul className="space-y-2 text-sm">
       {access.map((name) => (
         <li key={name} className="flex items-start gap-2" data-kiroshi-access={name}>
           {allowed(name) ? <CheckIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <CircleDashedIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
           <span className="min-w-0 wrap-anywhere">
-            {accessText(name, pluginId)}
+            {accessText(name, plugin.pluginId, plugin.connections)}
             {allowed(name) ? null : <span className="sr-only"> (not allowed yet)</span>}
           </span>
         </li>

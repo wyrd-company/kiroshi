@@ -38,6 +38,7 @@ const ASSETS = new Map([
   ["/controller/secret-entry.js", { file: "secret-entry.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/setting-controls.js", { file: "setting-controls.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/management-pages.js", { file: "management-pages.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/plugin-uses.js", { file: "plugin-uses.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/words.js", { file: "words.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/dom.js", { file: "dom.js", type: "text/javascript; charset=utf-8" }],
 ]);

@@ -28,7 +28,7 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 });
 
 const ALLOWANCE = "example.allowance";
-const WORDS = "See when you send a message, and hold it back. Kiroshi does not give it the message";
+const WORDS = "See which thread and model a message goes to and hold it back before sending, without seeing its text";
 
 const draft = () => useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("shipping")))?.prompt;
 const editor = () => page.getByTestId("composer-editor");

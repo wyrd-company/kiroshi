@@ -257,8 +257,8 @@ it("finds what is wrong with each of five plugins from the list, and fixes one",
   await expect.element(screen.getByRole("navigation", { name: "Settings breadcrumb" })).toHaveTextContent("Settings/Plugins/Standup Notes");
   await expect.element(screen.getByRole("heading", { name: "Standup Notes wants to" })).toBeVisible();
   // Only what it requires is asked for. The rest waits below, as a choice.
-  expect([...screen.container.querySelectorAll("[data-kiroshi-access-request] li")].map((item) => item.textContent)).toEqual(["Read the thread you use it in", "Save data for you"]);
-  await expect.element(screen.getByRole("button", { name: "Allow: Act in the thread you use it in" })).toBeVisible();
+  expect([...screen.container.querySelectorAll("[data-kiroshi-access-request] li")].map((item) => item.textContent)).toEqual(["Read the thread it runs in", "Keep data for threads, the team or each person"]);
+  await expect.element(screen.getByRole("button", { name: "Allow: Run commands in the thread it runs in" })).toBeVisible();
 
   await screen.getByRole("button", { name: "Allow", exact: true }).click();
   await expect.element(screen.getByText("You allowed this")).toBeVisible();
@@ -410,7 +410,7 @@ it("turns a plugin off instead, and takes a permission back", async () => {
 
   await use.click();
   await screen.getByRole("button", { name: "Allow", exact: true }).click();
-  await screen.getByRole("button", { name: "Allow: Act in the thread you use it in" }).click();
+  await screen.getByRole("button", { name: "Allow: Run commands in the thread it runs in" }).click();
   await screen.getByRole("button", { name: "Stop allowing", exact: true }).click();
   await expect.element(screen.getByText("Standup Notes wants to")).toBeVisible();
   // The button is gone, and the keyboard goes on from the top of the page.

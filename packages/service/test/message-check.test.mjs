@@ -9,13 +9,14 @@ import { pathToFileURL } from "node:url";
 
 import WebSocket from "ws";
 
-import { accessText, codeCanRead } from "../src/extensions/ui/words.js";
+import { HOST_OPERATIONS } from "@wyrd-company/kiroshi-service-contract";
+import { accessText } from "../src/extensions/ui/words.js";
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { APP, signIn } from "./support/extensions.mjs";
 import { applyOwnerChange, installLocalPlugin, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 
 const PLUGIN = "example.freeze";
-const WORDS = "See when you send a message, and hold it back. Kiroshi does not give it the message";
+const WORDS = "See which thread and model a message goes to and hold it back before sending, without seeing its text";
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-message-check-"));
 const repository = new URL("../../../", import.meta.url);
 let provider;
@@ -35,6 +36,7 @@ before(async () => {
   cpSync(new URL("packages/frontend-extensions/src/", repository), join(scratch, "frontend-extensions"), { recursive: true });
   cpSync(new URL("packages/frontend-extensions/test/support/fake-dom.ts", repository), join(scratch, "fake-dom.ts"));
   cpSync(new URL("derivation/web/kiroshi/", repository), join(scratch, "host"), { recursive: true });
+  cpSync(new URL("packages/service/src/extensions/ui/plugin-uses.js", repository), join(scratch, "plugin-uses.js"));
   const load = (path) => import(pathToFileURL(join(scratch, path)).href);
   const [extensions, registry, activation, status, dom] = await Promise.all(["frontend-extensions/index.ts", "host/registry-store.ts", "host/activation.ts", "host/plugin-status.ts", "fake-dom.ts"].map(load));
   runtime = { ...extensions, ...registry, ...activation, ...dom, wordsInSettings: status.accessText };
@@ -53,13 +55,13 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-test("the owner's pages and the user's settings say what Kiroshi gives the plugin, in the same words, and the owner's what its code can do", async () => {
+test("the owner and the user read the same description of each declared use", async () => {
   const { body } = await controller.api("plugins", { session: owner });
-  const plugin = body.plugins.find(({ pluginId }) => pluginId === PLUGIN);
-  const { uses } = plugin;
+  const { uses } = body.plugins.find(({ pluginId }) => pluginId === PLUGIN);
   assert.deepEqual(uses.map((name) => accessText(name, PLUGIN)), [WORDS]);
-  assert.deepEqual(uses.map((name) => runtime.wordsInSettings(name, PLUGIN)), [WORDS]);
-  assert.match(JSON.stringify(codeCanRead(plugin, [])), /In T3 Code, it can do everything that T3 Code's own window can do\./u);
+  for (const name of new Set([...uses, ...HOST_OPERATIONS, "agent.tools", "setup.changed", "connection.call:issues", "plugin.invoke:example.notes"])) {
+    assert.equal(runtime.wordsInSettings(name, PLUGIN), accessText(name, PLUGIN), name);
+  }
 });
 
 test("the plugin is asked about a message as soon as the plugin is enabled", async (t) => {

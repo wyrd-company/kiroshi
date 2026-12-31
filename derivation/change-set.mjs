@@ -37,6 +37,22 @@ export default {
       to: "apps/web/src/kiroshi/setting-text.ts",
     },
     {
+      id: "runtime/plugin-uses",
+      purpose: "runtime",
+      reason: "Settings and the Controller describe each declared plugin use in the same words.",
+      kind: "add",
+      from: "packages/service/src/extensions/ui/plugin-uses.js",
+      to: "apps/web/src/kiroshi/plugin-uses.js",
+    },
+    {
+      id: "runtime/plugin-uses-types",
+      purpose: "runtime",
+      reason: "Type the shared plugin wording functions for Settings.",
+      kind: "add",
+      from: "packages/service/src/extensions/ui/plugin-uses.d.ts",
+      to: "apps/web/src/kiroshi/plugin-uses.d.ts",
+    },
+    {
       id: "runtime/host",
       purpose: "runtime",
       reason: "Kiroshi's host entry point, retention, name, notice and mark.",
