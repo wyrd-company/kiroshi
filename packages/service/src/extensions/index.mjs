@@ -209,7 +209,10 @@ export function createExtensions({
     const userPairings = pairings.contractPairingsForUser(user.userId);
     return availability(model, enabled, userPairings);
   });
-  events.attachDataReader(({ userId }) => ({ enabled: dispatcher.getUserEnabled(userId), pairings: pairings.contractPairingsForUser(userId) }));
+  events.attachDataReader(({ userId }) => {
+    let on;
+    return { pairings: pairings.contractPairingsForUser(userId), isOn: (pluginId) => (on ??= configuration.isEnabledFor(userId))(pluginId) };
+  });
   events.attachConfigurationProvider((user) => {
     const { effective, session, personal } = configuration.get(user, configuration.latestBaseRevision());
     return { baseRevision: effective.baseRevision, latestBaseRevision: session.latestBaseRevision, personalRevision: personal.revision };

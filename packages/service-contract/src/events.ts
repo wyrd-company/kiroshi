@@ -127,7 +127,8 @@ export type DataScope = { readonly thread: ThreadRef } | { readonly team: true }
 export interface DataSubscription {
   readonly subscriptionId: Identifier;
   readonly userId: Identifier;
-  readonly enabled: readonly string[];
+  /** Whether the caller has a plugin on. Asked only about data that the caller could otherwise read. */
+  readonly isOn: (pluginId: string) => boolean;
   readonly pairings: readonly PairingModel[];
   readonly seq: number;
 }
@@ -141,9 +142,9 @@ export function deliverDataEvent(subscriptions: readonly DataSubscription[], plu
   const event: EventMessage["event"] = { topic: "data", pluginId, ...("thread" in scope ? { owner: "thread", thread: scope.thread } : { owner: "team" in scope ? "team" : "person" }) };
   const messages: EventMessage[] = [];
   const next = subscriptions.map((subscription) => {
-    const { subscriptionId, userId, enabled, pairings } = subscription;
+    const { subscriptionId, userId, isOn, pairings } = subscription;
     const reads = "thread" in scope ? pairings.some(({ environmentId }) => environmentId === scope.thread.environmentId) : "team" in scope || scope.userId === userId;
-    if (!reads || !enabled.includes(pluginId)) return subscription;
+    if (!reads || !isOn(pluginId)) return subscription;
     const seq = subscription.seq + 1;
     messages.push({ type: "event", subscriptionId, seq, event });
     return { ...subscription, seq };

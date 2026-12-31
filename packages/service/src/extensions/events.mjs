@@ -387,13 +387,15 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       }
     },
 
-    /** Registers a callback returning what a user has switched on and paired, which decides whose data their windows hear of. */
+    /** Registers a callback returning a user's pairings and `isOn(pluginId)`, which decide whose data their windows hear of. */
     attachDataReader(reader) {
       dataReader = reader;
     },
 
-    /** Tells the windows of everyone who may read it that a plugin's data changed. It starts no worker. */
+    /** Tells the windows of everyone who may read it that a plugin's data changed. It starts no worker, stores nothing, and asks nothing about people it cannot concern. */
     notifyDataChanged(pluginId, scope) {
+      // A window that subscribes from now on reads once it is subscribed.
+      if (!dataReader || dataSubs.size === 0) return;
       const key = JSON.stringify([pluginId, scope]);
       if (dataChanges.has(key)) return;
       const timer = setTimeout(() => {
@@ -401,6 +403,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         const readers = new Map();
         for (const sub of [...dataSubs]) {
           const { userId } = sub.user;
+          if (scope.userId !== undefined && scope.userId !== userId) continue;
           if (!readers.has(userId)) readers.set(userId, dataReader(sub.user));
           sub.push(readers.get(userId), pluginId, scope);
         }

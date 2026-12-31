@@ -983,7 +983,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     for (const entry of [...dataListeners]) {
       if (entry.pluginId !== pluginId || entry.of.owner !== owner) continue;
       const wanted = entry.of.owner === "thread" ? entry.of.thread : undefined;
-      if (!wanted || (wanted.environmentId === written?.environmentId && wanted.threadId === written.threadId)) entry.listener();
+      if (!wanted || (wanted.environmentId === written?.environmentId && wanted.threadId === written?.threadId)) entry.listener();
     }
   }
 
