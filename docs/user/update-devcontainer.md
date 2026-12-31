@@ -71,4 +71,6 @@ kiroshi-update 0.6.1 &&
 sudo /command/s6-svc -u /run/service/kiroshi
 ```
 
-Set `"version": "0.6.1"` in `devcontainer.json` again, so that a rebuild does not update it.
+Set `"version": "0.6.1"` in `devcontainer.json` again, so that a rebuild does not update it. In combined mode, the local Agent went back with the Controller.
+
+Then [take the Agent back to 0.6.1](manage-agents.md#take-an-agent-back-to-061) on every server where you updated it. Until then, plugins do not work there.

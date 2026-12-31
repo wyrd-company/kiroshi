@@ -100,6 +100,14 @@ kiroshi-update 0.7.0
 
 A rebuild installs what the Feature's `version` option says, which is the newest version by default. If you stopped the service before, start it with `sudo /command/s6-svc -u /run/service/kiroshi`.
 
+### Take an Agent back to 0.6.1
+
+An Agent of 0.7.0 does not work with a Controller of 0.6.1. When you [go back](upgrade-and-rollback.md#go-back), its server says **Installing** or **Offline**, and plugins do not work there until the Agent goes back too.
+
+Follow the way above that fits, with `0.6.1` wherever it says `0.7.0`. Leave the Agent's state as it is, and the server is connected again at once. In a Dev Container, also set the Feature's `version` option to `0.6.1`, so that a rebuild does not update it.
+
+An Agent that you approved after the backup is unknown to the restored Controller, and its log says `unknown_key`. Stop it, move its state directory away, start it again and [approve it](#2-approve-the-agent-on-the-controller) once more. In a container, give it a new volume in place of `kiroshi-agent-state`.
+
 ## Do it from a program
 
 A service owner sends each change to `POST /api/v1/changes`. To approve an Agent, read it from `GET /api/v1/agents`, compare its fingerprint, and send:

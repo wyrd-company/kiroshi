@@ -82,7 +82,7 @@ docker run -d --name kiroshi-controller \
   ghcr.io/wyrd-company/kiroshi:0.6.1
 ```
 
-Agents that you already updated keep working with a Controller of 0.6.1.
+Then [take the Agent back to 0.6.1](manage-agents.md#take-an-agent-back-to-061) on every server where you updated it. Until then, plugins do not work there.
 
 ## Next
 

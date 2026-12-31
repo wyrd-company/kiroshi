@@ -63,4 +63,6 @@ npm install --global --omit=dev --ignore-scripts @wyrd-company/kiroshi@0.6.1
 
 The command does nothing when `~/.kiroshi/service-0.7.0` is there from an earlier try. If that try ended at `npm install`, the state is back, and you run that last line alone.
 
-Start Kiroshi with the same command as before.
+Start Kiroshi with the same command as before. In combined mode, the local Agent went back with it.
+
+Then [take the Agent back to 0.6.1](manage-agents.md#take-an-agent-back-to-061) on every server where you updated it. Until then, plugins do not work there.
