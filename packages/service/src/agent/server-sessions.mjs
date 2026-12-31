@@ -146,10 +146,9 @@ export function createAgentServerSessions({
 
   // Issuing a session writes to the local database even when T3 Code is stopped.
   // Check reachability first. Only the authenticated connection can confirm identity.
-  async function openSession(purpose, signal) {
+  async function checkReachable(signal) {
     await effectiveConnector.descriptor?.(normalizedServerUrl, AbortSignal.timeout(probeMs));
     signal?.throwIfAborted();
-    return localSession(effectiveConnector, normalizedServerUrl, purpose, log);
   }
 
   let opening = false;
@@ -177,9 +176,12 @@ export function createAgentServerSessions({
       let connection;
       let entry;
       let timer;
+      let reachable = false;
       try {
         opening = true;
-        connection = await openSession("threads", signal);
+        await checkReachable(signal);
+        reachable = true;
+        connection = await localSession(effectiveConnector, normalizedServerUrl, "threads", log);
         const environmentId = await connection.environmentId(AbortSignal.any([watching, AbortSignal.timeout(probeMs)]));
         watching.throwIfAborted();
         timer = setTimeout(() => stop.abort(), FIRST_SNAPSHOT_MS).unref();
@@ -208,7 +210,7 @@ export function createAgentServerSessions({
         attempted = true;
         if (entry) entry.open = false;
         if (!signal.aborted) emitObservation();
-        next.resolve("retry");
+        next.resolve(reachable ? "retry" : "offline");
         if (entry) await Promise.allSettled(entry.inFlight);
         await connection?.close().catch(() => {});
       }
@@ -219,8 +221,11 @@ export function createAgentServerSessions({
       const stream = watch(next);
       streams.add(stream);
       void stream.then(() => streams.delete(stream));
-      if (await next.promise === "renew") continue;
+      const reason = await next.promise;
+      if (reason === "renew") continue;
       if (signal.aborted) break;
+      // Detect a restart promptly with cheap descriptor reads. Back off longer if issuing a session fails.
+      if (reason === "offline") retry = Math.min(retry, retryMaxMs);
       log("agent-server-session-unavailable", { serverUrl: normalizedServerUrl, retryInMs: retry });
       await delay(retry, undefined, { signal, ref: false }).catch(() => {});
       retry = Math.min(retry * 2, 60_000);
@@ -402,7 +407,8 @@ export function createAgentServerSessions({
     /** Patch just the Agent’s entry. Leave a namesake that does not belong to this installation alone. */
     async reconcileToolEntry(transport, enabled) {
       if (!localSession || !approved) return;
-      const session = await openSession("tools");
+      await checkReachable();
+      const session = await localSession(effectiveConnector, normalizedServerUrl, "tools", log);
       try {
         const signal = AbortSignal.timeout(probeMs);
         if (await session.environmentId(signal) !== approved) throw new Error("T3 Code server changed.");

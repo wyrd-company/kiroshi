@@ -132,13 +132,14 @@ test("renewal keeps the old stream through a failed attempt and drains its host 
 
 test("when the server is down, retries back off without issuing thread or settings sessions", async (t) => {
   let issues = 0;
+  let offline = true;
   const retries = [];
   const sessions = createAgentServerSessions({
     store: { readPairings: () => ({}) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
-    retryBaseMs: 10,
+    retryBaseMs: 10, retryMaxMs: 40,
     connector: {
-      async descriptor() { throw new Error("offline"); },
-      async localSession() { issues += 1; throw new Error("offline"); },
+      async descriptor() { if (offline) throw new Error("offline"); },
+      async localSession() { issues += 1; throw new Error("session unavailable"); },
     },
     log(event, detail) { if (event === "agent-server-session-unavailable") retries.push(detail.retryInMs); },
   });
@@ -146,8 +147,12 @@ test("when the server is down, retries back off without issuing thread or settin
   await sessions.startAll();
   await assert.rejects(sessions.reconcileToolEntry({}, false), /offline/);
   await waitFor(() => retries.length >= 4);
-  assert.deepEqual(retries.slice(0, 4), [10, 20, 40, 80]);
+  assert.deepEqual(retries.slice(0, 4), [10, 20, 40, 40]);
   assert.equal(issues, 0);
+  // Once the server answers, failed session creation merits a longer wait than a cheap descriptor read.
+  offline = false;
+  await waitFor(() => issues >= 2);
+  assert.ok(retries.at(-1) > 40);
 });
 
 test("the first archived and active snapshots can take longer than an identity probe", async (t) => {
