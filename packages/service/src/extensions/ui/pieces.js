@@ -13,9 +13,15 @@ export const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((
 
 export function mark(plugin, large = false) {
   const attributes = { class: `mark${large ? " mark-large" : ""}`, "aria-hidden": "true" };
+  const initial = () => h("span", attributes, [...nameOf(plugin)][0].toUpperCase());
+  if (!plugin.icon) return initial();
   // SVG in an image cannot run scripts or fetch external resources. Never insert its markup into the page.
-  if (plugin.icon) return h("img", { ...attributes, alt: "", src: `data:image/svg+xml,${encodeURIComponent(plugin.icon)}` });
-  return h("span", attributes, [...nameOf(plugin)][0].toUpperCase());
+  return h("img", {
+    ...attributes,
+    alt: "",
+    onerror: ({ currentTarget }) => currentTarget.replaceWith(initial()),
+    src: `data:image/svg+xml,${encodeURIComponent(plugin.icon)}`,
+  });
 }
 export const back = (href, label) => h("a", { class: "back", href }, icon("back"), label);
 export function pluginHeading(plugin, ...rest) {

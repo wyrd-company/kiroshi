@@ -170,6 +170,23 @@ async function main(world, ana, ben) {
 
   await go("/controller/plugins/add", "Standup Notes");
   record("the catalog shows the package image and what the plugin uses", await ana.evaluate(`document.querySelector(".item-catalog img.mark")?.naturalWidth > 0 && document.querySelector(".item-catalog .uses").innerText.includes("Call a service that you name")`));
+  record("an unreadable icon falls back to the initial in both sizes", await ana.evaluate(`import("/controller/pieces.js").then(async ({ mark }) => {
+    const sample = document.createElement("div");
+    document.body.append(sample);
+    try {
+      for (const large of [false, true]) {
+        const image = mark({ title: "broken", icon: '<svg xmlns="http://www.w3.org/2000/svg"><broken' }, large);
+        sample.replaceChildren(image);
+        await new Promise(resolve => { image.onload = image.onerror = resolve; });
+        const initial = sample.firstElementChild;
+        const size = large ? 44 : 36;
+        if (initial.textContent !== "B" || initial.offsetWidth !== size || initial.offsetHeight !== size || initial.getAttribute("aria-hidden") !== "true") return false;
+      }
+      return true;
+    } finally {
+      sample.remove();
+    }
+  })`));
   record("catalog descriptions fit in two lines on a computer", await ana.evaluate(`[...document.querySelectorAll(".item-catalog h2 + p")].every(p => p.offsetHeight <= 2 * parseFloat(getComputedStyle(p).lineHeight) + 1)`));
   record("an entry opens from its far edge and keeps the warning for unproven code", await ana.evaluate(`(() => {
     const row = document.querySelector(".item-catalog");
