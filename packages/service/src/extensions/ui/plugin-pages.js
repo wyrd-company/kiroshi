@@ -145,11 +145,17 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   /** Whether the last read of the installed plugins failed. */
   let lost = false;
   let reads = 0;
-  async function readInstalled() {
+  let latestRead;
+  function readInstalled() {
+    latestRead = loadInstalled();
+    return latestRead;
+  }
+
+  async function loadInstalled() {
     const read = (reads += 1);
     const [plugins, policies] = await Promise.all([request("plugins"), isOwner() ? request("v1/policies") : { ok: true, body: { policies: [], bindings: [] } }]);
     // A later read knows more, whatever order the answers arrive in.
-    if (read !== reads) return;
+    if (read !== reads) return latestRead;
     lost = !plugins.ok || !policies.ok;
     if (!lost) installed = { ...plugins.body, ...policies.body };
   }
@@ -799,6 +805,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     /** Forgets everything, for the next person who signs in. */
     reset() {
       reads += 1;
+      latestRead = undefined;
       installed = null;
       lost = false;
       settingsViews.clear();

@@ -154,8 +154,10 @@ export function createPeople({ pluginId, configuration, request, errorOf, instal
     if (answer.ok) {
       saved = draft;
       team = answer.body.configuration.base.latest;
-    } else if (newest?.ok) take(newest.body);
-    take();
+    } else {
+      if (newest?.ok) take(newest.body);
+      take();
+    }
 
     // A lost response can still be confirmed by reading the saved choice.
     const confirmed = answer.ok || (draft === saved && (newest?.ok || team.revision > revision));
