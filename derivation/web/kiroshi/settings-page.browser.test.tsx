@@ -229,8 +229,26 @@ it("opens an installed plugin with the keyboard and shows its title as text", as
   await expect.element(screen.getByRole("heading", { level: 1, name: title })).toBeVisible();
 });
 
+it("uses the package image in the list and on its page, with initials for absent and broken images", async () => {
+  const plugins = team();
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#4080ff"/></svg>';
+  Object.assign(plugins[0]!, { icon });
+  Object.assign(plugins[1]!, { icon: "<svg>" });
+  await signIn({ plugins });
+  await using screen = await openSettings();
+  const link = screen.getByRole("link", { name: "Settings: Issue Links" });
+  await expect.element(link).toBeVisible();
+  const image = (parent: Element) => parent.querySelector("img")?.naturalWidth;
+  await expect.poll(() => image(link.element())).toBeGreaterThan(0);
+  await expect.poll(() => screen.container.querySelector('[data-kiroshi-plugin="deploy-status"] span')?.textContent).toBe("D");
+  expect(screen.container.querySelector('[data-kiroshi-plugin="host-monitor"] span')?.textContent).toBe("H");
+  await link.click();
+  await expect.element(screen.getByRole("heading", { level: 1, name: "Issue Links" })).toBeVisible();
+  await expect.poll(() => image(screen.container.querySelector("[data-kiroshi-plugin-page]")!)).toBeGreaterThan(0);
+});
+
 const listed = (container: HTMLElement) =>
-  [...container.querySelectorAll("[data-kiroshi-plugin]")].map((row) => [row.querySelector("h3"), row.querySelector("p"), row.querySelector("[data-slot=badge]"), row.querySelector("a")].map((part) => part?.textContent));
+  [...container.querySelectorAll("[data-kiroshi-plugin]")].map((row) => [row.querySelector("h3"), row.querySelector("p"), row.querySelector("[data-kiroshi-status]")].map((part) => part?.textContent).concat(row.getAttribute("aria-label")?.split(":")[0]));
 
 it("finds what is wrong with each of five plugins from the list, and fixes one", async () => {
   await signIn();
@@ -239,10 +257,10 @@ it("finds what is wrong with each of five plugins from the list, and fixes one",
   expect(listed(screen.container)).toEqual([
     ["Standup Notes", "It waits until you allow what it wants to do.", "Needs permission", "Review"],
     // A name is text that somebody else wrote.
-    ["<b>Branch</b> Names", "What <b>Branch</b> Names does.", "On", "Settings"],
+    ["<b>Branch</b> Names", "What <b>Branch</b> Names does.", undefined, "Settings"],
     ["Deploy Status", "What Deploy Status does.", "Off", "Settings"],
     ["Host Monitor", "Runs on build box, which cannot be reached. It comes back by itself.", "Offline", "Settings"],
-    ["Issue Links", "Not on build box, which is offline.", "On", "Settings"],
+    ["Issue Links", "Not on build box, which is offline.", undefined, "Settings"],
   ]);
   const mark = screen.getByText("Something needs you");
   expect(mark.elements()).toHaveLength(1);
@@ -265,7 +283,7 @@ it("finds what is wrong with each of five plugins from the list, and fixes one",
   await screen.getByRole("link", { name: "Plugins" }).click();
   const back = screen.getByRole("link", { name: "Settings: Standup Notes" });
   await expect.element(back).toHaveFocus();
-  expect(listed(screen.container).at(-1)).toEqual(["Standup Notes", "What Standup Notes does.", "On", "Settings"]);
+  expect(listed(screen.container).at(-1)).toEqual(["Standup Notes", "What Standup Notes does.", undefined, "Settings"]);
 });
 
 it("says which server a plugin waits for, why it is not connected and what helps, without a button for it", async () => {
@@ -303,7 +321,7 @@ it("keeps an address in a package's own text off the controls beside it", async 
     await using screen = await openSettings("/settings/plugins", { bare: true });
     const open = screen.getByRole("link", { name: "Settings: <b>Branch</b> Names" });
     await expect.element(open).toBeVisible();
-    expect(clear(screen.container.querySelector('[data-kiroshi-plugin="branch-names"] p')!, open.element())).toBe(true);
+    expect(clear(screen.container.querySelector('[data-kiroshi-plugin="branch-names"] p')!, open.element().querySelector("svg")!)).toBe(true);
   }
   await page.viewport(1280, 900);
   await using screen = await openSettings("/settings/plugins/branch-names", { bare: true });
@@ -506,7 +524,7 @@ it("leads to the settings that need a repair, and saves them", async () => {
   controller.world.conflicts = [{ code: "invalid_setting_value", layerName: "Personal", pluginId: "branch-names", setting: "prefix", message: "At most 10 characters." }];
   await using screen = await openSettings();
   await expect.element(screen.getByText("Some of your settings are not in use")).toBeVisible();
-  expect(listed(screen.container)[0]).toEqual(["<b>Branch</b> Names", "Some of your settings for it are not in use.", "On", "Review"]);
+  expect(listed(screen.container)[0]).toEqual(["<b>Branch</b> Names", "Some of your settings for it are not in use.", undefined, "Review"]);
   await screen.getByRole("link", { name: "<b>Branch</b> Names", exact: true }).click();
   await expect.element(screen.getByText("At most 10 characters.")).toBeVisible();
   await screen.getByRole("textbox", { name: "Prefix" }).fill("ana/");

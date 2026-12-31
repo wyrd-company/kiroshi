@@ -2,7 +2,7 @@
 // has a page of its own in plugin-page.tsx. `KiroshiPluginsNavItem` renders nothing unless a Kiroshi
 // service serves the page, which leaves stock Settings unchanged.
 import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router";
-import { BlocksIcon, ExternalLinkIcon } from "lucide-react";
+import { BlocksIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
@@ -107,24 +107,25 @@ function AccountCard({ activation }: { activation: LiveActivationState }) {
 function ListedPlugin({ row: { pluginId, title, description, status, plugin }, showUpdates }: { row: PluginRow; showUpdates: boolean }) {
   const { action = "Settings" } = status;
   return (
-    <div className="@container/plugin-row" data-kiroshi-plugin={pluginId}>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-1.5 px-3 py-3 sm:px-4 @min-[32rem]/plugin-row:grid-cols-[auto_minmax(0,1fr)_auto_5.25rem]">
-        <PluginMark title={title} />
-        <div className="min-w-0">
-          <h3 dir="auto" className="truncate text-sm font-medium">{title}</h3>
-          <p className={cn("text-pretty text-[13px] leading-normal", status.needsPerson ? "text-foreground" : "text-muted-foreground")}>{status.problem ?? description}</p>
-        </div>
-        <div className="col-start-2 row-start-2 flex flex-wrap gap-1.5 @min-[32rem]/plugin-row:col-start-3 @min-[32rem]/plugin-row:row-start-1">
+    <Link
+      to={pluginRoute(pluginId)}
+      aria-label={`${action}: ${title}`}
+      aria-describedby={`plugin-details-${pluginId}`}
+      data-kiroshi-plugin={pluginId}
+      data-kiroshi-open-plugin={pluginId}
+      className="flex items-center gap-3 px-3 py-3 hover:bg-accent focus-visible:outline-ring sm:px-4"
+    >
+      <PluginMark title={title} icon={plugin?.icon} />
+      <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
+        <h3 dir="auto" className="text-sm font-medium">{title}</h3>
+        <div id={`plugin-details-${pluginId}`} className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <p className={cn("min-w-0 flex-1 basis-44 text-pretty leading-normal", status.needsPerson && "text-foreground")}>{status.problem ?? description}</p>
           {showUpdates && plugin?.update ? <Badge variant="info">Update</Badge> : null}
-          <Badge variant={status.tone}>{status.label}</Badge>
-        </div>
-        <div className="col-start-3 row-start-1 flex justify-end @min-[32rem]/plugin-row:col-start-4">
-          <Button size="sm" variant={status.needsPerson ? "default" : "outline"} render={<Link to={pluginRoute(pluginId)} aria-label={`${action}: ${title}`} data-kiroshi-open-plugin={pluginId} />}>
-            {action}
-          </Button>
+          {status.label !== "On" ? <span data-kiroshi-status="">{status.label}</span> : null}
         </div>
       </div>
-    </div>
+      <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+    </Link>
   );
 }
 

@@ -43,10 +43,15 @@ export function takeReturningPlugin(): string | null {
   return pluginId;
 }
 
-/** Stands in for a plugin's icon. Packages have none. */
-export function PluginMark({ title, large = false }: { title: string; large?: boolean }) {
+/** Keep the package's SVG in an image. Older packages and unreadable images get an initial. */
+export function PluginMark({ title, icon, large = false }: { title: string; icon?: string; large?: boolean }) {
+  const [failed, setFailed] = useState<string>();
+  const size = large ? "size-10" : "size-7";
+  if (icon && icon !== failed) {
+    return <img alt="" className={cn("shrink-0", size)} src={`data:image/svg+xml,${encodeURIComponent(icon)}`} onError={() => setFailed(icon)} />;
+  }
   return (
-    <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-lg bg-secondary font-medium text-secondary-foreground", large ? "size-11 text-lg" : "size-9 text-sm")}>
+    <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-lg bg-secondary font-medium text-secondary-foreground", size, large ? "text-lg" : "text-sm")}>
       {[...title][0]?.toUpperCase()}
     </span>
   );

@@ -358,7 +358,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
   return (
     <div className="flex flex-col gap-8" onFocus={() => (focused.current = true)} onBlur={() => (focused.current = false)}>
       <div className="flex flex-wrap items-start gap-x-3.5 gap-y-3 px-3 sm:px-4" data-kiroshi-plugin-page={pluginId}>
-        <PluginMark title={title} large />
+        <PluginMark title={title} icon={plugin?.icon} large />
         <div className="min-w-0 flex-1 basis-40">
           <h1 ref={heading} tabIndex={-1} dir="auto" className="wrap-anywhere text-xl leading-snug font-semibold outline-none">{title}</h1>
           {description ? <p dir="auto" className="max-w-prose text-pretty text-sm text-muted-foreground">{description}</p> : null}
