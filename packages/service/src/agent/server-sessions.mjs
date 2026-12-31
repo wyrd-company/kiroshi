@@ -7,6 +7,8 @@
 // and server disconnects, distinguishes definitive stock session rejection (`session_expired` or
 // `session_revoked`) from temporary server loss, and computes `ServerObservation` through the
 // service contract's `observeServer`.
+import { setTimeout as delay } from "node:timers/promises";
+import { openLocalSession } from "./local-session.mjs";
 import { endPairing, observeServer, shownId } from "@wyrd-company/kiroshi-service-contract";
 import { fileCredentialStore, generateDpopKey, memoryCredentialStore } from "@wyrd-company/t3code-lib";
 
@@ -88,6 +90,7 @@ export function createAgentServerSessions({
   retryBaseMs = DEFAULT_RETRY_BASE_MS,
   retryMaxMs = DEFAULT_RETRY_MAX_MS,
   connector = null,
+  localSession = connector ? connector.localSession : openLocalSession,
   listen = null,
   boundAddress = () => null,
   resolver = null,
@@ -108,7 +111,16 @@ export function createAgentServerSessions({
 
   const saveRecords = () => store.writePairings(records);
 
+  let own = null;
+  let monitor = null;
+  let stopMonitor = null;
   const computeObservation = () => {
+    if (localSession) {
+      if (!approved || !own) return { state: "unconfirmed" };
+      if (!own.open) return { state: "unavailable" };
+      const environmentId = own.reportedEnvironmentId;
+      return { state: environmentId === approved ? "confirmed" : "changed", environmentId };
+    }
     const held = Object.values(records).map((record) => {
       const entry = live.get(record.pairingId);
       if (entry && !entry.ending && entry.open && typeof entry.reportedEnvironmentId === "string") {
@@ -128,6 +140,34 @@ export function createAgentServerSessions({
     }
     return next;
   };
+
+  async function monitorServer(signal) {
+    let retry = retryBaseMs;
+    while (!signal.aborted) {
+      let connection;
+      try {
+        connection = await localSession(effectiveConnector, normalizedServerUrl, "threads", log);
+        const environmentId = await connection.environmentId(AbortSignal.any([signal, AbortSignal.timeout(probeMs)]));
+        if (signal.aborted) break;
+        const renew = AbortSignal.timeout(Math.max(1, Date.parse(connection.expiresAt) - Date.now() - 60_000));
+        own = { connection, reportedEnvironmentId: environmentId, open: true, inFlight: new Set() };
+        emitObservation();
+        for await (const item of connection.watchThreads(AbortSignal.any([signal, renew]))) {
+          if (signal.aborted || renew.aborted) break;
+          if (item.ready) retry = retryBaseMs;
+          else if (environmentId === approved) onThreadEvent(undefined, { topic: "thread", environmentId, threadId: item.threadId, kind: item.kind, data: item.data });
+        }
+      } catch {
+        if (!signal.aborted) log("agent-server-session-unavailable", { serverUrl: normalizedServerUrl, retryInMs: retry });
+      } finally {
+        if (own) own.open = false;
+        if (!signal.aborted) emitObservation();
+        await connection?.close().catch(() => {});
+      }
+      await delay(retry, undefined, { signal, ref: false }).catch(() => {});
+      retry = Math.min(retry * 2, retryMaxMs);
+    }
+  }
 
   const use = (entry, work) => {
     if (entry.ending) return Promise.reject(new Error("pairing ending"));
@@ -226,7 +266,7 @@ export function createAgentServerSessions({
             signalReady();
             continue;
           }
-          if (approved && entry.reportedEnvironmentId === approved) {
+          if (!localSession && approved && entry.reportedEnvironmentId === approved) {
             onThreadEvent(record.pairingId, {
               topic: "thread",
               environmentId: approved,
@@ -303,9 +343,36 @@ export function createAgentServerSessions({
       if (changed) emitObservation(true);
     },
 
+    /** Patch just the Agent’s entry. Leave a namesake that does not belong to this installation alone. */
+    async reconcileToolEntry(transport, enabled) {
+      if (!localSession || !approved) return;
+      const session = await localSession(effectiveConnector, normalizedServerUrl, "tools", log);
+      try {
+        const signal = AbortSignal.timeout(probeMs);
+        if (await session.environmentId(signal) !== approved) throw new Error("T3 Code server changed.");
+        const current = await session.toolEntry(signal);
+        if (current && (current.transport.type !== "stdio" || current.transport.args?.at(-1) !== transport.args.at(-1))) {
+          log("agent-tool-name-in-use", {});
+          return;
+        }
+        if (enabled) {
+          if (current?.transport.command === transport.command && current.transport.args[0] === transport.args[0]) return;
+          await session.setToolEntry({ transport }, signal);
+        } else if (current) {
+          await session.setToolEntry(null, signal);
+        }
+      } finally {
+        await session.close();
+      }
+    },
+
     /** Starts authenticated monitoring connections for every persisted pairing and waits briefly for initial confirmation. */
     async startAll({ settleMs = 1_500 } = {}) {
       closed = false;
+      if (localSession && approved && !monitor) {
+        stopMonitor = new AbortController();
+        monitor = monitorServer(stopMonitor.signal);
+      }
       const list = Object.values(records);
       if (list.length === 0) return emitObservation(true);
       for (const record of list) {
@@ -539,25 +606,15 @@ export function createAgentServerSessions({
      * operation is a thread's or the team's own, and no person's session serves it.
      */
     async performThreadHostOp({ pairingId, operation, threadId, command, args, signal }) {
-      if (pairingId === undefined) {
-        return {
-          error: {
-            code: "unavailable",
-            reason: "server_unconfirmed",
-            target: { kind: "server", environmentId: approved ?? "unknown" },
-            message: "This Agent has no session of its own at its T3 Code server, and does not use a person's.",
-          },
-        };
-      }
       const record = records[pairingId];
-      const entry = live.get(pairingId);
-      if (!record || !entry || entry.ending || !entry.open || !approved || entry.reportedEnvironmentId !== approved) {
+      const entry = pairingId === undefined ? own : live.get(pairingId);
+      if (!entry || entry.ending || !entry.open || !approved || entry.reportedEnvironmentId !== approved) {
         return {
           error: {
             code: "unavailable",
-            reason: "server_unavailable",
+            reason: pairingId === undefined && !own ? "server_unconfirmed" : "server_unavailable",
             target: { kind: "server", environmentId: approved ?? "unknown" },
-            message: "This Agent cannot confirm its T3 Code server for the requested pairing.",
+            message: "This Agent cannot confirm its T3 Code server for this request.",
           },
         };
       }
@@ -617,6 +674,9 @@ export function createAgentServerSessions({
           entry.reportedEnvironmentId = null;
           entry.rejected = true;
           emitObservation();
+          if (!record) {
+            return { error: { code: "unavailable", reason: "server_unconfirmed", target: { kind: "server", environmentId: approved }, message: "The Agent’s server session ended." } };
+          }
           onSessionRejected({ pairingId: record.pairingId, sessionId: record.sessionId, cause: effect.cause });
           return {
             error: {
@@ -639,6 +699,10 @@ export function createAgentServerSessions({
     /** Closes all open server connections without ending any held pairing (used on shutdown). */
     async close() {
       closed = true;
+      stopMonitor?.abort();
+      await monitor;
+      monitor = null;
+      own = null;
       for (const entry of live.values()) {
         stopLoop(entry);
         await entry.connection.close().catch(() => {});

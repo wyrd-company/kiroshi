@@ -109,7 +109,7 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
         await client.close();
       }
     },
-    open({ serverUrl, store, label }) {
+    open({ serverUrl, store, label, accessToken }) {
       policy.authorizeUrl(serverUrl);
       // Bind the actual OAuth exchange HTTP transport to our deadline signal because
       // @wyrd-company/t3code-lib 0.11.0's exchangePairingToken does not accept a signal option.
@@ -119,7 +119,7 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
         const signal = init.signal && extra ? AbortSignal.any([init.signal, extra]) : (init.signal ?? extra);
         return safeFetch(input, signal ? { ...init, signal } : init);
       };
-      const client = T3Client.create({ baseUrl: serverUrl, credentials: store, renewPairingSessions: true, clientLabel: label, openTimeoutMs: probeMs, fetch: boundFetch, webSocket: SafeWebSocket });
+      const client = T3Client.create({ baseUrl: serverUrl, ...(accessToken ? { accessToken } : { credentials: store, renewPairingSessions: true }), clientLabel: label, openTimeoutMs: probeMs, fetch: boundFetch, webSocket: SafeWebSocket });
       return {
         async exchange(token, dpopKey, signal) {
           exchangeSignal = signal ?? null;
@@ -131,6 +131,10 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
         },
         environmentId: async (signal) => (await client.server.getConfig(signal)).environment.environmentId,
         session: (signal) => client.auth.sessionState(signal),
+        async toolEntry(signal) {
+          return (await client.rpc.call("server.getSettings", {}, signal)).mcpServers?.kiroshi;
+        },
+        setToolEntry: (kiroshi, signal) => client.rpc.call("server.updateSettings", { patch: { mcpServers: { kiroshi } } }, signal),
         // An authenticated request, which also lets the library renew a token that is due.
         async authenticate(signal) {
           try {
