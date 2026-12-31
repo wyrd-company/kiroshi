@@ -15,7 +15,7 @@ import {
   hostView,
   VIEW_POINTS,
 } from "../src/index.ts";
-import type { ContributionState, FieldValue, ThreadRef } from "../src/index.ts";
+import type { ContributionState, FieldValue, MessageCheckContext, ThreadRef } from "../src/index.ts";
 import places from "../fixtures/places.ts";
 import companion from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
@@ -64,7 +64,17 @@ describe("contract schema", () => {
     const thread = { environmentId: "local", threadId: "one" };
     for (const role of ["user", "assistant"]) assert.ok(validator("MessageActionScope")({ thread, message: { messageId: "m", role, text: "Hello" } }));
     assert.ok(validator("GroupMenuScope")({ groupId: "g", threads: [thread] }));
-    assert.ok(validator("SignInId")("generation"));
+  });
+
+  it("can keep a sign-in context across message checks", () => {
+    const session = new AbortController();
+    const check = new AbortController();
+    const context: MessageCheckContext = { signInId: "generation", signInSignal: session.signal, signal: check.signal };
+    assert.ok(validator("SignInId")(context.signInId));
+    check.abort();
+    assert.equal(context.signInSignal?.aborted, false);
+    session.abort();
+    assert.equal(context.signInSignal?.aborted, true);
   });
 
   it("generates the committed data types, enumerations and limits", () => {

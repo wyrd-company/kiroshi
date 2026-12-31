@@ -46,7 +46,7 @@ import type {
 
 export * from "./schema.generated.ts";
 
-/** The contract version this definition and the extension runtime built from it implement. */
+/** The contract version the current extension runtime implements. */
 export const CONTRACT_VERSION = "1.3" satisfies ContractVersion;
 
 /** How long an asynchronous mount or observe may take to settle. */
@@ -451,7 +451,7 @@ export type ThreadFieldContribution =
 
 // Message checks
 
-export interface MessageCheckContext extends Pick<FieldContext, "signInId" | "callOperation" | "activeTargets" | "getSettings"> {
+export interface MessageCheckContext extends SignInContext, Pick<FieldContext, "callOperation" | "activeTargets" | "getSettings"> {
   /** Aborted once the answer no longer counts: when it was given, or came too late, or the user took the message back. */
   readonly signal: AbortSignal;
 }
