@@ -92,7 +92,7 @@ Literal secrets are never accepted as CLI flags; use file, vault, command, or --
 | `session-ttl` | duration (`ms`/`s`/`m`/`h`/`d`) | `30d` | `KIROSHI_SESSION_TTL` | `--session-ttl` | How long a sign-in to Kiroshi lasts, with an explicit unit (`1s` to `30d`, such as `12h` or `3600s`). A session on the Controller's page lasts `12h` at most. |
 | `tls.cert` | path | Unset | `KIROSHI_TLS_CERT` | `--tls-cert` | PEM certificate file path for direct Controller HTTPS. |
 | `tls.key` | path | Unset | `KIROSHI_TLS_KEY` | `--tls-key` | PEM private key file path for direct Controller HTTPS. |
-| `oidc.issuer` | string | Unset | `KIROSHI_OIDC_ISSUER` | `--oidc-issuer` | OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing). |
+| `oidc.issuer` | string | Unset | `KIROSHI_OIDC_ISSUER` | `--oidc-issuer` | OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing). Plugins can tell people by the email address that it gives, so use a provider that verifies addresses, or that says in `email_verified` when it has not. |
 | `oidc.client-id` | string | Unset | `KIROSHI_OIDC_CLIENT_ID` | `--oidc-client-id` | Registered OpenID Connect client ID. Required when `oidc.issuer` is set. |
 | `oidc.client-secret.file` | path | Unset | `KIROSHI_OIDC_CLIENT_SECRET_FILE` | `--oidc-client-secret-file` | Path to a mode-`0600` (or `0400`) file containing the secret (trailing newline trimmed). |
 | `oidc.client-secret.vault.address` | URL or `unix://` path | Unset | `KIROSHI_OIDC_CLIENT_SECRET_VAULT_ADDRESS` | `--oidc-client-secret-vault-address` | OpenBao/Vault server URL or `unix://` socket path overriding top-level `vault.address`. |

@@ -91,7 +91,7 @@
         "issuer": {
           "type": "string",
           "minLength": 1,
-          "description": "OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing)."
+          "description": "OpenID Connect issuer URL (`https://`, or loopback `http://` for local testing). Plugins can tell people by the email address that it gives, so use a provider that verifies addresses, or that says in `email_verified` when it has not."
         },
         "client-id": {
           "type": "string",
