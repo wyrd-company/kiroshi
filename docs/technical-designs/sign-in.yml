@@ -45,7 +45,7 @@ proposed-design:
 
     | What happens | What the person sees |
     | --- | --- |
-    | The provider cannot be reached | Desktop and the page say so and offer to try again. Everything else in T3 Code works |
+    | The provider cannot be reached | Desktop and the page say so and offer to try again. Desktop also offers **Use the standard T3 Code** |
     | The person cancels at the provider | The client says that nothing changed |
     | The link opens nothing | The page shows the code, and Desktop has a box for it |
     | The attempt expired or was replaced | The client says so and offers to start again |

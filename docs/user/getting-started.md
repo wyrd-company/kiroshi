@@ -78,6 +78,8 @@ kiroshi status --state ~/.kiroshi/service
 
 Then open `http://127.0.0.1:3780/controller`, which signs you in through your identity provider, and open **Servers** to review and approve the waiting server. [Enroll and manage Kiroshi Agents](manage-agents.md) explains the fingerprint check. When you turn on a plugin that runs on the server, T3 Code [connects it for you](use-plugins.md#plugins-that-run-on-your-t3-code-servers).
 
+Reopen Desktop. [Sign in and set up any required plugins](use-plugins.md#sign-in) to reach T3 Code. **Use the standard T3 Code** switches back to Desktop’s bundled frontend.
+
 ## Next steps
 
 - Understand the Controller, Agent, and trust boundaries in [How Kiroshi works](how-kiroshi-works.md).

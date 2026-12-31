@@ -28,6 +28,8 @@ assets:
   - assets/controller-updates.png
   - assets/demo.gif
   - assets/details-widget.png
+  - assets/kiroshi-required-setup.png
+  - assets/kiroshi-sign-in.png
   - assets/message-check.png
   - assets/panel-surfaces.png
   - assets/plugin-places.png
@@ -68,9 +70,13 @@ products:
       - Runs JavaScript and zero-import WebAssembly plugin backends in disposable worker processes with enforced memory, message, and deadline limits.
       - Supports standalone combined mode, a shared private HTTPS Controller, and Agent-only deployments alongside remote or Dev Container T3 Code servers.
       - Lets owners make a plugin required, on by default or optional. Adding it accepts its declared uses for the team.
+      - Keeps turns, terminals and drafts in place while you sign in and set up required plugins.
       - Asks each plugin to check your settings before saving them. Only you see what needs fixing.
       - Gives coding agents the tools exported by plugins on their T3 Code server.
     media:
+      - src: assets/kiroshi-required-setup.png
+        caption: A required plugin checks your settings before you start work.
+        alt: Git Identity asks for a public key beside the SSH public key box.
       - src: assets/demo.gif
         caption: Starting the Kiroshi Controller on loopback, checking version provenance, inspecting /healthz, and verifying the signing fingerprint.
         alt: Terminal recording showing Kiroshi version provenance, starting the Controller on 127.0.0.1:3780, querying /healthz, and printing the signing fingerprint.

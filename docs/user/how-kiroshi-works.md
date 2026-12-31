@@ -12,7 +12,7 @@ Kiroshi extends unmodified T3 Code Desktop without replacing stock T3 Code serve
 
 Each Kiroshi release derives a base Kiroshi web bundle from one pinned upstream T3 Code release, applying Kiroshi's unofficial-build notices and [extension points for plugins](author-plugins.md). The Kiroshi Controller signs every frontend asset response with a persistent ML-DSA-44 key stored in `<state>/identity/signing-key.pem` and publishes a credential-free `/kiroshi-config.json` asset telling the frontend where `/api/` and `/ws` live.
 
-Desktop verifies the signature, instance ID, status, content type, and exact bytes on every response. When Kiroshi is unavailable or signed out, Desktop remains usable for all stock T3 Code work, and **View → Restore Bundled Frontend** always returns to Desktop's bundled UI.
+Desktop verifies the signature, instance ID, status, content type, and exact bytes on every response. When the Controller has an identity provider, [sign-in and required setup](use-plugins.md#sign-in) cover the window until you finish. A turn and terminal keep running underneath. Choose **Use the standard T3 Code** on either screen or **View → Restore Bundled Frontend** in Desktop to work without Kiroshi.
 
 ## Controller, Agents, and combined mode
 

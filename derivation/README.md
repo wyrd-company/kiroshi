@@ -109,11 +109,10 @@ Retention keeps the loaded document working. A new document request, such as Rel
 | [`web/kiroshi/settings-page.tsx`](web/kiroshi/settings-page.tsx) | The entry, the breadcrumb, the list of plugins and the account |
 | [`web/kiroshi/settings-search.ts`](web/kiroshi/settings-search.ts) | The Plugins list and installed plugin titles in Settings search |
 | [`web/kiroshi/plugin-page.tsx`](web/kiroshi/plugin-page.tsx) | A plugin's page: its switch, what it waits for, its settings, what it can do and where it runs |
-| [`web/kiroshi/required-setup.tsx`](web/kiroshi/required-setup.tsx) | The form for a required plugin and the question that opens it from outside Settings |
+| [`web/kiroshi/required-setup.tsx`](web/kiroshi/required-setup.tsx) | The form for a required plugin |
 | [`web/kiroshi/setup-first.tsx`](web/kiroshi/setup-first.tsx) | What comes before everything else: the screen with the sign-in and the setup, and the cover of each thread in its own window |
-| [`web/kiroshi/plugin-updates.tsx`](web/kiroshi/plugin-updates.tsx) | The update notices in Settings and the sidebar, and the link to review an update in the Controller |
+| [`web/kiroshi/plugin-updates.tsx`](web/kiroshi/plugin-updates.tsx) | The update notices in Settings, and the link to review an update in the Controller |
 | [`web/kiroshi/cover.ts`](web/kiroshi/cover.ts) | Opens a screen over a window and keeps the app's keyboard shortcuts away meanwhile. [`desktop-start.ts`](web/kiroshi/desktop-start.ts) loads it before the app, because it has to hear each key first |
-| [`web/kiroshi/asked-setups.ts`](web/kiroshi/asked-setups.ts) | What this computer has asked each person to set up, in `localStorage`, so that it asks once |
 | [`web/kiroshi/settings-parts.tsx`](web/kiroshi/settings-parts.tsx) | What the list and a plugin's page share |
 | [`web/kiroshi/contribution-failures.ts`](web/kiroshi/contribution-failures.ts) | The widgets and thread fields that failed, for the plugin's page |
 | [`web/kiroshi/plugin-status.ts`](web/kiroshi/plugin-status.ts) | The state of each plugin and of each place it runs, in words, without React |
@@ -133,21 +132,17 @@ node scripts/capture-docs/capture.mjs --build <out> --git-identity <out>/package
 
 [`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and shows the page of the real Git Identity, which the guide uses as its example, with a person's details. The picture needs the settings that Git Identity has since 0.3.0. To show a version that npm does not have, run `npm pack` with the path of `packages/git-identity` in a checkout of [kiroshi-plugins](https://github.com/wyrd-company/kiroshi-plugins) instead. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
 
-When the question, the line or the form changes, capture `required-plugin.gif` and `required-plugin.png` again with [`required-setup.mjs`](../scripts/capture-docs/required-setup.mjs), which takes the same options except `--git-identity`. It adds a required plugin while a person writes a message in Desktop, sets the plugin up, and checks that the window stays as it was:
+Capture the sign-in and required setup screens from an applied checkout with dependencies installed, as for the [sidebar](#sidebar-extensions). Run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/host/setup-pictures.browser.test.tsx` in `apps/web`. The test opens the app with a simulated Controller and T3 Code server, checks the accessibility tree and records the steps in `src/kiroshi/host/pictures/`. Copy `signin-dark-1280.png` and `setup-light-1280.png` to `docs/user/assets/` as `kiroshi-sign-in.png` and `kiroshi-required-setup.png`.
 
-```sh
-node scripts/capture-docs/required-setup.mjs --build <out>
-```
-
-When the screen that comes before everything else changes, do the same with [`setup-first.mjs`](../scripts/capture-docs/setup-first.mjs), which writes `setup-first.gif` and `setup-first.png`. When a new release changes how T3 Code listens for keys, hosts its dialogs or draws threads in their own windows, cover a running turn in that Desktop, press a few shortcuts and take the cover away: the anchors of `KiroshiSetup`, `KiroshiPopoutCover` and `isCovered` do not notice such a change.
+When a new release changes how T3 Code listens for keys, hosts its dialogs or draws threads in their own windows, cover a running turn in that Desktop, press a few shortcuts and take the cover away: the anchors of `KiroshiSetup`, `KiroshiPopoutCover` and `isCovered` do not notice such a change.
 
 ### Signing in to Kiroshi
 
-[`sign-in-changes.mjs`](sign-in-changes.mjs) places what a person meets outside Settings, and the [sign-in design](../docs/technical-designs/sign-in.yml) says how the exchange works. An edit in the stock `DesktopWebLinkCoordinator.tsx` reads the text of a `t3code://pair` link before the stock pairing code. A text that starts with `kiroshi-signin:` finishes the sign-in, and every other link pairs a server as in stock. The question whose account it is stands beside the stock confirmation in `__root.tsx`, so it covers whatever the window shows, and what asks for the setup of a required plugin, the question or the screen, stands beside it. The line to sign in, or to set up a required plugin, is the first child of the sidebar's footer.
+[`sign-in-changes.mjs`](sign-in-changes.mjs) places what a person meets outside Settings, and the [sign-in design](../docs/technical-designs/sign-in.yml) says how the exchange works. An edit in the stock `DesktopWebLinkCoordinator.tsx` reads the text of a `t3code://pair` link before the stock pairing code. A text that starts with `kiroshi-signin:` finishes the sign-in, and every other link pairs a server as in stock. The screen in `__root.tsx` covers every route during discovery, sign-in, account confirmation and required setup. The same modal stays above the app between steps.
 
 | File | Holds |
 | --- | --- |
-| [`web/kiroshi/sign-in.tsx`](web/kiroshi/sign-in.tsx) | The card in Settings, the sidebar line, the question about the account and the link's receiver |
+| [`web/kiroshi/sign-in.tsx`](web/kiroshi/sign-in.tsx) | The card in Settings, the sign-in screen, the question about the account and the link's receiver |
 | [`web/kiroshi/activation.ts`](web/kiroshi/activation.ts) | The exchange with the Controller, and what the window keeps in `localStorage` for each Controller origin: the session, the last account and the pending sign-in |
 
 `packages/service/test/desktop-signin.test.mjs` runs the runtime against a real Controller and a synthetic provider. [`web/kiroshi/sign-in-link.browser.test.tsx`](web/kiroshi/sign-in-link.browser.test.tsx) opens links in the derived coordinator, and runs with upstream's `browser` suite. When a new release changes how Desktop passes a pairing link on, finish one sign-in in that Desktop.
