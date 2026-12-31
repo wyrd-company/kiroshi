@@ -321,14 +321,14 @@ test("the package in the published settings guide installs, and its backend and 
   const manifest = JSON.parse(block("\\{"));
   const frontend = block("// frontend\\.mjs");
   // The guide's plugin has the ID the other tests use; installing it as an upgrade would fail on their team base.
-  const own = (text) => text.replaceAll("example.identity", "example.guide");
+  const own = (text) => text.replaceAll("example.releases", "example.guide");
   const directory = writePluginPackage(join(scratch, "guide"), JSON.parse(own(JSON.stringify(manifest))), { "backend.mjs": own(block("// backend\\.mjs")), "frontend.mjs": own(frontend) });
   await installLocalPlugin(controller, owner, directory);
   await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "guide", plugins: ["example.guide"] });
   for (const selector of [{ kind: "controller" }, { kind: "agent", agentId: agent.agentId }]) await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "guide", selector });
-  await savePersonal(member, { "example.guide": { enabled: true, settings: { defaultIdentity: "Ana <ana@work.example.com>" } } });
-  const call = await controller.v1("calls", { method: "POST", session: member, body: { callId: "guide", operation: "example.guide/v1/discover", target: { kind: "controller" }, input: {} } });
-  assert.equal(call.body.result?.selected, "Ana <ana@work.example.com>", JSON.stringify(call.body));
+  await savePersonal(member, { "example.guide": { enabled: true, settings: { calendar: "Mobile apps" } } });
+  const call = await controller.v1("calls", { method: "POST", session: member, body: { callId: "guide", operation: "example.guide/v1/calendars", target: { kind: "controller" }, input: {} } });
+  assert.equal(call.body.result?.chosen, "Mobile apps", JSON.stringify(call.body));
 
   const { createRegistry, createSettingsSectionScope } = await import("../../frontend-extensions/src/index.ts");
   const { fakeContainer } = await import("../../frontend-extensions/test/support/fake-dom.ts");
@@ -351,28 +351,29 @@ test("the package in the published settings guide installs, and its backend and 
     targets,
   });
   const saved = [];
+  const { fake, element } = fakeContainer();
   const host = {
+    parts: { button: ({ label, activate }) => { const button = element.ownerDocument.createElement("button"); button.textContent = label; button.addEventListener("click", activate); return button; } },
     callOperation: async (operation, { target, input }) => (await controller.v1("calls", { method: "POST", session: member, body: { callId: "guide-panel", operation, target, input } })).body,
     updateSettings: async (patch) => (saved.push(patch), { ok: true }),
     reportError: (message) => assert.fail(message),
   };
-  const { fake, element } = fakeContainer();
   const mounted = new AbortController();
   const panel = (section.contribution ?? section).mount({ element, scope, host, signal: mounted.signal });
   const buttons = () => fake.descendants().filter(({ tagName }) => tagName === "BUTTON");
-  await waitFor(() => buttons().length === 2, { label: "the panel's identities" });
-  assert.deepEqual(buttons().map((button) => [button.textContent, button.getAttribute("aria-pressed")]), [["Ana <ana@example.com>", "false"], ["Ana <ana@work.example.com>", "true"]]);
+  await waitFor(() => buttons().length === 2, { label: "the panel's calendars" });
+  assert.deepEqual(buttons().map((button) => [button.textContent, button.getAttribute("aria-pressed")]), [["Storefront", "false"], ["Mobile apps", "true"]]);
   buttons()[0].click();
-  assert.deepEqual(saved, [{ defaultIdentity: "Ana <ana@example.com>" }]);
+  assert.deepEqual(saved, [{ calendar: "Storefront" }]);
 
   // Discoveries that overlap: only the latest scope's answer shows, and only its failure is reported.
   const discoveries = [];
   const reported = [];
   host.callOperation = () => new Promise((resolve, reject) => discoveries.push({ resolve, reject }));
   host.reportError = (message) => reported.push(message);
-  const choosing = (defaultIdentity) => panel.update(createSettingsSectionScope({ ...structuredClone(scope), settings: { ...structuredClone(scope.settings), effective: { defaultIdentity } } }));
-  const answer = async (index, identities) => {
-    if (identities) discoveries[index].resolve({ result: { identities } });
+  const choosing = (calendar) => panel.update(createSettingsSectionScope({ ...structuredClone(scope), settings: { ...structuredClone(scope.settings), effective: { calendar } } }));
+  const answer = async (index, calendars) => {
+    if (calendars) discoveries[index].resolve({ result: { calendars } });
     else discoveries[index].reject(new Error(`discovery ${index} failed`));
     await new Promise((done) => setImmediate(done));
   };

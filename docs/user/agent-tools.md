@@ -1,58 +1,57 @@
 ---
-title: Use plugin tools in a thread
+title: Give agents your plugin's tools
 product: kiroshi
-order: 4
+order: 13
 ---
 
-# Use plugin tools in a thread
+# Give agents your plugin's tools
 
-When a plugin runs on a T3 Code server and offers tools, the coding agents in its threads can use them. A tool belongs to the calling thread. It uses the team's settings and has no person's account, credentials or personal settings. Turning a plugin off for yourself leaves its tools available to threads.
-
-For example, a plugin named `example.links` that exports `save` gives the thread a tool named `links_save`. A coding agent may show the server name `kiroshi` with it. When two plugins share the last part of their names, the tools use the full plugin names, such as `example_links_save` and `other_links_save`.
-
-## On the server
-
-Run the Kiroshi Agent as the T3 Code service account with the same T3 Code data directory (`T3CODE_HOME`) and the `t3` command on its path. T3 Code must be able to run the Agent's command and reach its local socket. If the two services share only a network, people's existing pairings still work, but tools and thread work without a person need that local access.
-
-The Agent maintains one entry named `kiroshi` in T3 Code's **Settings → Tools**. Leave that name free. If you switch the entry off, it stays off across updates. The entry stays through restarts and updates. The Agent removes it when the last plugin offering tools stops there or the Controller revokes the connected Agent. There is no setup per tool, provider or thread. T3 Code's own approval settings for a supervised thread still apply.
-
-After an update, a coding agent that remembers a tool list may need another turn to refresh it. A stopped tool cannot run from an old list. If the Agent or Controller disconnects during a call, check what the plugin saved before asking again. Kiroshi does not replay the call.
+A plugin can give tools to the coding agents in the threads of a T3 Code server. A tool works for the thread it is called in: it can read and write that thread's data and the team's, and has no person. An owner adds the plugin, and every agent on the server has the tools. Nobody sets up or approves anything more.
 
 ## Offer a tool
 
-In a JavaScript backend with contract `1.6`, put `agent.tools` in `kiroshi.uses` alongside any host operations the tools need. A backend with only tools can declare `operations: []`. Export an array named `tools` or a function that takes `{ settings }` and returns that array, optionally as a promise. The Agent gives each plugin five seconds to list its tools. Other plugins can answer in the meantime. If yours times out, its tools stay unavailable until the Agent checks again on a connection or assignment change.
+List `agent.tools` in `uses`, beside what the tools need, and export `tools` from a JavaScript backend with `backendContract` `"1.6"`. A backend that has only tools declares `"operations": []`.
 
 ```js
-export const tools = [{
-  name: "save",
-  description: "Save a link for this thread",
-  inputSchema: {
-    type: "object",
-    properties: { url: { type: "string" } },
-    required: ["url"],
+export const tools = [
+  {
+    name: "set-date",
+    description: "Set the day on which this thread's work ships.",
+    inputSchema: {
+      type: "object",
+      required: ["date"],
+      properties: { date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Such as 2027-01-15." } },
+    },
+    async run({ date }, { kiroshi, fail }) {
+      const { value: freeze } = await kiroshi("state.read", { owner: "team", key: "freeze" });
+      if (freeze?.includes(date)) fail(`Nothing ships on ${date}. Choose another day.`);
+      // The newest date counts, whatever was there. To change what was there, pass `expectedRevision`.
+      await kiroshi("state.write", { owner: "thread", key: "date", value: date });
+      return `This thread ships on ${date}.`;
+    },
   },
-  async run({ url }, { kiroshi }) {
-    await kiroshi("state.write", { owner: "thread", key: "link", value: url });
-    return "Saved";
-  },
-}];
+];
 ```
 
-Return the text or JSON value you want the coding agent to read. Finishing without a return value succeeds and sends `null`.
+- **Name:** the agent sees the last part of your plugin's ID, an underscore and the tool's name. In the plugin `acme.releases`, this is `releases_set-date`. When two plugins share the last part, both have their whole ID, as in `acme_releases_set-date`. A name has lowercase letters, digits and single hyphens, up to 48 characters.
+- **Description:** the agent chooses by it. Say what the tool does for the thread and when to use it.
+- **`inputSchema`:** Kiroshi checks the arguments before your code runs, and tells the agent what to correct. Put every rule there that you can.
+- **`kiroshi(operation, input)`** does what a backend can ask Kiroshi for, such as [`state.write` or `shared.list`](author-plugins.md#keep-data), and resolves to the result. Only a person's data is out of reach. When Kiroshi refuses, it throws an error with a `code`.
+- **`fail(message)`** ends the call, and the agent reads your words. With any other error, it reads only that the plugin failed.
+- **What you return** is the answer, as text or JSON. Say what is true now, so that the agent does not have to ask again.
 
-Kiroshi checks the arguments against `inputSchema` before it runs your tool. When they are wrong, the agent reads what to correct, such as ``Wrong arguments: `url` is missing.``, and your code does not run. So put every rule you can in the schema.
+`run` also gets `thread`, as `{ environmentId, threadId }`, for a service of yours that has to know it. Kiroshi's own operations know the thread already.
 
-For everything else, say what is wrong in your own words with `fail`. It ends the call, and the agent reads the message:
+When a tool's description depends on a setting, export a function in place of the list. It gets the team's `settings`, can be `async` and has five seconds:
 
 ```js
-async run({ url }, { kiroshi, fail }) {
-  const saved = await kiroshi("state.read", { owner: "thread", key: "link" });
-  if (saved.value === url) fail("That link is saved already.");
-  await kiroshi("state.write", { owner: "thread", key: "link", value: url });
-  return "Saved";
-}
+export const tools = ({ settings }) => [{ name: "set-date", description: `Set the day on which this ships. ${settings.rule ?? ""}`, inputSchema, run }];
 ```
 
-If the tool throws any other error, the agent sees a general failure message without the details.
+People see at once what a tool writes, when your frontend [listens for changes](plugin-interface.md#show-changes-at-once).
 
-The first example uses `["agent.tools", "state.write"]`, and the one with `fail` also `state.read`. The second argument to `run` also supplies `thread` and `server`. Use those values wherever you need the identity of the caller. A tool name starts with a lowercase letter and uses lowercase letters and digits with single hyphens between words. Keep it within 48 characters and the full name within 64.
+## Try it
+
+[Add your plugin](first-plugin.md#4-try-it) and let it run on a server. Then ask an agent in a thread of that server for something that the tool does. An agent reads the list of tools when a turn starts, so send it another message after you change one.
+
+In T3 Code, **Settings → Tools** has one entry, `kiroshi`, for the tools of all plugins. The server's Agent keeps it. When it is missing, no plugin on this server has tools, or the Agent lacks [local access](manage-agents.md#let-plugins-work-without-a-person).

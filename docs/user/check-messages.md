@@ -8,9 +8,9 @@ order: 13
 
 A plugin can look at where a message goes before it leaves the message box, and ask the user what to do with it. The message stays where it is until they choose. Kiroshi tells your plugin where the message goes and does not give it the message.
 
-![T3 Code with a message that was not sent. Above the message box a plugin says why, and offers another agent, a few more messages, or to send it and wait](assets/message-check.png)
+![A message that was not sent. Above it a plugin says that the budget has 2% left, and offers another model, to send it all the same, or to go back to the message](assets/message-check.png)
 
-This page builds `@example/freeze`, which asks before a message is sent during a code freeze. It assumes you can [author a plugin](author-plugins.md). Message checks arrived with version `1.3` of the frontend extension contract.
+This page builds `@example/freeze`, which asks before a message is sent while the team's code is frozen. It assumes that you have written [your first plugin](first-plugin.md).
 
 ## 1. Declare the message check
 
@@ -37,7 +37,7 @@ Declare `message.check` in `package.json`:
 }
 ```
 
-An owner sees **See which thread and model a message goes to and hold it back before sending, without seeing its text** before adding the plugin. Kiroshi calls your check while the plugin is on.
+Before they add the plugin, an owner reads **See which thread and model a message goes to and hold it back before sending, without seeing its text**.
 
 ## 2. Answer for each message, and draw the choices
 
@@ -47,7 +47,7 @@ const isFrozen = (until) => Date.parse(until) > Date.now();
 
 export default {
   pluginId: "example.freeze",
-  contractVersion: "1.3",
+  contractVersion: "1.4",
   contributions: [
     {
       point: "message-check",
@@ -60,14 +60,7 @@ export default {
       },
       mount({ element, scope, host }) {
         const document = element.ownerDocument;
-        const button = (label, press) => {
-          const made = document.createElement("button");
-          made.type = "button";
-          made.textContent = label;
-          made.setAttribute("style", "padding: 4px 12px; border: 1px solid var(--input); border-radius: 8px; background: var(--background)");
-          made.addEventListener("click", press);
-          return made;
-        };
+        const button = (label, activate) => host.parts.button({ label, activate });
         const draw = ({ message }) => {
           if (message === null) return element.replaceChildren();
           const text = document.createElement("p");
@@ -95,7 +88,7 @@ export default {
 - **`check(message, context)`** answers `{ action: "send" }` or `{ action: "ask" }`, at once or as a promise. `context` has `callOperation`, `activeTargets`, `getSettings` and a `signal` that is aborted when the answer no longer counts.
 - **`message`** says where the message goes: `messageId`, `thread`, `project`, `isServerThread`, `providerInstanceId`, `model` and `delivery`. The ID is the one the message has once it is sent. A new thread already has the ID it keeps.
 - **`progress`** stands above the message box while your check runs.
-- **`mount`** draws the choices. It runs once for each thread the user opens, also while nothing is asked, and `scope.message` is the message you asked about. Use T3 Code's theme variables, and write `tone: "warning"` for the color of its warnings.
+- **`mount`** draws the choices. It runs once for each thread the user opens, also while nothing is asked, and `scope.message` is the message you asked about. `tone: "warning"` gives them the color of T3 Code's warnings.
 
 When `check` needs more than the settings, keep what it found by `messageId`, so your view does not ask again.
 
@@ -103,10 +96,10 @@ When `check` needs more than the settings, keep what it found by `messageId`, so
 
 `host.send({ messageId, model })` sends the kept message, once. Call it for what the user activates in your view: a click, or Enter or Space, on a button, a link or an element with the role of one. Each of these allows one send. Moving through your choices, typing in them and ticking a box allow none.
 
-Pass `model` as `{ providerInstanceId, model }` to send it with another model, also one of another provider. T3 Code then hands the conversation over, and the thread goes on with that model. Put its name on the choice, so the user knows what they press. `host.modelName({ providerInstanceId, model })` gives the name T3 Code shows, or `null` when its server does not have that model:
+Pass `model` as `{ providerInstanceId, model }` to send it with another model, also one of another provider. T3 Code then hands the conversation over, and the thread goes on with that model. Put its name on the choice, so that people know what they press. `host.modelName({ providerInstanceId, model })` gives the name T3 Code shows, or `null` when its server does not have that model:
 
 ```js
-const claude = { providerInstanceId: "claudeAgent", model: "claude-opus-4-6" };
+const claude = { providerInstanceId: "claudeAgent", model: "claude-opus-5-6" };
 const name = host.modelName(claude);
 if (name !== null) element.append(button(`Continue with Claude (${name})`, () => void host.send({ messageId: message.messageId, model: claude })));
 ```

@@ -4,7 +4,7 @@ A Kiroshi Agent is a long-running Kiroshi instance that runs alongside one T3 Co
 
 ## Standalone Agent setup
 
-Each Agent runs alongside one T3 Code server it reaches locally and needs no inbound listening port, frontend build, signing identity, or OIDC settings. Run the Agent where T3 Code runs, under the same service account with the same `T3CODE_HOME` and `t3` on its path. T3 Code needs access to the Agent's Node.js command, script and private socket. See [Use plugin tools in a thread](../../../docs/user/agent-tools.md#on-the-server).
+Each Agent runs alongside one T3 Code server it reaches locally and needs no inbound listening port, frontend build, signing identity, or OIDC settings. Run the Agent where T3 Code runs, under the same service account with the same `T3CODE_HOME` and `t3` on its path. T3 Code needs access to the Agent's Node.js command, script and private socket. See [Use plugin tools in a thread](../../../docs/user/manage-agents.md#let-plugins-work-without-a-person).
 
 1. Start the Agent alongside its T3 Code server with the Controller's origin and the local T3 Code server URL. Pass `--agent-ca-cert` when the Controller uses a private certificate authority:
 

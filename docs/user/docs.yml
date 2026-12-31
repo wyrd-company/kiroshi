@@ -2,40 +2,45 @@
 schemaVersion: 1
 assets:
   - assets/citation-comment.png
+  - assets/composer-popup.png
   - assets/controller-add-list.png
+  - assets/controller-add-organization.gif
   - assets/controller-add-plugin.gif
   - assets/controller-add-plugin.png
+  - assets/controller-organization-token.png
+  - assets/controller-people.png
+  - assets/controller-places.png
   - assets/controller-plugin-people.gif
   - assets/controller-plugin-people.png
-  - assets/controller-plugin.png
-  - assets/controller-update-plugin.gif
-  - assets/controller-update-plugin.png
-  - assets/controller-add-organization.gif
-  - assets/controller-organization-token.png
+  - assets/controller-plugin-settings-two-owners.png
   - assets/controller-plugin-settings.gif
   - assets/controller-plugin-settings.png
-  - assets/controller-plugin-settings-two-owners.png
   - assets/controller-plugin-step.gif
   - assets/controller-plugin-step.png
-  - assets/controller-people.png
-  - assets/controller-servers.png
+  - assets/controller-plugin.png
   - assets/controller-server-groups.png
   - assets/controller-server-retry.png
+  - assets/controller-servers.png
   - assets/controller-team-history.png
   - assets/controller-team-import.png
-  - assets/controller-places.png
+  - assets/controller-update-plugin.gif
+  - assets/controller-update-plugin.png
   - assets/controller-update-unfit.png
   - assets/controller-updates.png
-  - assets/demo.gif
+  - assets/details-menu.png
   - assets/details-widget.png
+  - assets/first-plugin.png
+  - assets/hero.gif
   - assets/kiroshi-required-setup.png
   - assets/kiroshi-sign-in.png
   - assets/message-check.png
   - assets/panel-surfaces.png
   - assets/plugin-form.png
+  - assets/plugin-places-map.png
   - assets/plugin-places.png
   - assets/settings-plugin.png
   - assets/settings-plugins.png
+  - assets/setup-first.gif
   - assets/sidebar-dot.png
   - assets/sidebar-plugins.png
   - assets/brand/logo.svg
@@ -56,8 +61,8 @@ products:
     name: Kiroshi
     version: 0.6.1
     docs-version: 0.6.0
-    tagline: Bring your team's tools into T3 Code Desktop through plugins.
-    blurb: An unofficial T3 Code web frontend with additive extension points and a Node.js plugin-host service (Controller and Agents) that serves signed frontend assets and runs JavaScript and WebAssembly plugins.
+    tagline: Give T3 Code plugins that your whole team shares.
+    blurb: Kiroshi is an unofficial window for T3 Code Desktop with places for plugins. Plugins show what matters about a thread, keep things for everyone who works in it, and give its coding agents tools. Your T3 Code servers and accounts stay as they are.
     status: preview
     category: Agent Tooling
     logo: assets/brand/logo.svg
@@ -65,29 +70,22 @@ products:
     favicon: assets/brand/favicon.svg
     social-image: assets/brand/social-image.png
     highlights:
-      - Serves a signed Kiroshi frontend build to unmodified T3 Code Desktop without replacing stock connections, sign-in, or servers.
-      - Shows each plugin’s icon, what it uses and any settings to fix. Open its page to turn it on or off unless your team requires it.
-      - Lets you choose where each plugin appears on this computer, from the thread details menu or Settings.
-      - Adds plugin actions to messages, citation comments, the thread header and sidebar menus, with space for notices above and below the message box.
-      - Gives plugin authors rows, icon buttons, menus and popups that follow T3 Code's theme.
-      - Lists plugin surfaces alongside T3 Code’s own in the right panel, with icons and keyboard shortcuts.
-      - Runs JavaScript and zero-import WebAssembly plugin backends in disposable worker processes with enforced memory, message, and deadline limits.
-      - Supports standalone combined mode, a shared private HTTPS Controller, and Agent-only deployments alongside remote or Dev Container T3 Code servers.
-      - Lets owners make a plugin required, on by default or optional. Adding it accepts its declared uses for the team.
-      - Keeps turns, terminals and drafts in place while you sign in and set up required plugins.
-      - Asks each plugin to check your settings before saving them. Only you see what needs fixing.
-      - Gives coding agents the tools exported by plugins on their T3 Code server.
-      - Keeps your plugins, their settings and their data when you update from 0.6.1, while your servers follow one by one.
+      - Plugins look like a part of T3 Code. They stand in the thread details, the side panel, the sidebar, the message box and more.
+      - What is made in a thread belongs to the thread. Everyone who opens it sees the same, as it changes.
+      - Coding agents get the tools of plugins in every thread of a server, with nothing to set up.
+      - A service owner adds a plugin once, for everyone, after reading what it uses. A required one asks for what it needs before T3 Code opens.
+      - Each person turns plugins off, hides single places and changes their own settings.
+      - Runs on your computer, as a container for the team, or in a Dev Container. T3 Code's own window is one click away.
     media:
+      - src: assets/hero.gif
+        caption: An agent records two decisions with a plugin's tool, and everyone in the thread sees them at once.
+        alt: A thread in T3 Code. While the coding agent works, the plugin Decisions in the side panel fills with what the agent records.
+      - src: assets/controller-add-list.png
+        caption: A service owner picks plugins for the team and reads what each one uses.
+        alt: The Controller's list of plugins with their icons, publishers and what each plugin uses.
       - src: assets/kiroshi-required-setup.png
-        caption: A required plugin checks your settings before you start work.
-        alt: Git Identity asks for a public key beside the SSH public key box.
-      - src: assets/demo.gif
-        caption: Starting the Kiroshi Controller on loopback, checking version provenance, inspecting /healthz, and verifying the signing fingerprint.
-        alt: Terminal recording showing Kiroshi version provenance, starting the Controller on 127.0.0.1:3780, querying /healthz, and printing the signing fingerprint.
-      - src: assets/brand/social-image.png
-        caption: Kiroshi pairs a signed T3 Code custom frontend with a Controller and Agent plugin-host service.
-        alt: Kiroshi geometric K emblem beside the Kiroshi wordmark and subtitle.
+        caption: A plugin that the team requires asks for what is missing before the work starts.
+        alt: Git Identity asks for a public key next to the SSH public key box.
     nav:
       - section: Users
         groups:
@@ -98,7 +96,6 @@ products:
             pages:
               - use-plugins
               - devcontainer
-              - agent-tools
               - upgrade-and-rollback
               - update-npm
               - update-container
@@ -110,17 +107,23 @@ products:
         groups:
           - group: How-to guides
             pages:
+              - manage-plugins-and-policies
+              - manage-agents
+              - sign-people-out
               - deploy-container
               - update-shared-container
               - keep-secrets-in-openbao
-              - manage-agents
-              - sign-people-out
-              - manage-plugins-and-policies
+              - manage-plugins-api
       - section: Developers
         groups:
+          - group: Tutorials
+            pages:
+              - first-plugin
           - group: How-to guides
             pages:
+              - plugin-interface
               - author-plugins
+              - agent-tools
               - plugin-settings
               - check-messages
               - signed-calls

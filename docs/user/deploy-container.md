@@ -6,17 +6,17 @@ order: 7
 
 # Deploy Kiroshi as a container
 
-The `ghcr.io/wyrd-company/kiroshi` container image runs a pinned, SHA-256 and SHA-512 verified `@wyrd-company/kiroshi` release on Node.js `26.15.1` as foreground PID 1 under non-root user `kiroshi` (`10001:10001`). Stopping the container sends `SIGTERM` for a clean exit.
+The image `ghcr.io/wyrd-company/kiroshi` runs a Kiroshi release as the user `10001:10001`. Use it for yourself on one computer, or as the Controller that a team shares.
 
-## Persistent storage, configuration files, and secrets
+## What to keep, and how to configure it
 
-Mount a persistent volume at `/var/lib/kiroshi` (`state: /var/lib/kiroshi` in the image's default `/etc/kiroshi/config.yml`). The image initializes `/var/lib/kiroshi` with ownership `10001:10001` and mode `0700` so Docker named volumes inherit private permissions automatically. For host bind mounts, ensure ownership is `10001:10001` with mode `0700`, and mount any secret file (`KIROSHI_OIDC_CLIENT_SECRET_FILE`) readable only by UID `10001` (`mode 0600`).
+Everything that Kiroshi keeps is in `/var/lib/kiroshi`. Give it a Docker volume. A folder of the host has to belong to `10001:10001` with mode `0700`, and a file with a secret to `10001` with mode `0600`.
 
-You can configure the container by mounting a YAML file at `/etc/kiroshi/config.yml` (or passing `--config` / `KIROSHI_CONFIG`), overriding settings with `KIROSHI_*` environment variables, or retrieving secrets natively from OpenBao/Vault over HTTPS or a mounted `unix://` socket. See [CLI and configuration reference](cli-and-configuration.md) for the full schema and downloadable examples, and [Keep credentials in OpenBao](keep-secrets-in-openbao.md) for the credentials that service owners enter.
+The examples configure Kiroshi with `KIROSHI_*` variables. You can also mount a YAML file at `/etc/kiroshi/config.yml` that sets `state: /var/lib/kiroshi`. The [CLI and configuration reference](cli-and-configuration.md) has every setting. Kiroshi can read secrets from OpenBao, and [keep there what service owners enter](keep-secrets-in-openbao.md).
 
 ## Personal loopback deployment
 
-Bind the published port strictly to `127.0.0.1` on Desktop's machine and set `KIROSHI_ORIGIN` to the host loopback origin including the published port:
+Publish the port on `127.0.0.1` of Desktop's computer only. `KIROSHI_ORIGIN` is the address that you enter in Desktop:
 
 ```sh
 docker volume create kiroshi-state
@@ -32,7 +32,7 @@ docker run -d --name kiroshi \
 
 ## Shared private HTTPS Controller
 
-Desktop refuses public hosts and accepts only loopback, private network addresses, `.lan`, `.local`, `home.arpa`, or `.ts.net` names over HTTPS.
+Desktop needs HTTPS for a Controller on another computer. It accepts addresses of private networks and names that end in `.lan`, `.local`, `home.arpa` or `.ts.net`, and no public ones.
 
 - **Direct TLS:** mount your certificate and key and set `KIROSHI_TLS_CERT` and `KIROSHI_TLS_KEY`.
 - **Behind a TLS-terminating proxy (such as `tailscale serve`):** keep `KIROSHI_ORIGIN=https://<private-host>` and listen on plain HTTP (`KIROSHI_LISTEN=0.0.0.0:3780`) without TLS files.
@@ -57,9 +57,9 @@ docker run -d --name kiroshi-controller \
 
 ## Separate Agent container
 
-This setup supports people's pairings. Coding agents on this server get no tools from Kiroshi and thread calls without a person are unavailable. To [offer tools](agent-tools.md#on-the-server), install the Agent where T3 Code runs. Sharing the data directory alone still leaves the command and socket out of reach.
+**With an Agent in a container of its own, coding agents get no tools from plugins,** and nothing that a plugin does without a person works on this server, because [that needs local access](manage-agents.md#let-plugins-work-without-a-person). For all of it, run the Agent where T3 Code runs.
 
-Run a separate Agent container sharing the network namespace of its T3 Code server (`--network container:<t3-server-container>`) so it reaches the loopback server at `http://127.0.0.1:3773` and connects outbound to the Controller without exposing an inbound port:
+When that is not possible, start it in the network of the T3 Code server's container:
 
 ```sh
 docker run -d --name kiroshi-agent \
@@ -73,8 +73,20 @@ docker run -d --name kiroshi-agent \
   ghcr.io/wyrd-company/kiroshi:latest
 ```
 
-The Agent requests enrollment and waits until a service owner approves it (see [Enroll and manage Kiroshi Agents](manage-agents.md)). Replacement containers keep the enrollment in the `kiroshi-agent-state` volume.
+The Agent requests enrollment and waits until a service owner approves it on the [**Servers** page](manage-agents.md#2-approve-the-agent-on-the-controller). A new container keeps the approval, because it is in the volume.
 
-## Verify the deployment
+## Check it, and trust it in Desktop
 
-Run `docker exec kiroshi kiroshi config validate` to validate the effective configuration, run `docker inspect --format '{{.State.Health.Status}}' kiroshi` and confirm `healthy`, then inspect the signing fingerprint with `docker exec kiroshi kiroshi fingerprint --state /var/lib/kiroshi` before approving it in Desktop.
+After half a minute, this says `healthy`:
+
+```sh
+docker inspect --format '{{.State.Health.Status}}' kiroshi
+```
+
+For a Controller on another computer, Desktop shows the fingerprint of its key when you enter the address. Compare it with this one before you trust it:
+
+```sh
+docker exec kiroshi-controller kiroshi fingerprint --state /var/lib/kiroshi
+```
+
+If the container does not start, `docker logs kiroshi` says why.

@@ -103,11 +103,12 @@ test("the plugin is asked about a message as soon as the plugin is enabled", asy
   const errors = [];
   const { fake, element } = runtime.fakeContainer();
   const calls = [];
+  const parts = { button: ({ label, activate }) => { const button = element.ownerDocument.createElement("button"); button.textContent = label; button.addEventListener("click", activate); return button; } };
   const scope = (extra) => runtime.createMessageCheckScope({ thread, project: null, isServerThread: true, limitReached: false, message: null, ...extra });
   const hosted = runtime.hostView(checks()[0], {
     element,
     scope: scope(),
-    host: { getSettings: () => activation.pluginSettings(PLUGIN), reportError: (text) => errors.push(text), show: () => {}, close: () => calls.push("close"), send: async (options) => (calls.push(options), { ok: true }) },
+    host: { parts, getSettings: () => activation.pluginSettings(PLUGIN), reportError: (text) => errors.push(text), show: () => {}, close: () => calls.push("close"), send: async (options) => (calls.push(options), { ok: true }) },
     onError: ({ error }) => errors.push(error),
   });
   const buttons = () => fake.descendants().filter(({ tagName }) => tagName === "BUTTON");

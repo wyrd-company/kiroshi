@@ -803,7 +803,7 @@ test("host retains suspended contribution display metadata on revocation and act
   assert.equal(activation.getState().suspendedContributions[0]?.reason, "signed-out");
   assert.equal(activation.getState().suspendedContributions[0]?.title, "Notes details");
 
-  // Verify the AUTHORING.md thread-navigation + target-change + superseded-reply pattern directly:
+  // Verify the thread-navigation + target-change + superseded-reply pattern directly:
   const requestedThreads = [];
   const pendingReplies = new Map();
   let targetListener = null;
