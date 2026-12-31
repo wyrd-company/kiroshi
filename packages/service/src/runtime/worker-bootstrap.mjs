@@ -141,7 +141,10 @@ async function main() {
   }
   await send({ type: "armed", pid: process.pid, startTime });
 
-  // Otherwise what a busy plugin writes waits in its own memory: that ends it, and loses its last words.
+  // Node.js queues what does not fit into a pipe in the process's memory, and sends it when the event loop runs.
+  // `invoke` is synchronous, so a plugin that writes much would run into its memory limit, and `process.exit`
+  // would drop what it threw. A blocking write waits for the owner, who reads all the time and can end the
+  // process while it waits. Node.js documents no way to ask for it. Without it, only the last words can be lost.
   process.stderr._handle?.setBlocking?.(true);
 
   // Step 2: Wait inertly for the owner's single command (`validate` or `invoke`).
@@ -164,7 +167,7 @@ async function main() {
       await finish({ type: "setup", answer });
     } catch {
       // Neither a plugin exception nor the proposed values belong in a diagnostic.
-      await finish({ type: "setup" });
+      await finish({ type: "setup", failed: true });
     }
     return;
   }

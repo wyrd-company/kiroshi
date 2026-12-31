@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import WebSocket from "ws";
+
 import { add, OPERATION, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
@@ -619,10 +621,10 @@ test("a backend that throws ends as backend_failed on the Controller and on a se
   const failed = [502, "backend_failed", "The plugin backend failed during execution."];
   // Only Kiroshi says that a backend failed. A plugin's own error has the plugin's ID in its code.
   const forged = [502, "invalid_reply", "The backend's reply does not match the operation's declaration."];
-  assert.deepEqual(answers, { "controller invoke": failed, "controller resume": failed, "controller forged": forged, "server invoke": failed, "server resume": failed, "server forged": forged });
+  assert.deepEqual(answers, { "controller invoke": failed, "controller resume": failed, "controller forged": forged, "server invoke": failed, "server resume": failed, "server forged": [502, "invalid_reply", "The backend's reply does not match the backend contract."] });
 });
 
-test("however a backend ends by itself, a caller reads the same on the Controller and on a server", async (t) => {
+test("however a backend ends by itself, a caller reads the same reason on the Controller and on a server", async (t) => {
   // Each side holds its workers to these limits. The Agent's shorter deadline runs out before the Controller's.
   const workerLimits = { maxHostOperations: 1, maxRssBytes: 160 * 1024 * 1024, maxMessageBytes: 16 * 1024 };
   const here = await world(t);
@@ -657,9 +659,26 @@ test("however a backend ends by itself, a caller reads the same on the Controlle
     asks: [502, { code: "backend_failed", message: "The plugin backend exceeded the host operation limit for one invocation." }],
     large: [400, { code: "invalid_input", message: "The invocation input exceeds the message byte limit.", reason: "malformed_request" }],
   };
-  for (const [when, answer] of Object.entries(expected)) {
-    for (const target of [{ kind: "controller" }, { kind: "server", environmentId: "env-a" }]) {
-      assert.deepEqual(await call(target, when, when === "large" ? { text: "x".repeat(20_000) } : {}), answer, `${when} on the ${target.kind}`);
-    }
+  // What a server says of it stays there. The Controller has a sentence of its own for each reason.
+  const own = {
+    backend_failed: "The plugin backend failed during execution.",
+    timeout: "The invocation exceeded its deadline.",
+    invalid_reply: "The backend's reply does not match the backend contract.",
+    invalid_input: "The request does not match the declared API version's schema.",
+  };
+  const { send } = WebSocket.prototype;
+  t.after(() => (WebSocket.prototype.send = send));
+  const server = { kind: "server", environmentId: "env-a" };
+  for (const [when, [status, error]] of Object.entries(expected)) {
+    const more = when === "large" ? { text: "x".repeat(20_000) } : {};
+    assert.deepEqual(await call({ kind: "controller" }, when, more), [status, error], `${when} on the Controller`);
+    // An Agent whose text somebody changed, or of an earlier Kiroshi.
+    WebSocket.prototype.send = function (data, ...rest) {
+      const frame = typeof data === "string" && data.includes('"type":"result"') ? JSON.parse(data) : null;
+      if (frame?.outcome?.error) frame.outcome.error.message = "SERVER_TEXT";
+      return send.call(this, frame?.outcome?.error ? JSON.stringify(frame) : data, ...rest);
+    };
+    assert.deepEqual(await call(server, when, more), [status, { ...error, message: own[error.code] }], `${when} on the server`);
+    WebSocket.prototype.send = send;
   }
 });

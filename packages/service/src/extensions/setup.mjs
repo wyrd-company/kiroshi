@@ -8,6 +8,14 @@ import { SETUP_MS, supportsSetup } from "../runtime/check.mjs";
 import { SlotError } from "../runtime/limits.mjs";
 import { ConfigurationRequestError } from "./configuration.mjs";
 
+/** Whether a plugin's setup check answered as the contract says: ready, or what to say, about the plugin or about settings that it has. */
+function isAnswer(answer, settings) {
+  if (answer === true) return true;
+  if (!isApiValue("SetupAnswer", answer)) return false;
+  const messages = typeof answer === "string" ? [answer] : Object.values(answer);
+  return messages.every((message) => message.trim()) && (typeof answer === "string" || Object.keys(answer).every((key) => Object.hasOwn(settings, key)));
+}
+
 export function createSetup({ plugins, configuration, workerHost, events, log }) {
   const stopped = new AbortController();
   const current = new Map();
@@ -25,13 +33,10 @@ export function createSetup({ plugins, configuration, workerHost, events, log })
     if (!supportsSetup(backend)) return { ready: true };
     if (!plugins.isVerifiedForSetup(entry.pinned)) return unavailable(userId, entry);
     try {
-      const answer = await workerHost.checkSetup({ pluginId, userId, packageDir: releaseDir, module: backend.module, input: input ?? configuration.setupInput(userId, pluginId), deadlineMs: SETUP_MS, signal });
-      if (answer === true) return { ready: true };
-      if (!isApiValue("SetupAnswer", answer)) return unavailable(userId, entry);
-      const messages = typeof answer === "string" ? [answer] : Object.values(answer);
-      if (messages.some((message) => !message.trim())) return unavailable(userId, entry);
-      if (typeof answer === "object" && Object.keys(answer).some((key) => !Object.hasOwn(manifest.configuration?.settings ?? {}, key))) return unavailable(userId, entry);
-      return { ready: false, problem: answer };
+      const { settings = {} } = manifest.configuration ?? {};
+      const answer = await workerHost.checkSetup({ pluginId, userId, packageDir: releaseDir, module: backend.module, input: input ?? configuration.setupInput(userId, pluginId), acceptsAnswer: (said) => isAnswer(said, settings), deadlineMs: SETUP_MS, signal });
+      if (!isAnswer(answer, settings)) return unavailable(userId, entry);
+      return answer === true ? { ready: true } : { ready: false, problem: answer };
     } catch (error) {
       if (error instanceof SlotError) throw new ConfigurationRequestError(503, "unavailable", "The Controller is busy. Try again.", { target: { kind: "controller" } });
       return unavailable(userId, entry);

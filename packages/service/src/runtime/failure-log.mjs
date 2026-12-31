@@ -4,12 +4,13 @@
 // `pluginSays` holds the author's words: the last lines of the backend's error output, with what it
 // threw at the end. Every log entry is one line of JSON, so words inside a string of an entry
 // cannot pass for an entry of their own.
+import { StringDecoder } from "node:string_decoder";
 import { stripVTControlCharacters } from "node:util";
 
 const MAX_LINES = 20;
 const MAX_LINE_LENGTH = 200;
-/** How much of the error output is kept while the backend runs: room for those lines in any script. */
-export const KEPT_OUTPUT_BYTES = MAX_LINES * MAX_LINE_LENGTH * 4;
+/** How much of a line is kept while the backend runs, with room for characters that the log leaves out. */
+const KEPT_LINE_LENGTH = MAX_LINE_LENGTH * 4;
 
 const MAX_ENTRIES = 5;
 const WINDOW_MS = 60_000;
@@ -21,6 +22,28 @@ export function linesOf(text) {
     .map((line) => line.replaceAll("\t", "  ").replace(/[\p{Cc}\p{Cf}]/gu, "").trimEnd().toWellFormed())
     .filter(Boolean)
     .map((line) => (line.length > MAX_LINE_LENGTH ? `${line.slice(0, MAX_LINE_LENGTH - 1).toWellFormed()}…` : line));
+}
+
+/** Keeps the last lines of an error output as it arrives, however long one of them is. */
+export function createTail() {
+  const decoder = new StringDecoder("utf8");
+  const lines = [];
+  let last = "";
+  const add = (text) => {
+    if (last.length < KEPT_LINE_LENGTH) last += text.slice(0, KEPT_LINE_LENGTH - last.length);
+  };
+  return {
+    push(chunk) {
+      const [first, ...others] = decoder.write(chunk).split("\n");
+      add(first);
+      for (const line of others) {
+        if (last.trim() !== "" && lines.push(last) > MAX_LINES) lines.shift();
+        last = "";
+        add(line);
+      }
+    },
+    text: () => [...lines, last].join("\n"),
+  };
 }
 
 /** Answers a function that logs a failure, and leaves out what one plugin has beyond five in a minute. */
@@ -35,7 +58,7 @@ export function createFailureLog(log, clock = Date.now) {
     log("plugin-failed", {
       pluginId,
       ...failure,
-      ...(output && { pluginSays: linesOf(output.toString("utf8")).slice(-MAX_LINES) }),
+      ...(output !== undefined && { pluginSays: linesOf(output).slice(-MAX_LINES) }),
       ...(window.entries === MAX_ENTRIES && { quietUntil: new Date(window.until).toISOString() }),
     });
   };

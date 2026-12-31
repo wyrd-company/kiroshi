@@ -126,6 +126,26 @@ test("a silent check preserves one ready person across restart, leaves the other
   assert.deepEqual((await f.plugin(f.ben)).setup, ana.setup);
 });
 
+test("the log says that a setup check failed or gave no valid answer, without what was typed or answered", async (t) => {
+  const f = await fixture(t);
+  await f.install();
+  const failures = () => f.controller.events.filter(({ event }) => event === "plugin-failed").map(({ event: _event, ...fields }) => fields);
+  await f.save(f.ben, "public-example");
+  await f.team("closed");
+  await f.retry(f.ben);
+  assert.deepEqual(failures(), [], "an answer is no failure");
+  for (const [failure, code, message] of [["broken", "backend_failed", "The setup check failed."], ["invalid", "invalid_reply", "The setup check gave an answer that Kiroshi does not understand."]]) {
+    const before = failures().length;
+    await f.team(failure);
+    await f.retry(f.ben);
+    const latest = failures().slice(before);
+    assert.ok(latest.length > 0);
+    assert.deepEqual(latest[0], { pluginId: PLUGIN, step: "setup", code, message });
+    await f.team("closed");
+  }
+  assert.doesNotMatch(JSON.stringify(failures()), /private diagnostic|Invalid field|unknown|public-example/u);
+});
+
 test("a broken check cannot block a switch, an unchanged form or another plugin's settings", async (t) => {
   const f = await fixture(t);
   await f.install(check, { use: "on" });

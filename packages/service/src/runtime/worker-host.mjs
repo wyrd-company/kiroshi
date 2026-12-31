@@ -28,7 +28,7 @@ import {
   invalidReply,
   timeoutError,
 } from "./errors.mjs";
-import { createFailureLog, KEPT_OUTPUT_BYTES } from "./failure-log.mjs";
+import { createFailureLog, createTail } from "./failure-log.mjs";
 import { createFrameReader, encodeFrame, FrameError, writeFrame } from "./framing.mjs";
 import { createWorkerJournal } from "./journal.mjs";
 import { explainJsonSchema, validateJsonSchema } from "./json-schema.mjs";
@@ -156,6 +156,7 @@ export function createWorkerHost({
     recheckAccess,
     validateResult,
     isCheck = false,
+    acceptsAnswer = (answer) => answer !== undefined,
   }) {
     const startedAt = performance.now();
     const entryId = `entry-${randomUUID()}`;
@@ -183,7 +184,7 @@ export function createWorkerHost({
     let invalidReason;
     let endedEarly = false;
     /** The end of what the backend wrote to its error output, and when all of it was read. */
-    let output = Buffer.alloc(0);
+    const output = createTail();
     let outputRead = null;
 
     const donePromise = new Promise((resolve) => {
@@ -380,7 +381,7 @@ export function createWorkerHost({
           });
           if (child.stderr) {
             child.stderr.on("error", () => {});
-            child.stderr.on("data", (chunk) => (output = Buffer.concat([output, chunk]).subarray(-KEPT_OUTPUT_BYTES)));
+            child.stderr.on("data", output.push);
             outputRead = new Promise((resolve) => child.stderr.once("close", resolve));
           }
           exitPromise = new Promise((resolve) => {
@@ -543,7 +544,7 @@ export function createWorkerHost({
           if (typeof message?.reason === "string" && /^[a-z_]{1,40}$/u.test(message.reason)) invalidReason = message.reason;
 
           if (mode === "setup") {
-            settle({ answer: message?.type === "setup" ? message.answer : undefined });
+            settle({ answer: message?.type === "setup" ? message.answer : undefined, failed: message?.failed === true });
             return;
           }
 
@@ -743,9 +744,14 @@ export function createWorkerHost({
       if (exitPromise) {
         exit = await Promise.race([exitPromise, new Promise((resolve) => setTimeout(resolve, 1000))]);
       }
-      // The plugin's own answer is no failure, and one that never got its module did not fail.
-      const error = mode === "setup" && settleOutcome?.answer === undefined ? (settleOutcome?.error ?? backendFailed("The setup check gave no answer.")) : settleOutcome?.error;
-      if (isLoaded && error && !error.code.includes("/")) {
+      let { error } = settleOutcome ?? {};
+      if (mode === "setup" && settleOutcome && !error) {
+        if (settleOutcome.failed) error = backendFailed("The setup check failed.");
+        else if (!acceptsAnswer(settleOutcome.answer)) error = invalidReply("The setup check gave an answer that Kiroshi does not understand.");
+      }
+      // The plugin's own answer is no failure, and one that never got its module did not fail. A call that its
+      // caller or a change of access stopped says nothing about the plugin, and anybody can stop their own.
+      if (isLoaded && error && !error.code.includes("/") && !["cancelled", "interrupted"].includes(error.code)) {
         if (outputRead) await Promise.race([outputRead, new Promise((resolve) => setTimeout(resolve, OUTPUT_GRACE_MS))]);
         logFailure({
           pluginId,
@@ -754,7 +760,7 @@ export function createWorkerHost({
           message: error.message,
           ...(invalidReason && { reason: invalidReason }),
           ...(endedEarly && exit && { exit: exit.code ?? exit.signal }),
-          ...(outputRead && { output }),
+          ...(outputRead && { output: output.text() }),
         });
       }
       child?.stderr?.destroy();
@@ -846,8 +852,8 @@ export function createWorkerHost({
       return { ok: false, reason: raw.reason ?? raw.error?.code ?? "backend_failed", error: raw.error, durationMs: raw.durationMs };
     },
 
-    /** Runs the optional setup export with no host operations. Only the answer crosses back. */
-    async checkSetup({ pluginId, userId, packageDir, module, input, deadlineMs, signal }) {
+    /** Runs the optional setup export with no host operations. Only the answer crosses back, and `acceptsAnswer` says whether it is one, for the log. */
+    async checkSetup({ pluginId, userId, packageDir, module, input, acceptsAnswer, deadlineMs, signal }) {
       ensureRecovered();
       const resolved = resolveContainedModulePath(packageDir, module);
       if (!resolved.ok) return undefined;
@@ -855,6 +861,7 @@ export function createWorkerHost({
       const result = await runDisposableWorker({
         mode: "setup",
         isCheck: true,
+        ...(acceptsAnswer && { acceptsAnswer }),
         invocationId,
         callId: invocationId,
         userId,

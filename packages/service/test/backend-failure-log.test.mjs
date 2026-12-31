@@ -135,7 +135,7 @@ test("what a plugin writes stays inside one line of the log and has no character
   const forged = '{"at":"2026-01-01T00:00:00.000Z","event":"signed-out"}';
   const lines = [];
   const write = createFailureLog((event, fields) => lines.push(`${JSON.stringify({ at: "now", event, ...fields })}\n`));
-  write({ pluginId: PLUGIN, code: "backend_failed", output: Buffer.from(`one\r\n${forged}\n\u001b[2J\u001b[31mred\u0007\u009b1A\u2028\u202eback\u202c\n\n\tindented\n`) });
+  write({ pluginId: PLUGIN, code: "backend_failed", output: (`one\r\n${forged}\n\u001b[2J\u001b[31mred\u0007\u009b1A\u2028\u202eback\u202c\n\n\tindented\n`) });
   assert.equal(lines[0].match(/\n/gu).length, 1);
   const { event, pluginSays } = JSON.parse(lines[0]);
   assert.equal(event, "plugin-failed");
@@ -157,4 +157,19 @@ test("one plugin gets five entries a minute, the fifth says until when, and anot
   now = 60_000;
   write({ pluginId: PLUGIN, code: "timeout" });
   assert.equal(entries.length, 7);
+});
+
+test("one endless line does not push out the lines before it", async (t) => {
+  const { invoke, entries } = await setup(t, `export const invoke = () => { console.error("first"); console.error("second"); process.stderr.write("z".repeat(3e6)); console.error("\\nlast é"); throw new Error("the reason"); };${RESUME}`);
+  await invoke();
+  const [first, second, long, last, thrown] = entries[0].pluginSays;
+  assert.deepEqual([first, second, long.length, last, thrown], ["first", "second", 200, "last é", "Error: the reason"]);
+});
+
+test("a call that its caller cancels takes nothing from what the log says of the plugin", async (t) => {
+  const { invoke, entries } = await setup(t, `export const invoke = ({ input }) => { if (input.wrong) throw new Error("a real failure"); for (;;); };${RESUME}`);
+  for (let n = 0; n < 6; n += 1) assert.equal((await invoke({ signal: AbortSignal.timeout(300) })).error.code, "cancelled");
+  assert.deepEqual(entries, []);
+  await invoke({ input: { wrong: true } });
+  assert.match(entries[0].pluginSays[0], /a real failure/u);
 });

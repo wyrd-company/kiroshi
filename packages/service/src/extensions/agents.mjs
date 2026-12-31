@@ -62,7 +62,7 @@ import {
   signChallenge,
   verifyChallenge,
 } from "../agent/crypto.mjs";
-import { backendFailed, cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
+import { backendFailed, cancelledError, INVALID_INPUT_MESSAGES, interruptedError, invalidInputError, invalidReply, timeoutError } from "../runtime/errors.mjs";
 import { PairingError } from "./pairings.mjs";
 import { readRecord, writeRecord } from "./store.mjs";
 
@@ -108,8 +108,17 @@ export class AgentApiError extends Error {
   }
 }
 
-/** How an Agent's worker host ends an invocation by itself. When a call is stopped, the Controller has answered it already. */
-const WORKER_ENDS = new Set(["backend_failed", "invalid_input", "invalid_reply", "timeout"]);
+/**
+ * How an Agent's worker host ends an invocation by itself, in the Controller's words. A plugin's code can
+ * change what its Agent sends, so none of the Agent's text goes on. When a call is stopped, the Controller
+ * has answered it already.
+ */
+const WORKER_ENDS = {
+  backend_failed: () => backendFailed(),
+  invalid_input: ({ reason }) => invalidInputError(Object.hasOwn(INVALID_INPUT_MESSAGES, reason) ? reason : "malformed_request"),
+  invalid_reply: () => invalidReply(),
+  timeout: () => timeoutError(),
+};
 
 /**
  * Creates the Controller's Agent manager and `/ws/agent` WebSocket handler.
@@ -1760,10 +1769,14 @@ export function createAgents({
           }
           conn.invocations.delete(invocationId);
           router = endInvocation(router, invocationId);
-          // Kiroshi's own reason for the end, in the words of the Controller's worker host. A plugin cannot give one: its worker host has refused every error without the plugin's ID.
-          if (WORKER_ENDS.has(outcome.error?.code)) {
-            const failedTool = tool && outcome.error.code === "backend_failed";
-            finishCaller({ outcome: "error", error: failedTool ? backendFailed("The plugin failed while running the tool.") : outcome.error, effects, progress: "ended" });
+          const { error } = outcome;
+          if (error && Object.hasOwn(WORKER_ENDS, error.code)) {
+            const said =
+              tool && error.code === "backend_failed" ? backendFailed("The plugin failed while running the tool.")
+              // The Agent checked a tool's arguments, and says what the coding agent can correct.
+              : tool && error.code === "invalid_input" ? error
+              : WORKER_ENDS[error.code](error);
+            finishCaller({ outcome: "error", error: said, effects, progress: "ended" });
             return;
           }
           const released = releaseOutcome({ callId, operation, target }, outcome, validateResult);
