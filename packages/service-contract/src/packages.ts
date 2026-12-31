@@ -1270,7 +1270,7 @@ export function validateHostOperationRequest(
   const op = operation as HostOperationName;
   if ((op === "state.read" || op === "state.write") && acceptsVersion(backendContract, OWNED_CONTRACT_VERSION)) {
     if (isApiValue(op === "state.read" ? "StateRead" : "StateWrite", input, "1.6")) return { ok: true, operation: op, requiredAccess: op };
-    return { ok: false, message: `\`${op}\` requires an \`owner\` (\`thread\`, \`team\` or \`person\`), a string \`key\` (1..128 chars)${op === "state.write" ? " and a `value`" : ""}, and nothing else.` };
+    return { ok: false, message: `\`${op}\` requires an \`owner\` (\`thread\`, \`team\` or \`person\`), a string \`key\` (1..128 chars)${op === "state.write" ? ", a `value` and at most an `expectedRevision`" : ""}, and nothing else.` };
   }
   switch (op) {
     case "config.read": {

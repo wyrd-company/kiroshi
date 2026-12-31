@@ -124,8 +124,8 @@ With `backendContract` `1.6`, `state.read` and `state.write` say in `owner` whos
 
 | Operation | Input | Result |
 | --- | --- | --- |
-| `state.read` | `{ owner, key }` | `{ key, exists, value }`, with a `value` of `null` when there is none |
-| `state.write` | `{ owner, key, value }` | `{ key, written: true }` |
+| `state.read` | `{ owner, key }` | `{ key, exists, revision, value }`, with a `revision` and a `value` of `null` when there is none |
+| `state.write` | `{ owner, key, value, expectedRevision? }` | `{ key, written: true, revision }` or `{ written: false, current }` |
 
 Kiroshi finds the thread and the person from the call. Your plugin cannot name another one. A key holds up to 128 characters and a value up to 64 KB of JSON.
 
@@ -139,30 +139,36 @@ A manifest for `1.6` lists what it uses in `uses`, in place of `access`:
   "backendContract": "1.6",
   "operations": [
     {
-      "name": "example.links/v1/keep",
-      "input": { "type": "object", "required": ["links"], "properties": { "links": { "type": "array" } } },
+      "name": "example.links/v1/add",
+      "input": { "type": "object", "required": ["link"], "properties": { "link": { "type": "string" } } },
       "result": { "type": "object" },
-      "access": ["state.write"],
+      "access": ["state.read", "state.write"],
       "thread": "required"
     }
   ]
 }
 ```
 
-This backend keeps the links of a thread for everyone in it:
+This backend adds a link to those of a thread, for everyone in it:
 
 ```js
+let link;
+const save = ({ revision, value }) => [1, { operation: "state.write", input: { owner: "thread", key: "links", value: [...(value ?? []), link], expectedRevision: revision } }];
+
 export function invoke({ input }) {
-  return [1, { operation: "state.write", input: { owner: "thread", key: "links", value: input.links } }];
+  link = input.link;
+  return [1, { operation: "state.read", input: { owner: "thread", key: "links" } }];
 }
 
-export function resume(outcome) {
-  if (outcome.error) return [2, { code: "example.links/not-saved", message: "The links could not be saved." }];
-  return [0, {}];
+export function resume({ result, error }) {
+  if (error) return [2, { code: "example.links/not-saved", message: "The link could not be saved." }];
+  if (result.written) return [0, {}];
+  // What was read, or what somebody else saved meanwhile.
+  return save(result.written === false ? result.current : result);
 }
 ```
 
-The last write wins. When two people can change the same value at the same time and neither may be lost, use the entries of the next section.
+People and agents write in a thread at the same time. **Pass the `revision` you read as `expectedRevision`,** which is `null` for a value that must not exist yet. When somebody wrote in between, nothing is saved and `current` holds the value as it is now, as `state.read` gives it. Without `expectedRevision` the write replaces whatever is there, and nobody learns what was lost, so leave it out only for a value that you do not work out from the one before.
 
 Before `1.6` there is no `owner`, and every value is the person's. A package that moves to `1.6` finds those values under `"owner": "person"`. Kiroshi moves none of them, so decide which ones belong to a thread or the team, and write them there in a call of the person who has them.
 

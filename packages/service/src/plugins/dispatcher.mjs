@@ -458,7 +458,7 @@ export function createOperationDispatcher({
 
       const invocationId = `inv-${randomUUID()}`;
       try {
-        onInvocationStarted?.(invocationId);
+        onInvocationStarted?.(invocationId, invocationCaller(callerModel, verifiedThread), verifiedThread);
       } catch {}
       const invocationVersion = plugin.version;
       const abortController = new AbortController();
@@ -747,10 +747,13 @@ export function createOperationDispatcher({
      * caller has an `origin`: `person` for their own call, and `agent` for one through the MCP endpoint.
      */
     async dispatchCall({ caller, request, apiVersion = API_VERSION, signal = null }) {
-      const outcome = await executeAuthorized({ caller, rawRequest: request, apiVersion, admitInLedger: true, signal });
+      // Whose call it is, once that is settled, and apart from it who began it.
+      let about = { userId: caller.userId };
+      const onInvocationStarted = (_invocationId, called, thread) => (about = { ...called, ...thread });
+      const outcome = await executeAuthorized({ caller, rawRequest: request, apiVersion, admitInLedger: true, signal, onInvocationStarted });
       log("operation-dispatched", {
         callerKind: caller.kind ?? "user",
-        userId: caller.userId,
+        ...about,
         outcome: outcome.outcome,
         ...(outcome.outcome === "error" ? { code: outcome.error?.code, reason: outcome.error?.reason } : {}),
       });

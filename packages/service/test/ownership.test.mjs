@@ -164,8 +164,57 @@ describe("a thread that two people and an agent work in", () => {
       assert.deepEqual(values(await asAgent([read("thread", "links")], { thread: OTHER_THREAD })), [null]);
       assert.deepEqual(values(await asPerson("Ana", [read("thread", "links")])), ["denied/thread_context_required"], "a call from no thread");
 
-      const mine = dispatched().findLast(({ caller }) => caller.origin === "person");
-      assert.equal(mine.caller.owner, "thread", "Ben began it, and it is about the thread");
+      // Ben began it, and it is about the thread. Without a thread it is the team's.
+      const ben = controller.extensions.accounts.people().find(({ user }) => user.name === "Ben").user.userId;
+      assert.deepEqual(dispatched().findLast(({ caller }) => caller.origin === "person").caller, { owner: "thread", origin: "person", userId: ben });
+      const latest = () => controller.events.findLast(({ event, origin }) => event === "operation-dispatched" && origin === "person");
+      await asPerson("Ben", [read("thread", "links")], { thread: THREAD });
+      assert.deepEqual(latest(), { event: "operation-dispatched", callerKind: "user", owner: "thread", origin: "person", userId: ben, ...THREAD, outcome: "result" });
+      await asPerson("Ben", [read("team", "links")]);
+      assert.deepEqual([latest().owner, latest().userId, latest().threadId], ["team", ben, undefined]);
+    });
+
+    test("of two writers at the same time one is told, a person as well as an agent, and no change is lost", async () => {
+      const key = "shelf";
+      const writeAt = (value, expectedRevision) => ({ operation: "state.write", input: { owner: "thread", key, value, expectedRevision } });
+      const beside = { target: PLACES["the server's Agent"], thread: THREAD };
+      const writers = {
+        Ana: (steps) => asPerson("Ana", steps, { thread: THREAD }),
+        Ben: (steps) => asPerson("Ben", steps, beside),
+        "the agent": (steps) => asAgent(steps, beside),
+        "the agent on the Controller": (steps) => asAgent(steps),
+      };
+      const names = Object.keys(writers);
+      const [none] = await writers.Ana([read("thread", key)]);
+      assert.deepEqual(none.result, { key, exists: false, revision: null, value: null });
+
+      // All of them want to create it, and then all change what they read.
+      let expected = null;
+      let present = [];
+      for (const round of [1, 2]) {
+        const answers = (await Promise.all(names.map((name) => writers[name]([writeAt([...present, `${name} ${round}`], expected)])))).map(([{ result }]) => result);
+        const won = answers.findIndex(({ written }) => written);
+        present = [...present, `${names[won]} ${round}`];
+        assert.deepEqual(answers[won], { key, written: true, revision: round });
+        for (const answer of answers.toSpliced(won, 1)) assert.deepEqual(answer, { written: false, current: { key, exists: true, revision: round, value: present } });
+        expected = round;
+      }
+
+      // Everyone who is told tries again from what is there, and in the end all changes are.
+      await Promise.all(names.map(async (name) => {
+        let [{ result: seen }] = await writers[name]([read("thread", key)]);
+        for (;;) {
+          const [{ result }] = await writers[name]([writeAt([...seen.value, name], seen.revision)]);
+          if (result.written) return;
+          seen = result.current;
+        }
+      }));
+      const [{ result: last }] = await writers.Ben([read("thread", key)]);
+      assert.equal(last.revision, 2 + names.length);
+      assert.deepEqual(last.value.slice(2).sort(), [...names].sort());
+
+      const [any] = await writers.Ana([write("thread", key, "all new")]);
+      assert.deepEqual(any.result, { key, written: true, revision: 3 + names.length }, "without a revision it is written in any case");
     });
 
     test("the team's data is the same for everyone, in and out of a thread", async () => {
@@ -183,7 +232,7 @@ describe("a thread that two people and an agent work in", () => {
     });
 
     test("a value names its owner, and only owners that the call has", async () => {
-      for (const input of [{ key: "links" }, { owner: "Ana", key: "links" }, { owner: "thread", key: "links", threadId: OTHER_THREAD.threadId }]) {
+      for (const input of [{ key: "links" }, { owner: "Ana", key: "links" }, { owner: "thread", key: "links", threadId: OTHER_THREAD.threadId }, { owner: "thread", key: "links", expectedRevision: 1 }]) {
         assert.deepEqual(values(await asPerson("Ana", [{ operation: "state.read", input }], { thread: THREAD })), ["invalid_input/malformed_request"], JSON.stringify(input));
       }
     });
@@ -332,15 +381,20 @@ test("what a plugin made for 0.6 kept for a person is still there, for it and fo
     assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access } })).status, 200);
   }
   let calls = 0;
+  let answers;
   const run = async (name, ...steps) => {
     const { body } = await controller.v1("calls", { method: "POST", session: sessions[name], body: { callId: `up-${(calls += 1)}`, operation: RUN, target: { kind: "controller" }, input: { steps } } });
-    return body.result.outcomes.map(({ result, error }) => (error ? error.code : result.value));
+    answers = body.result.outcomes.map(({ result, error }) => error ?? result);
+    return answers.map(({ code, value }) => code ?? value);
   };
 
   const old = (operation, input) => ({ operation, input });
   assert.deepEqual(await run("Ana", old("state.read", { key: "theme" }), old("state.write", { key: "theme", value: "dim" }), old("state.read", { key: "theme" })), ["dark", undefined, "dim"]);
+  assert.deepEqual(answers, [{ key: "theme", exists: true, value: "dark" }, { key: "theme", written: true }, { key: "theme", exists: true, value: "dim" }], "it gets what 0.6 gave it");
+  // What it says of a revision means nothing yet, and it writes in any case.
+  assert.deepEqual(await run("Ana", old("state.write", { key: "theme", value: "dim", expectedRevision: 99 })), [undefined]);
   assert.deepEqual(await run("Ben", old("state.read", { key: "theme" }), old("state.read", { key: "theme", owner: "team" })), ["light", "light"], "an owner that it names means nothing yet");
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { users: { [ids.Ana]: { [PLUGIN]: { theme: "dim" } }, [ids.Ben]: { [PLUGIN]: { theme: "light" } } } }, "in the place where it was");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).users, { [ids.Ana]: { [PLUGIN]: { theme: "dim" } }, [ids.Ben]: { [PLUGIN]: { theme: "light" } } }, "in the place where it was");
 
   // Without a person it has no data, and it gets nobody's.
   const itsOwn = await controller.extensions.dispatcher.invokeForThread({ origin: "agent", thread: THREAD, operation: RUN, target: { kind: "controller" }, input: { steps: [old("state.read", { key: "theme" })] } });
@@ -351,5 +405,7 @@ test("what a plugin made for 0.6 kept for a person is still there, for it and fo
   const updated = await ownersPost("plugins/trust", { stagedId, confirm: targetExposure });
   assert.equal(updated.status, 201, JSON.stringify(updated.body));
   assert.deepEqual(await run("Ana", read("person", "theme"), read("team", "theme")), ["dim", null], "an update moves nothing");
-  assert.deepEqual(await run("Ben", read("person", "theme")), ["light"]);
+  assert.equal(answers[0].revision, 3, "the two writes counted");
+  assert.deepEqual(await run("Ben", read("person", "theme"), { operation: "state.write", input: { owner: "person", key: "theme", value: "dark", expectedRevision: 1 } }, read("person", "theme")), ["light", undefined, "dark"]);
+  assert.deepEqual(answers.map(({ revision }) => revision), [1, 2, 2], "what 0.6 left has a revision to write from");
 });

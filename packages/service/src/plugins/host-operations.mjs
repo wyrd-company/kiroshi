@@ -25,6 +25,9 @@ import { createStateStore } from "./state-store.mjs";
 const MAX_STATE_VALUE_BYTES = 64 * 1024;
 const MAX_NESTING_DEPTH = 8;
 
+/** Whether a backend of this contract version names the owner of its state, and knows its revisions. */
+const isOwned = (backendContract = "1.0") => acceptsVersion(backendContract, "1.6");
+
 /** Creates the Controller's durable plugin state store and unified host-operation executor. */
 export function createHostOperations({
   dir,
@@ -56,8 +59,8 @@ export function createHostOperations({
    * Whose state a request is about, as the state store's `scope`, or why it cannot be answered. Before
    * backend contract 1.6 a request is about the person, whatever else it says.
    */
-  function stateScope(input, { userId, thread, backendContract = "1.0" }) {
-    const owner = acceptsVersion(backendContract, "1.6") ? input.owner : "person";
+  function stateScope(input, { userId, thread, backendContract }) {
+    const owner = isOwned(backendContract) ? input.owner : "person";
     if (owner === "team") return { scope: { team: true } };
     if (owner === "thread") {
       return thread ? { scope: { thread } } : { outcome: sanitizeError("denied", "This call belongs to no thread, so it has no data of one.", { reason: "thread_context_required" }) };
@@ -225,7 +228,9 @@ export function createHostOperations({
 
         async "state.read"({ userId, pluginId, thread, input }) {
           const { scope, outcome } = stateScope(input, { userId, thread, backendContract: callerContext?.backendContract });
-          return outcome ?? { result: { key: input.key, ...stateStore.read(scope, pluginId, input.key) } };
+          if (outcome) return outcome;
+          const { revision, ...known } = stateStore.read(scope, pluginId, input.key);
+          return { result: isOwned(callerContext?.backendContract) ? { ...known, revision } : known };
         },
 
         async "state.write"({ userId, pluginId, thread, input }) {
@@ -240,7 +245,9 @@ export function createHostOperations({
           if (typeof serialized !== "string" || Buffer.byteLength(serialized, "utf8") > MAX_STATE_VALUE_BYTES) {
             return sanitizeError("invalid_input", "State value exceeds the maximum allowed size.", { reason: "malformed_request" });
           }
-          stateStore.write(scope, pluginId, input.key, JSON.parse(serialized));
+          const saves = (expectedRevision) => stateStore.write(scope, pluginId, input.key, JSON.parse(serialized), expectedRevision);
+          if (isOwned(callerContext?.backendContract)) return { result: saves(input.expectedRevision) };
+          saves();
           return { result: { key: input.key, written: true } };
         },
 

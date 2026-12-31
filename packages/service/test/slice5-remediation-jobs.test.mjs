@@ -277,7 +277,8 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: a shared job belongs to the team, reserv
     nowMs += 5_000;
     await controller.extensions.jobs.tick(nowMs);
     const readState = () => JSON.parse(readFileSync(join(savedState, "controller", "plugin-state.json"), "utf8"));
-    assert.deepEqual(readState(), { team: { "example.r1jobs": { "ben-key": "from-ben" } } });
+    const { team, users } = readState();
+    assert.deepEqual([team, users], [{ "example.r1jobs": { "ben-key": "from-ben" } }, undefined]);
     assert.equal((await controller.v1(`jobs/${encodeURIComponent(anaShared.body.instanceId)}/records`, { session: anaSession })).body.records.length, 1);
 
     // It is still the team's when the owner who changed it is signed out everywhere.
