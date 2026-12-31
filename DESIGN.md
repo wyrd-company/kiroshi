@@ -215,6 +215,7 @@ A popup to pick from has a search field with an icon, the entries, and its rare 
 
 - **A plugin has one icon of its own,** an SVG with its colours. It shows in the lists of plugins and on the setup screen, and the plugin can use it wherever it draws.
 - **A button among T3 Code's icons** has a plain SVG in one colour, on a 24 by 24 grid with lines 2 wide. A coloured picture there would stand out from its neighbours for no reason.
+- **A dot earns its place when the person can do something on the page.** Clear it as soon as they have done it. Use the same blue dot as T3 Code's gift. A few words such as “2 budgets need you” can explain it in the tooltip. Leave counts and colours off the icon itself.
 - **Two plugins need two icons.** Do not reuse a sign that means something else in T3 Code or in a plugin that people often have beside yours.
 
 ### What a plugin uses

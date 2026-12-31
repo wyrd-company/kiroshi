@@ -163,6 +163,10 @@ Below the message box, a plugin can show what the next turn will use, such as yo
 
 **Pages.** A plugin's page has an icon in the row at the bottom of the sidebar, after T3 Code's own. Press it to open the page, and again to return to your last thread. When there are more pages than fit, the last icon opens a menu with the rest.
 
+A blue dot can tell you something on a page needs you. Point at its icon to see the title and any words the plugin added. If the page is in the menu, the dot appears on the menu button and beside the page. Hiding the page hides its dot too.
+
+![Blue dots on T3 Code's gift and the Releases rocket beside it](assets/sidebar-dot.png)
+
 **Filter.** A plugin can say something about each thread, such as the release it belongs to. The filter button beside the thread search has a section for it. Untick what you do not want to see. A project filter applies as well. The chip below the search names the filter, and pressing it clears it.
 
 **Group.** Open **Not grouped** in the same menu and choose what to group by. Snoozed and settled threads stay below the groups.

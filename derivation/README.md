@@ -265,6 +265,6 @@ cd <checkout>/apps/web
 VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/sidebar/pictures.browser.test.tsx
 ```
 
-They are in `src/kiroshi/sidebar/pictures/` of that checkout.
+They are in `src/kiroshi/sidebar/pictures/` of that checkout. Run the same command with `dots.browser.test.tsx` in place of `pictures.browser.test.tsx` and `--silent=false` for the page and overflow dots beside the stock gift in both themes at 1280 and 390 px. The test logs the size, computed colour and centre relative to the icon’s top right. Crop the bottom left 246 by 47 pixels of `dot-1280-light.png` for `docs/user/assets/sidebar-dot.png`.
 
 The default change set contains no synthetic fixture modules. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` (or `derivation/fixtures/combined-change-set.mjs`) only when building a synthetic fixture output, which has the example plugin and a retired widget that must stay absent. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing page or field hook reports its extension point and upstream file.

@@ -181,6 +181,26 @@ A `sidebar-page` gets an icon after T3 Code's own in the row at the bottom of th
 - **Opening and leaving:** Kiroshi marks the icon while your page is open. Pressing it again returns the user to their last thread.
 - **Placement:** users can always reach your page from the row, but its icon is not always visible. When there are more pages than fit, Kiroshi moves the last ones by `order` into one menu.
 
+### Putting a dot on the icon
+
+With frontend contract `1.4`, add `observeDot` beside `mount`. It runs even when nobody has opened the page. Read the current value each time it starts, including after a reload. In this example your `releases` store exposes the number ready to ship and a subscription that returns a function to unsubscribe.
+
+```ts
+observeDot({ setDot, signal }) {
+  const refresh = () => {
+    const count = releases.ready();
+    setDot(count > 0, `${count} ready to ship`);
+  };
+  refresh();
+  const stop = releases.subscribe(refresh);
+  signal.addEventListener("abort", stop, { once: true });
+},
+```
+
+`setDot(true)` keeps the page title alone. Text after the boolean joins the title in the tooltip and accessible name. Call `setDot(false)` to clear the dot. Opening the page does not clear it. When the page moves into the menu, both the menu button and the entry show the dot.
+
+The context includes `signInSignal` and the same operation, target and settings helpers as a thread field. Kiroshi stops the observation and aborts `signal` when the page is hidden, the plugin stops, the sign-in ends or the observer fails. A promise returned by `observeDot` is for startup and has ten seconds to settle.
+
 ## Adding a field to the threads
 
 A `thread-field` gives each thread a value. T3 Code's filter menu, beside the thread search, then has a section to filter by it, and one to group by it. Since contract version `1.3` a field also says how it is shown:
