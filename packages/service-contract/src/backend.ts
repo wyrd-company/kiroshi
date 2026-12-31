@@ -10,6 +10,7 @@ import type {
   PlaceKind,
   PluginDisclosure,
   PluginId,
+  SetupChanged,
   SetupAnswer,
   StateRead,
   StateWrite,
@@ -44,6 +45,7 @@ export type CheckSetup = (context: { readonly settings: Settings; readonly owner
 
 /** Calls the same host operations as tag 1 of invoke. */
 export interface ToolHost {
+  (operation: SetupChanged["operation"], input: SetupChanged["input"]): Promise<Record<string, never>>;
   (operation: "state.read", input: StateRead): Promise<{ readonly key: string; readonly exists: boolean; readonly value: JsonValue }>;
   (operation: "state.write", input: StateWrite): Promise<{ readonly key: string; readonly written: true }>;
   (operation: Exclude<HostOperationName, "state.read" | "state.write">, input: JsonValue): Promise<JsonValue>;

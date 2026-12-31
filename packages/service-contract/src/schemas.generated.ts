@@ -4777,6 +4777,24 @@ export const AGENT_SCHEMA: unknown = {
         "trigger"
       ]
     },
+    "SetupChanged": {
+      "description": "Backend 1.6 host request to invalidate the calling plugin's setup answer.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "setup.changed"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "input"
+      ],
+      "additionalProperties": false
+    },
     "InvocationCaller": {
       "description": "Protocol 1.6 dispatch.caller. The verified thread stays in dispatch.thread. A person ID only accompanies a person's own request or job.",
       "oneOf": [
@@ -4819,13 +4837,30 @@ export const AGENT_SCHEMA: unknown = {
           "type": "object",
           "properties": {
             "owner": {
+              "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/DataOwner"
+            },
+            "origin": {
+              "const": "person"
+            },
+            "userId": {
+              "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+            }
+          },
+          "required": [
+            "owner",
+            "origin",
+            "userId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "owner": {
               "const": "person"
             },
             "origin": {
-              "enum": [
-                "person",
-                "job"
-              ]
+              "const": "job"
             },
             "userId": {
               "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"

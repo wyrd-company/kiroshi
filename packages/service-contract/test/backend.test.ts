@@ -13,7 +13,7 @@ const ajv = new Ajv2020({ strict: true });
 ajv.addSchema([api, agent, layered, packages]);
 
 function check(name: string, value: unknown, expected = true) {
-  const schema = name === "KiroshiManifest" ? packages : name === "InvocationCaller" ? agent : api;
+  const schema = name === "KiroshiManifest" ? packages : name === "InvocationCaller" || name === "SetupChanged" ? agent : api;
   const validate = ajv.getSchema(`${schema.$id}#/$defs/${name}`);
   assert.ok(validate);
   assert.equal(validate(value), expected, `${name} ${JSON.stringify(value)}: ${ajv.errorsText(validate.errors)}`);
@@ -22,7 +22,7 @@ function check(name: string, value: unknown, expected = true) {
 
 const manifest = {
   pluginId: "bookmarks",
-  hostApi: "^1.6.0",
+  hostApi: "^1.0.0",
   icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M1 0h6v8L4 6 1 8Z"/></svg>',
   uses: ["state.read", "state.write"],
   places: ["server"],
@@ -43,6 +43,7 @@ it("keeps an agent and a trigger independent of the person who opened the thread
   for (const caller of [
     { owner: "thread", origin: "agent" }, { owner: "thread", origin: "trigger" },
     { owner: "team", origin: "job" }, { owner: "person", origin: "person", userId: "ana" },
+    { owner: "thread", origin: "person", userId: "ana" }, { owner: "person", origin: "job", userId: "ana" },
   ] satisfies InvocationCaller[]) check("InvocationCaller", caller);
   check("InvocationCaller", { owner: "thread", origin: "agent", userId: "ana" }, false);
   for (const owner of ["thread", "team", "person"]) {
@@ -59,6 +60,8 @@ const checkSetup: CheckSetup = async ({ settings }) => {
 };
 
 it("distinguishes missing settings, whole-form problems and an unavailable check", async () => {
+  check("SetupChanged", { operation: "setup.changed", input: {} });
+  check("SetupChanged", { operation: "setup.changed", input: { userId: "other" } }, false);
   for (const settings of [{}, { name: "Ana" }]) check("SetupAnswer", await checkSetup({ settings, owner: {} }));
   check("SetupAnswer", "Choose a signing method");
   for (const invalid of [false, "", {}, { name: "" }]) check("SetupAnswer", invalid, false);

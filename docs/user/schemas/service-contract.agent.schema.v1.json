@@ -23,6 +23,16 @@
       "description": "Whose authority an invocation runs with: a signed-in user, a job running with its user's authority, an approved thread session, or a server-side event trigger running with its user's authority (`trigger` arrived with protocol 1.1).",
       "enum": ["user", "job", "thread-session", "trigger"]
     },
+    "SetupChanged": {
+      "description": "Backend 1.6 host request to invalidate the calling plugin's setup answer.",
+      "type": "object",
+      "properties": {
+        "operation": { "const": "setup.changed" },
+        "input": { "type": "object", "additionalProperties": false }
+      },
+      "required": ["operation", "input"],
+      "additionalProperties": false
+    },
     "InvocationCaller": {
       "description": "Protocol 1.6 dispatch.caller. The verified thread stays in dispatch.thread. A person ID only accompanies a person's own request or job.",
       "oneOf": [
@@ -41,8 +51,18 @@
         {
           "type": "object",
           "properties": {
+            "owner": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/DataOwner" },
+            "origin": { "const": "person" },
+            "userId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" }
+          },
+          "required": ["owner", "origin", "userId"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "owner": { "const": "person" },
-            "origin": { "enum": ["person", "job"] },
+            "origin": { "const": "job" },
             "userId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" }
           },
           "required": ["owner", "origin", "userId"],

@@ -1357,6 +1357,12 @@ export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 export const CALLER_KINDS = ["user", "job", "thread-session", "trigger"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
 
+/** Backend 1.6 host request to invalidate the calling plugin's setup answer. */
+export interface SetupChanged {
+  readonly operation: "setup.changed";
+  readonly input: Readonly<Record<string, never>>;
+}
+
 /** Protocol 1.6 dispatch.caller. The verified thread stays in dispatch.thread. A person ID only accompanies a person's own request or job. */
 export type InvocationCaller = {
   readonly owner: "thread";
@@ -1365,8 +1371,12 @@ export type InvocationCaller = {
   readonly owner: "team";
   readonly origin: "job";
 } | {
+  readonly owner: DataOwner;
+  readonly origin: "person";
+  readonly userId: Identifier;
+} | {
   readonly owner: "person";
-  readonly origin: "person" | "job";
+  readonly origin: "job";
   readonly userId: Identifier;
 };
 

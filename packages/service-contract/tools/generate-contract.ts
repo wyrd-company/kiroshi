@@ -115,6 +115,7 @@ function typeOf(schema: Schema, indent: string, ids: ReadonlySet<string>): strin
   }
   if (type === "object") {
     if (schema.properties === undefined) {
+      if (schema.additionalProperties === false) return "Readonly<Record<string, never>>";
       const values = typeof schema.additionalProperties === "object" ? typeOf(schema.additionalProperties, indent, ids) : "unknown";
       return `Readonly<Record<string, ${values}>>`;
     }
