@@ -1,0 +1,147 @@
+import { createContext, use, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
+import { ComposerBanner } from "../../components/chat/ComposerBanner";
+import { ComposerSurface } from "../../components/chat/ComposerSurface";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { observeResize } from "../../lib/observeResize";
+import { cn } from "../../lib/utils";
+import { createComposerButtonScope, type ExtensionPointId, type MessageActionScope, type ThreadScope } from "../frontend-extensions/index.ts";
+import { useKiroshiActivationState } from "./activation-react.ts";
+import { useKiroshiRegistry } from "./registry.ts";
+import { ContributionView } from "./ThreadContributions.tsx";
+
+export const Conversation = createContext<ThreadScope | null>(null);
+
+export function ConversationScope({ environmentId, threadId, projectId, isServerThread, composerRef, children }: {
+  environmentId: string;
+  threadId: string;
+  projectId: string | null;
+  isServerThread: boolean;
+  composerRef: ComposerHandleRef;
+  children: ReactNode;
+}) {
+  const scope = useMemo(() => createComposerButtonScope({
+    thread: { environmentId, threadId },
+    project: projectId === null ? null : { environmentId, projectId },
+    isServerThread,
+  }), [environmentId, threadId, projectId, isServerThread]);
+  return <Conversation value={scope}><ComposerHandleContext value={composerRef}>{children}</ComposerHandleContext></Conversation>;
+}
+
+export function usePlaces<P extends ExtensionPointId>(point: P) {
+  const all = useKiroshiRegistry().contributions(point);
+  const { hiddenContributions } = useKiroshiActivationState();
+  return all.filter((item) => !hiddenContributions.includes(item.qualifiedId));
+}
+
+// A mount can start empty and change its mind, including inside a shadow root.
+// Keep measuring it while it takes no space in the row.
+function Inline({ children, bottom = false }: { children: ReactNode; bottom?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [filled, setFilled] = useState(false);
+  const [label, setLabel] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    const update = () => setLabel(node.querySelector<HTMLElement>("[data-kiroshi-action]")?.ariaLabel ?? null);
+    const changes = new MutationObserver(update);
+    changes.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+    update();
+    const stop = observeResize(node, ([entry]) => setFilled(entry!.contentRect.height > 0));
+    return () => { stop(); changes.disconnect(); };
+  }, []);
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      disabled={!label}
+      side={bottom ? "bottom" : "top"}
+      render={<div ref={ref} data-kiroshi-filled={filled || undefined}
+        className={cn("flex min-w-0 shrink-0 items-center [&>div]:flex", !filled && "invisible absolute")} />}
+    >
+      {children}
+    </SharedTooltipTrigger>
+  );
+}
+
+export function MessageActions({ role, messageId, text, standalone }: MessageActionScope["message"] & { standalone?: boolean }) {
+  const chat = use(Conversation);
+  const actions = usePlaces("message-action");
+  const scope = useMemo(() => chat && ({ thread: chat.thread, message: { role, messageId, text } }), [chat, role, messageId, text]);
+  if (!scope || !actions.length) return null;
+  const items = actions.map((action) => (
+    <Inline key={action.qualifiedId}>
+      <ContributionView<"message-action"> quiet contribution={action} scope={scope} />
+    </Inline>
+  ));
+  return standalone
+    ? <div className="flex flex-wrap items-center gap-2 has-[[data-kiroshi-filled]]:mt-1.5 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100">{items}</div>
+    : items;
+}
+
+export function HeaderActions() {
+  const scope = use(Conversation);
+  const actions = usePlaces("thread-header");
+  const row = useRef<HTMLDivElement>(null);
+  const mounted = Boolean(scope && actions.length);
+  useLayoutEffect(() => {
+    const node = row.current;
+    const header = node?.closest<HTMLElement>("[data-chat-header]");
+    if (!node || !header) return;
+    const stop = observeResize(node, ([entry]) => {
+      const width = entry!.contentRect.width;
+      const gap = parseFloat(getComputedStyle(node).columnGap);
+      header.style.setProperty("--kiroshi-header-room", (width ? width + gap : 0) + "px");
+    });
+    return () => { stop(); header.style.removeProperty("--kiroshi-header-room"); };
+  }, [mounted]);
+  if (!scope || !actions.length) return null;
+  return (
+    <div ref={row} className="flex max-w-[20vw] items-center gap-1 overflow-x-auto [scrollbar-width:none] not-has-[[data-kiroshi-filled]]:absolute">
+      {actions.map((action) => (
+        <Inline key={action.qualifiedId} bottom>
+          <ContributionView<"thread-header"> quiet contribution={action} scope={scope} />
+        </Inline>
+      ))}
+    </div>
+  );
+}
+
+export function AboveComposer() {
+  const scope = use(Conversation);
+  const views = usePlaces("composer-above");
+  if (!scope || !views.length) return null;
+  return (
+    <div className="pointer-events-auto relative mx-auto max-w-(--chat-content-max-width) text-sm">
+      {views.map((view) => (
+        <ComposerBanner.Root key={view.qualifiedId} detached className="mb-1 max-h-[25dvh] overflow-auto px-3 not-has-[[data-kiroshi-filled]]:absolute not-has-[[data-kiroshi-filled]]:invisible">
+          <Inline><ContributionView<"composer-above"> quiet contribution={view} scope={scope} /></Inline>
+        </ComposerBanner.Root>
+      ))}
+    </div>
+  );
+}
+
+export function BelowSide({ side }: { side: "left" | "right" }) {
+  const scope = use(Conversation);
+  const views = usePlaces("composer-below").filter((view) => view.side === side);
+  if (!scope || !views.length) return null;
+  return (
+    <div className={cn("flex max-w-full flex-wrap items-center gap-1 not-has-[[data-kiroshi-filled]]:absolute", side === "right" ? "ms-auto" : "me-auto")}>
+      {views.map((view) => (
+        <Inline key={view.qualifiedId}>
+          <ContributionView<"composer-below"> quiet contribution={view} scope={scope} />
+        </Inline>
+      ))}
+    </div>
+  );
+}
+
+/** A conversation can have no stock context strip, even on a server thread. */
+export function BelowComposer() {
+  if (!usePlaces("composer-below").length) return null;
+  return (
+    <ComposerSurface.ContextStrip className="pointer-events-auto mx-auto max-w-(--chat-content-max-width) flex-wrap gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground not-has-[[data-kiroshi-filled]]:absolute not-has-[[data-kiroshi-filled]]:invisible">
+      <BelowSide side="left" />
+      <BelowSide side="right" />
+    </ComposerSurface.ContextStrip>
+  );
+}

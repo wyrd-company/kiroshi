@@ -20,6 +20,7 @@ import {
   type ContributionState,
   type HostedView,
   type HostByPoint,
+  type InlinePoint,
   type RegisteredContribution,
   type ScopeByPoint,
   type ThreadScope,
@@ -43,7 +44,7 @@ import {
   type RightPanelSurface,
 } from "../../rightPanelStore";
 
-type Point = "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button" | "message-check";
+type Point = InlinePoint | "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button" | "message-check";
 
 export const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "is no longer installed.",
@@ -97,7 +98,7 @@ export function ContributionView<P extends Point>({
   quiet?: boolean;
 }) {
   const view = useRef<HostedView<P> | null>(null);
-  const { createParts, overlay } = useViewParts();
+  const { createParts, overlay } = useViewParts(contribution.point);
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
   const pendingFailureFocus = useRef<ContributionState | null>(null);
@@ -215,7 +216,7 @@ export function ContributionView<P extends Point>({
     <>
       <div ref={container} tabIndex={-1} />
       {overlay}
-      {state.status === "mounting" ? (
+      {state.status === "mounting" && !quiet ? (
         <p role="status">Loading {contribution.title}…</p>
       ) : null}
       {unavailable && !quiet ? (

@@ -5,6 +5,7 @@
 // Keep anchors short and distinctive, so an upstream change that moves them fails the check
 // instead of matching somewhere else. Every edit must still leave the stock behavior in place.
 
+import { conversationChanges } from "./conversation-changes.mjs";
 import { composerEdits } from "./composer-changes.mjs";
 import { messageCheckChanges } from "./message-check-changes.mjs";
 import { threadContributionEdits } from "./thread-contributions.mjs";
@@ -241,6 +242,7 @@ export default {
     ...threadContributionEdits,
     ...composerEdits,
     ...messageCheckChanges,
+    ...conversationChanges,
     ...sidebarChanges,
     ...settingsChanges,
     ...signInChanges,

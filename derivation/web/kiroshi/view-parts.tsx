@@ -10,7 +10,10 @@ import { CheckIcon } from "lucide-react";
 import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSub, MenuSubPopup, MenuSubTrigger } from "../../components/ui/menu";
 import { Popover, PopoverPopup } from "../../components/ui/popover";
 import { cn } from "../../lib/utils";
-import type { MenuAction, MenuItem as Entry, RowOptions, ViewParts } from "../frontend-extensions/index.ts";
+import { composerControlClassName } from "../../components/chat/ComposerControl";
+import { buttonVariants } from "../../components/ui/button";
+import { toggleVariants } from "../../components/ui/toggle";
+import type { MenuAction, MenuItem as Entry, RowOptions, ViewParts, ViewPointId } from "../frontend-extensions/index.ts";
 import { iconMask } from "./composer-buttons.ts";
 
 const control = "flex shrink-0 cursor-pointer items-center border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
@@ -123,7 +126,7 @@ function anchorName(anchor: HTMLElement) {
 }
 
 /** Keep the stock portal in the view's React tree, including in pop-out windows and nested popovers. */
-export function useViewParts() {
+export function useViewParts(point?: ViewPointId) {
   const [overlay, setOverlay] = useState<ReactElement | null>(null);
 
   function createParts(doc: Document, signal: AbortSignal): ViewParts {
@@ -162,6 +165,22 @@ export function useViewParts() {
       row: (options = {}) => makeRow(doc, signal, options),
       iconButton(title, icon, activate) {
         const action = button(doc, activate, signal);
+        if (point === "message-action" || point === "thread-header" || point === "composer-below") {
+          action.dataset.kiroshiAction = "";
+          action.ariaLabel = title;
+          // Stock buttons apply their optical inset to svg children. The mask is a span.
+          if (point === "thread-header") {
+            action.className = cn(toggleVariants({ variant: "ghost", size: "sm" }));
+            action.append(glyph(doc, icon, "-mx-0.5 size-4 opacity-80"));
+          } else if (point === "composer-below") {
+            action.className = composerControlClassName("xs");
+            action.append(glyph(doc, icon, "size-3"));
+          } else {
+            action.className = cn(buttonVariants({ variant: "ghost-muted", size: "xs" }));
+            action.append(glyph(doc, icon, "-mx-0.5 size-3"));
+          }
+          return action;
+        }
         action.className = cn(control, THREAD_DETAILS_PANEL_ICON_ACTION_CLASS);
         action.ariaLabel = action.title = title;
         action.append(glyph(doc, icon, THREAD_DETAILS_PANEL_ICON_CLASS));
