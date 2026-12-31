@@ -1,6 +1,6 @@
 // The state behind Settings → Plugins, without its interface: the user's configuration and
 // installed plugins as the Controller answers them, one queue for every personal configuration
-// write, unsaved drafts, permission grants, and the host calls and scope of each plugin's
+// write, unsaved drafts, and the host calls and scope of each plugin's
 // `settings-section`. Every write goes through `PUT /api/configuration/personal`.
 import type { ActiveTarget, SettingsSnapshot, SettingsUpdateOptions, SettingsUpdateResult } from "../frontend-extensions/index.ts";
 import type { ConnectionTitle } from "../plugin-uses.js";
@@ -96,6 +96,13 @@ export interface SetupStatus {
   readonly problem?: string | Readonly<Record<string, string>>;
 }
 
+/** Do not mark a saved value's complaint against a suggestion or a correction the person has yet to send. */
+export function problemsFor(status: SetupStatus | undefined, changed: readonly string[]) {
+  const problem = status?.problem;
+  if (typeof problem === "string") return { message: problem, fields: {} as Record<string, string> };
+  return { fields: Object.fromEntries(Object.entries(problem ?? {}).filter(([key]) => !changed.includes(key))) };
+}
+
 /** The parts of a `GET /api/plugins` entry this page reads. */
 export interface InstalledPlugin {
   readonly pluginId: string;
@@ -108,10 +115,6 @@ export interface InstalledPlugin {
   readonly icon?: string;
   readonly uses?: readonly string[];
   readonly connections?: readonly ConnectionTitle[];
-  readonly access: { readonly required: readonly string[]; readonly optional: readonly string[] };
-  readonly userGrants: readonly string[];
-  readonly use?: "required" | "on" | "off";
-  readonly icon?: string;
   readonly setup?: SetupStatus;
   readonly trust: { readonly revokedAt: string | null };
   /** Where the package came from. Only service owners get it. */
@@ -143,8 +146,6 @@ export interface PluginSettingsState {
   readonly drafts: Readonly<Record<string, PluginDraft>>;
   /** Edits sent and not yet answered, oldest first. */
   readonly saving: readonly { readonly pluginId: string; readonly edit: PluginEdit }[];
-  /** Why the last grant change failed, by plugin ID. */
-  readonly grantErrors: Readonly<Record<string, string>>;
 }
 
 export interface PluginSettingsHostCalls {
@@ -166,14 +167,14 @@ export interface PluginSettingsController {
   /** Undo an edit to an unset setting, so its account suggestion can return. */
   undoDraftSetting(pluginId: string, key: string): void;
   discard(pluginId: string): void;
-  /** Approves permissions for the user, or takes the approval back, all in one request. Resolves to whether it did. */
-  setGrants(pluginId: string, access: readonly string[], granted: boolean): Promise<boolean>;
+  /** Ask again about saved settings. Returns a request error, if any. */
+  retrySetup(pluginId: string): Promise<string | undefined>;
   /** Answers how to tell whether the session of now is still the one, for a task that takes several requests. */
   session(): () => boolean;
   hostCalls(pluginId: string): PluginSettingsHostCalls;
 }
 
-const EMPTY: PluginSettingsState = Object.freeze({ loading: false, error: null, configuration: null, plugins: [], drafts: {}, saving: [], grantErrors: {} });
+const EMPTY: PluginSettingsState = Object.freeze({ loading: false, error: null, configuration: null, plugins: [], drafts: {}, saving: [] });
 
 /** Whether refused layers, rather than a clean configuration, are what the user is looking at. */
 export function needsRepair(configuration: ConfigurationView | null): boolean {
@@ -252,16 +253,6 @@ function enablementOf(configuration: ConfigurationView, pluginId: string): Enabl
   // A required plugin is on whatever the person chose. Their choice counts again once it is not required, so a save keeps it.
   if (required && isPersonal(layers, pluginId)) return { inherited, effective: declaredEnabled(layers, pluginId, inherited) };
   return { inherited, effective: Object.hasOwn(plugins, pluginId) && plugins[pluginId]!.enabled };
-}
-
-/** Required access the user has not approved. A grant of `connection.call` covers `connection.call:issues`. */
-export function missingAccess({ access, userGrants }: Pick<InstalledPlugin, "access" | "userGrants">): readonly string[] {
-  return access.required.filter((name) => !userGrants.includes(name) && !userGrants.includes(name.split(":")[0]!));
-}
-
-/** What to take back so that nothing the plugin requires stays approved. */
-export function grantedRequired({ access, userGrants }: Pick<InstalledPlugin, "access" | "userGrants">): readonly string[] {
-  return userGrants.filter((grant) => access.required.some((name) => name === grant || name.split(":")[0] === grant));
 }
 
 /** A plugin's edits sent and not yet answered, as one. They are always older than its draft. */
@@ -375,10 +366,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         loading: false,
         error: null,
         configuration: loadedConfiguration,
-        // The existing Settings page still reads the old access lists. API 1.6 no longer sends them.
-        plugins: (plugins.body as { plugins: readonly InstalledPlugin[] }).plugins.map((plugin) =>
-          plugin.access ? plugin : { ...plugin, access: { required: [], optional: [] }, userGrants: [] },
-        ),
+        plugins: (plugins.body as { plugins: readonly InstalledPlugin[] }).plugins,
       });
       return true;
     } catch (error) {
@@ -432,7 +420,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       // Keep required setup in place until the list is fresh, but never show the old refusal against the new values.
       const plugins = state.plugins.map((plugin) => plugin.setup && edits.some(([id]) => id === plugin.pluginId) ? { ...plugin, setup: { ready: plugin.setup.ready } } : plugin);
       emit({ configuration: saved, plugins, loading: false });
-      if (overlapped) void reload();
+      if (overlapped || edits.some(([, edit]) => edit.enabled !== undefined)) void reload();
       return { ok: true, configuration: saved };
     }
     if (status === 409) {
@@ -569,7 +557,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         const answered = others && result.code === "validation_failed" ? null : result.message;
         emit({
           saving: state.saving.filter((candidate) => candidate.pluginId !== pluginId),
-          drafts: { ...state.drafts, [pluginId]: { edit: refused, message: answered, conflicts: ownConflicts(pluginId, result.conflicts) } },
+          drafts: { ...state.drafts, [pluginId]: { edit: refused, ...(!others && result.refusal?.pluginId === pluginId && { setup: result.refusal.setup }), message: answered, conflicts: ownConflicts(pluginId, result.conflicts) } },
         });
         return others;
       });
@@ -635,23 +623,10 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       setDraft(pluginId, null);
     },
 
-    async setGrants(pluginId, access, granted) {
-      const { [pluginId]: _previous, ...grantErrors } = state.grantErrors;
-      emit({ grantErrors });
-      const session = sessionSequence;
-      const fail = (message: string): false => {
-        if (session === sessionSequence) emit({ grantErrors: { ...state.grantErrors, [pluginId]: message } });
-        return false;
-      };
-      try {
-        const response = await activation.request(`plugins/${pluginId}/grants`, { method: granted ? "POST" : "DELETE", body: { access } });
-        if (response.status !== 200) return fail(messageOf(response.body, "The permission could not be changed."));
-        const { granted: userGrants } = response.body as { readonly granted: readonly string[] };
-        if (session === sessionSequence) emit({ plugins: state.plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, userGrants } : plugin)) });
-        return true;
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : "The permission could not be changed.");
-      }
+    async retrySetup(pluginId) {
+      const result = await activation.request(`plugins/${pluginId}/setup`, { method: "POST", body: {}, apiVersion: "1.6" }).catch(() => null);
+      if (result?.status === 200) return undefined;
+      return messageOf(result?.body, "Kiroshi could not check this plugin. Try again.");
     },
 
     session() {

@@ -21,8 +21,8 @@ const CONTROLLER = { target: { kind: "controller" }, status: "active", paired: t
 const server = (label, reason, paired = true) => ({ target: { kind: "agent", agentId: `agent-${label}`, environmentId: `env-${label}`, label }, status: reason ? "inactive" : "active", ...(reason ? { reason } : {}), paired });
 /** How connecting a server of this window for the plugin `notes` stands. */
 const connection = (label, state, message) => ({ environmentId: `env-${label}`, label, plugins: ["notes"], state, ...(message ? { message } : {}) });
-const installed = (pluginId, { places = [CONTROLLER], required = [], granted = required, ...rest } = {}) => ({
-  pluginId, version: "1.0.0", packageName: `@acme/${pluginId}`, hasFrontend: true, access: { required, optional: [] }, userGrants: granted, trust: { revokedAt: null }, assignedTargets: places, ...rest,
+const installed = (pluginId, { places = [CONTROLLER], ...rest } = {}) => ({
+  pluginId, version: "1.0.0", packageName: `@acme/${pluginId}`, hasFrontend: true, trust: { revokedAt: null }, assignedTargets: places, ...rest,
 });
 
 /** The rows for these plugins, all on unless `off` names them. */
@@ -48,7 +48,7 @@ describe("the state of a plugin", () => {
   });
 
   test("off comes before everything else", () => {
-    assert.deepEqual(statusOf(installed("notes", { required: ["thread.read"], granted: [], places: [] }), { off: ["notes"] }), { label: "Off", tone: "secondary", problem: null, needsPerson: false });
+    assert.deepEqual(statusOf(installed("notes", { uses: ["thread.read"], places: [] }), { off: ["notes"] }), { label: "Off", tone: "secondary", problem: null, needsPerson: false });
   });
 
   test("a plugin works without any personal grants", () => {
@@ -63,7 +63,7 @@ describe("the state of a plugin", () => {
     for (const use of ["off", "on"]) {
       const [row] = rows([installed("notes", { use, setup })]);
       assert.equal(row.status.label, "On");
-      assert.equal(row.plugin.setup, undefined, "the switch stays available");
+      assert.equal(row.plugin.setup, setup, "the page keeps the answer without requiring setup");
     }
     assert.equal(statusOf(installed("notes", { use: "required", setup: { ready: true, unavailable: true } })).label, "On");
   });
@@ -177,13 +177,13 @@ describe("the state of a plugin", () => {
   });
 
   test("everything that is on is paused while the Controller does not answer", () => {
-    const paused = rows([installed("a", { required: ["thread.read"], granted: [] }), installed("b"), installed("c")], { off: ["c"], status: "reconnecting" });
+    const paused = rows([installed("a", { uses: ["thread.read"] }), installed("b"), installed("c")], { off: ["c"], status: "reconnecting" });
     assert.deepEqual(paused.map(({ status }) => [...said(status), status.needsPerson]), [["Paused", null, false], ["Paused", null, false], ["Off", null, false]]);
   });
 });
 
 test("plugins that wait for the person come first, then the others by title", () => {
-  const plugins = [installed("zebra", { required: ["thread.read"], granted: [] }), installed("beta"), installed("alpha", { places: [server("lab", "agent_disconnected")] }), installed("repair")];
+  const plugins = [installed("zebra", { uses: ["thread.read"] }), installed("beta"), installed("alpha", { places: [server("lab", "agent_disconnected")] }), installed("repair")];
   const listed = rows(plugins, { off: ["repair"], named: ["gone"], conflicts: [{ code: "x", layerName: "Personal", pluginId: "repair", setting: "limit", message: "at most 5" }] });
   assert.deepEqual(listed.map(({ pluginId, status }) => [pluginId, status.label]), [["repair", "Off"], ["alpha", "Offline"], ["beta", "On"], ["gone", "Not installed"], ["zebra", "On"]]);
   assert.equal(listed[0].status.problem, "Some of your settings for it are not in use.");

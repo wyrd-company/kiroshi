@@ -3,9 +3,9 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { Button } from "../../components/ui/button";
-import { getKiroshiActivation, type LiveActivationState } from "./activation.ts";
+import type { LiveActivationState } from "./activation.ts";
 import { pluginTitle } from "./plugin-status.ts";
-import { accountSuggestions, lockedSettingKeys, savedSettings, shownConflicts, type InstalledPlugin, type PluginSettingsState, type SetupStatus } from "./plugin-settings.ts";
+import { accountSuggestions, lockedSettingKeys, problemsFor, savedSettings, shownConflicts, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { ConflictList } from "./settings-fields.tsx";
 import { BUSY, pluginSettings, PluginSetting, Problem, useBusy } from "./settings-parts.tsx";
 
@@ -32,13 +32,6 @@ function hasValue(value: unknown): boolean {
   if (typeof value === "string") return value.trim().length > 0;
   if (value === null || value === undefined) return false;
   return typeof value !== "object" || Object.keys(value).length > 0;
-}
-
-/** Do not mark a saved value's complaint against a suggestion or a correction the person has yet to send. */
-function problemsFor(status: SetupStatus | undefined, changed: readonly string[]) {
-  const problem = status?.problem;
-  if (typeof problem === "string") return { message: problem, fields: {} as Record<string, string> };
-  return { fields: Object.fromEntries(Object.entries(problem ?? {}).filter(([key]) => !changed.includes(key))) };
 }
 
 export function SetupForm({ plugin, activation, settings, onFinished, children }: {
@@ -104,11 +97,10 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
       }
     } else {
       // Saving unchanged settings does not ask the plugin again.
-      const result = await getKiroshiActivation().request(`plugins/${pluginId}/setup`, { method: "POST", body: {}, apiVersion: "1.6" }).catch(() => null);
+      const reason = await controls.retrySetup(pluginId);
       if (!same()) return;
-      if (result?.status !== 200) {
-        const reason = (result?.body as { error?: { message?: string } } | undefined)?.error?.message;
-        setError(reason || "Kiroshi could not check this plugin. Try again.");
+      if (reason) {
+        setError(reason);
         setAttempt((n) => n + 1);
         return;
       }

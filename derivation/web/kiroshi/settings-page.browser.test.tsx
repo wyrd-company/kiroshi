@@ -96,6 +96,11 @@ function fakeController({ owner = false, userId = "ana", plugins = team() as Ins
     if (pathname === "/api/auth/session") return json({ user });
     if (pathname === "/api/auth/sign-out") return json({});
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: Object.entries(world.bundles).map(([pluginId, bundlePath]) => ({ pluginId, version: "1.2.0", integrity: "sha512", bundlePath, activeTargets: [onController.target] })), suspended: [], waitingServers: world.waiting });
+    if (pathname === "/api/plugins/standup-notes/setup" && method === "POST") {
+      const setup = { ready: false, problem: "Connect your calendar." };
+      Object.assign(world.plugins[2]!, { setup });
+      return json(setup);
+    }
     if (pathname === "/api/plugins") {
       if (world.pluginError) return json({ error: { code: "internal", message: "Cannot read plugins" } }, 500);
       const plugins = owner ? world.plugins : world.plugins.map(({ update: _, ...plugin }) => plugin);
@@ -674,8 +679,7 @@ const identity = {
   version: "1.0.0",
   packageName: "@northwind/commit-identity",
   hasFrontend: false,
-  access: { required: [], optional: [] },
-  userGrants: [],
+  uses: [],
   trust: { revokedAt: null },
   assignedTargets: [onController],
   configuration: {
@@ -1049,4 +1053,28 @@ it("shows locked lists, entries and grouped items as readable values", async () 
   const row = screen.container.querySelector('[data-kiroshi-setting="topics"]')!;
   expect(row.textContent).toContain("Build\nDeploy");
   expect(row.querySelector("button, input, textarea")).toBeNull();
+});
+
+it.each(["on", "off"])("keeps a plugin with an optional check switchable (%s)", async (use) => {
+  await signIn();
+  Object.assign(controller.world.plugins[4]!, { use, setup: { ready: false, problem: { prefix: "Use your initials." } } });
+  await using screen = await openSettings("/settings/plugins/branch-names");
+  await expect.element(screen.getByText("Use your initials.")).toBeVisible();
+  expect(screen.container.querySelector('[data-kiroshi-setting="prefix"]')?.textContent).toContain("Use your initials.");
+  const toggle = screen.getByRole("switch", { name: "Use <b>Branch</b> Names" });
+  await toggle.click();
+  await expect.element(toggle).not.toBeChecked();
+  await vi.waitFor(() => expect(controller.world.layers[0]?.plugins["branch-names"]?.enabled).toBe(false));
+  await screen.getByRole("link", { name: "Plugins" }).click();
+  await expect.element(screen.getByRole("link", { name: "Settings: Issue Links" })).toBeVisible();
+});
+
+it("shows a general check result even with no fields and retries a failed check", async () => {
+  await signIn();
+  Object.assign(controller.world.plugins[2]!, { use: "on", setup: { ready: false, unavailable: true } });
+  await using screen = await openSettings("/settings/plugins/standup-notes");
+  await expect.element(screen.getByText("The plugin did not answer")).toBeVisible();
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(screen.getByText("Connect your calendar.")).toBeVisible();
+  await expect.element(screen.getByRole("switch", { name: "Use Standup Notes" })).toBeChecked();
 });

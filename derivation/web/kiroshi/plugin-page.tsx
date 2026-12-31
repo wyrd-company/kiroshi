@@ -16,12 +16,12 @@ import { setContributionVisible, useContributionVisibility, useSuspendedContribu
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { useLines, placeKey, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
-import { accountSuggestions, lockedSettingKeys, needsRepair, needsSetup, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { accountSuggestions, lockedSettingKeys, needsRepair, needsSetup, problemsFor, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { PluginUpdateLink, useShowPluginUpdates } from "./plugin-updates.tsx";
 import { useKiroshiRegistry } from "./registry.ts";
 import { SetupForm } from "./required-setup.tsx";
 import { ConflictList } from "./settings-fields.tsx";
-import { Banner, leavePluginPage, PluginMark, pluginRoute, pluginSettings, PluginSetting, RepairBanner } from "./settings-parts.tsx";
+import { Banner, useBusy, leavePluginPage, PluginMark, pluginRoute, pluginSettings, PluginSetting, RepairBanner } from "./settings-parts.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
 
 /** The widgets and thread fields that stopped. They leave nothing where they would be. */
@@ -170,15 +170,39 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   const managed = new Set(sections.flatMap((section) => (sectionStatus[section.qualifiedId] === "mounted" ? (section.manages ?? []) : [])));
   const visible = fields.filter(([key]) => !managed.has(key));
   const suggestions = accountSuggestions(settings, pluginId, visible.map(([key]) => key), activation.user);
+  // A refusal belongs to the checked values. Do not show it against a correction or a suggestion.
+  const answer = draft?.setup ?? plugin?.setup;
+  const changed = [...Object.keys(unsaved.settings), ...unsaved.resets, ...Object.keys(suggestions)];
+  const { message, fields: messages } = problemsFor(answer, draft?.setup ? [] : changed);
+  const general = draft?.setup || !draft ? message : undefined;
+  const hidden = Object.entries(messages).filter(([key]) => !visible.some(([name]) => name === key));
+  const [busy, run] = useBusy();
+  const [retryError, setRetryError] = useState<string>();
+  const retry = async () => {
+    const same = controls.session();
+    const error = await controls.retrySetup(pluginId);
+    if (!same()) return;
+    setRetryError(error);
+    if (!error) await controls.reload();
+  };
   const hasSuggestions = Object.keys(suggestions).length > 0;
   // A field shows its own conflicts.
   const others = conflicts.filter((conflict) => !visible.some(([key]) => key === conflict.setting));
   const resettable = isPersonal(layers, pluginId) && !unsaved.resetPlugin;
-  if (visible.length + sections.length + suspended.length + others.length === 0 && !resettable && !draft) return null;
+  if (visible.length + sections.length + suspended.length + others.length === 0 && !resettable && !draft && !general && !hidden.length && !answer?.unavailable) return null;
   return (
     <SettingsSection title="Settings" data-kiroshi-settings-of={pluginId}>
+      {answer?.unavailable && !draft?.setup ? (
+        <SettingsRow title={retryError ?? "The plugin did not answer"} control={<Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => run(retry)}>{busy ? "Checking…" : "Try again"}</Button>} />
+      ) : null}
+      {general || hidden.length ? (
+        <div role="alert" className="space-y-1 px-3 py-3 text-sm wrap-anywhere text-destructive-foreground sm:px-4">
+          {general ? <p>{general}</p> : null}
+          {hidden.map(([key, text]) => <p key={key}>{text}</p>)}
+        </div>
+      ) : null}
       {visible.map(([key, field]) => (
-        <PluginSetting key={key} pluginId={pluginId} settingKey={key} schema={field} settings={settings} user={activation.user} suggestion={suggestions[key]} disabled={disabled} />
+        <PluginSetting key={key} pluginId={pluginId} settingKey={key} schema={field} settings={settings} user={activation.user} suggestion={suggestions[key]} repairProblem={Object.hasOwn(messages, key) ? messages[key] : undefined} disabled={disabled} />
       ))}
       {plugin && sections.length > 0 ? <OwnSections configuration={configuration} plugin={plugin} sections={sections} onSectionStateChange={onSectionStateChange} /> : null}
       {suspended.map((section) => (
@@ -199,7 +223,7 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
       {draft || hasSuggestions ? (
         <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4" data-kiroshi-draft={pluginId}>
           <p role="status" className="min-w-0 flex-1 basis-60 text-xs text-muted-foreground">
-            {draft?.conflicts.length ? "Not saved. Change the marked settings, then save." : (draft?.message ?? (hasSuggestions ? "Save changes to keep the suggested details." : "These changes are not saved yet."))}
+            {draft?.setup?.unavailable ? "The plugin did not answer. Your changes are not saved." : draft?.conflicts.length ? "Not saved. Change the marked settings, then save." : ((draft?.setup ? undefined : draft?.message) ?? (hasSuggestions ? "Save changes to keep the suggested details." : "These changes are not saved yet."))}
           </p>
           {draft ? (
             <Button size="sm" variant="outline" onClick={() => controls.discard(pluginId)}>
@@ -207,7 +231,7 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
             </Button>
           ) : null}
           <Button size="sm" disabled={disabled} onClick={() => void controls.save(pluginId, suggestions)}>
-            {together ? "Save changes to all plugins" : "Save changes"}
+            {draft?.setup?.unavailable ? "Try again" : together ? "Save changes to all plugins" : "Save changes"}
           </Button>
         </div>
       ) : null}
@@ -284,7 +308,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
         <PluginMark title={title} icon={plugin?.icon} large />
         <div className="min-w-0 flex-1 basis-40">
           <h1 ref={heading} tabIndex={-1} dir="auto" className="wrap-anywhere text-xl leading-snug font-semibold outline-none">{title}</h1>
-          {description ? <p dir="auto" className="max-w-prose text-pretty text-sm text-muted-foreground">{description}</p> : null}
+          {description ? <p dir="auto" className="max-w-prose wrap-anywhere text-pretty text-sm text-muted-foreground">{description}</p> : null}
         </div>
         <div className="flex min-h-10 items-center gap-2.5 text-[13px] text-muted-foreground">
           {plugin?.use === "required" ? (

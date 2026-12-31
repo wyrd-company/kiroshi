@@ -18,7 +18,7 @@ for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", 
 }
 const load = (file) => import(pathToFileURL(join(scratch, file)).href);
 const { applyEdit, declaredEnabled, mergeEdits, NO_EDIT } = await load("host/personal-layers.ts");
-const { configuredPlugins, createPluginSettings, grantedRequired, missingAccess, savedSettings, settingsSnapshot, shownConflicts, shownValues, targetAvailability } = await load("host/plugin-settings.ts");
+const { configuredPlugins, createPluginSettings, savedSettings, settingsSnapshot, shownConflicts, shownValues, targetAvailability } = await load("host/plugin-settings.ts");
 const { KiroshiOperationError } = await load("host/activation.ts");
 const { createSettingsSectionScope } = await load("frontend-extensions/index.ts");
 
@@ -146,7 +146,7 @@ function fakeActivation({ layers = [], max = 100, required = {} } = {}) {
       const answer = server.respond?.(method, path, body);
       if (answer) return answer;
       if (path === "configuration") return { status: 200, body: view() };
-      if (path === "plugins") return { status: 200, body: { plugins: [{ pluginId: P, userGrants: [] }] } };
+      if (path === "plugins") return { status: 200, body: { plugins: [{ pluginId: P, uses: [] }] } };
       if (path === "configuration/preview") {
         const conflicts = conflictsOf(body.layers);
         return { status: 200, body: { valid: conflicts.length === 0, conflicts } };
@@ -162,7 +162,6 @@ function fakeActivation({ layers = [], max = 100, required = {} } = {}) {
         await server.held;
         return saved;
       }
-      if (path === `plugins/${P}/grants`) return { status: 200, body: { granted: method === "POST" ? body.access : [] } };
       throw new Error(`unexpected ${method} ${path}`);
     },
   };
@@ -574,13 +573,6 @@ describe("the settings controller", () => {
     assert.equal(await ended, false, "the answer belongs to an ended session");
   });
 
-  test("a base grant covers its scoped access", () => {
-    const access = { required: ["config.read", "connection.call:issues"], optional: ["state.read"] };
-    assert.deepEqual(missingAccess({ access, userGrants: [] }), access.required);
-    assert.deepEqual(missingAccess({ access, userGrants: ["config.read", "connection.call"] }), []);
-    assert.deepEqual(grantedRequired({ access, userGrants: ["config.read", "connection.call", "state.read"] }), ["config.read", "connection.call"], "an optional permission stays approved");
-  });
-
   test("a plugin is offline only when reaching a target is all it lacks", () => {
     const having = (...reasons) => targetAvailability({ assignedTargets: reasons.map((reason) => ({ target: { kind: "controller" }, status: reason ? "inactive" : "active", ...(reason ? { reason } : {}), paired: true })) });
     assert.equal(having(), "unassigned");
@@ -590,7 +582,7 @@ describe("the settings controller", () => {
     for (const reason of ["incompatible", "exposure_unconfirmed", "reconciling", "server_changed"]) assert.equal(having(reason, "agent_disconnected"), "unavailable", reason);
   });
 
-  test("a save and a permission say whether they succeeded", async () => {
+  test("a save says whether it succeeded", async () => {
     const { settings, server } = await start();
     await settings.edit(P, { settings: { limit: 500 } }, { stage: true });
     assert.equal(await settings.save(P), false, "refused by the Controller");
@@ -601,13 +593,9 @@ describe("the settings controller", () => {
     const before = saves();
     assert.equal(await settings.save(P, { name: "Ana Lee" }), true, "nothing is left to save");
     assert.equal(saves(), before);
-    assert.equal(await settings.setGrants(P, ["config.read"], true), true);
-    server.respond = (method, path) => (path.endsWith("/grants") ? { status: 403, body: { error: { message: "No." } } } : undefined);
-    assert.equal(await settings.setGrants(P, ["config.read"], true), false);
     server.offline = true;
     await settings.edit(P, { settings: { limit: 40 } }, { stage: true });
     assert.equal(await settings.save(P), false);
-    assert.equal(await settings.setGrants(P, ["config.read"], true), false);
   });
 
   test("setting up a required plugin keeps the switch that the person had chosen", async () => {
@@ -615,21 +603,6 @@ describe("the settings controller", () => {
     assert.equal(settings.getState().configuration.effective.plugins[P].enabled, true);
     assert.equal(await settings.save(P, { name: "Ana Lee" }), true);
     assert.deepEqual(server.layers.at(-1).plugins[P], { enabled: false, settings: { name: "Ana Lee" } });
-  });
-
-  test("a permission changes only the user's grants", async () => {
-    const { settings, server } = await start();
-    await settings.setGrants(P, ["config.read", "state.write"], true);
-    assert.deepEqual(settings.getState().plugins[0].userGrants, ["config.read", "state.write"]);
-    await settings.setGrants(P, ["config.read"], false);
-    assert.deepEqual(settings.getState().plugins[0].userGrants, []);
-    assert.deepEqual(server.requests.slice(-2).map(([method, path, body]) => [method, path, body]), [
-      ["POST", `plugins/${P}/grants`, { access: ["config.read", "state.write"] }],
-      ["DELETE", `plugins/${P}/grants`, { access: ["config.read"] }],
-    ]);
-    server.respond = () => ({ status: 409, body: { error: { message: "not trusted" } } });
-    await settings.setGrants(P, ["config.read"], true);
-    assert.equal(settings.getState().grantErrors[P], "not trusted");
   });
 });
 
