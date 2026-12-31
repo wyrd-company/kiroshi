@@ -190,13 +190,13 @@ importers:
         version: link:../service-contract
       '@wyrd-company/t3code-lib':
         specifier: 0.11.0
-        version: 0.11.0(ws@8.23.2)
+        version: 0.11.0(ws@8.23.4)
       openid-client:
         specifier: 6.9.1
         version: 6.9.1
       ws:
-        specifier: 8.23.2
-        version: 8.23.2
+        specifier: 8.23.4
+        version: 8.23.4
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -234,8 +234,8 @@ packages:
   signal-exit@3.0.7:
     resolution: {integrity: sha512-wnD2ZE+l+SPC/uoS0vXeE9L1+0wuaMqKlfz9AMUo38JsyLSBWSFcHR1Rri62LZc12vLr1gb3jl7iwQhgwpAbGQ==}
 
-  ws@8.23.2:
-    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -256,12 +256,12 @@ packages:
 
 snapshots:
 
-  '@wyrd-company/t3code-lib@0.11.0(ws@8.23.2)':
+  '@wyrd-company/t3code-lib@0.11.0(ws@8.23.4)':
     dependencies:
       proper-lockfile: 4.1.2
       zod: 4.6.7
     optionalDependencies:
-      ws: 8.23.2
+      ws: 8.23.4
 
   graceful-fs@4.2.12: {}
 
@@ -284,7 +284,7 @@ snapshots:
 
   signal-exit@3.0.7: {}
 
-  ws@8.23.2: {}
+  ws@8.23.4: {}
 
   yaml@2.9.1: {}
 
