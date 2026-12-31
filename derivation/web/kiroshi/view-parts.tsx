@@ -107,7 +107,7 @@ function makeTextField(doc: Document, { label, hint, value = "" }: TextFieldOpti
   };
 }
 
-function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: RowOptions) {
+function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: RowOptions, inPanel: boolean) {
   const { action, details, expanded, menu, icon, label, value, tone } = options;
   const color = tone === "warning" ? "text-warning-foreground" : tone === "error" ? "text-destructive-foreground" : undefined;
   const arrow = menu || details !== undefined || expanded !== undefined;
@@ -122,6 +122,8 @@ function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: R
   row.className = cn(
     pressable ? [control, THREAD_DETAILS_PANEL_ROW_CLASS] : ["flex items-center", THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS],
     "group/row",
+    // The inset and gap of T3 Code's Linked items. The row's border is part of the 8 pixels.
+    inPanel && "gap-2 px-[calc(--spacing(2)-1px)]",
     !action && "empty:hidden",
     arrow && "pe-0",
     action && !arrow && "pe-8",
@@ -156,7 +158,7 @@ function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: R
   }
   if (body && details) {
     body.hidden = !expanded;
-    body.className = cn("mx-px px-2.5 py-1 text-xs text-muted-foreground", icon && "ps-9");
+    body.className = cn("mx-px px-2.5 py-1 text-xs text-muted-foreground", icon && "ps-9", inPanel && ["px-[calc(--spacing(2)-1px)]", icon && "ps-[calc(--spacing(8)-1px)]"]);
     body.append(details);
     block.append(body);
   }
@@ -239,7 +241,7 @@ export function useViewParts(links: WebLinks, point?: ViewPointId) {
     }
 
     return {
-      row: (options = {}) => makeRow(doc, signal, links, options),
+      row: (options = {}) => makeRow(doc, signal, links, options, point === "right-panel-tab"),
       button: (options) => makeButton(doc, signal, options),
       textField: (options) => makeTextField(doc, options),
       iconButton(title, icon, activate) {

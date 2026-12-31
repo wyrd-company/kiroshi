@@ -85,6 +85,8 @@ Use one color on a 24 by 24 grid with strokes 2 units wide. Kiroshi draws the im
 
 The letter is a single ASCII letter, compared without regard to case. T3 Code reserves its letters even for disabled surfaces. The first plugin surface in registration order (by `order`, plugin ID, then contribution ID) gets each remaining letter. The picker handles the key outside editable fields. Your plugin needs no keyboard listener.
 
+Kiroshi leaves 6 pixels around your content, as T3 Code does around **Linked items**. `parts.row` adds 8 pixels of its own there, so its icon and text line up with T3 Code's. Give a heading, a form or anything else that is not a row 8 pixels at each side.
+
 ## Drawing in thread details
 
 Mount your content directly into `element`. The card supplies the same left and right inset as T3 Code's controls and separates each visible widget with a divider. Leave off outer margins and padding. When there is nothing to say, use `element.replaceChildren()`. Even a widget that appears later can leave the card completely empty in the meantime.

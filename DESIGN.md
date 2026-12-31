@@ -145,6 +145,8 @@ A plugin's surface is a surface like T3 Code's own. It is listed with them under
 
 ![The side panel's list of surfaces, with Bookmarks after T3 Code's own](https://assets.wyrd.foo/kiroshi/issue-151/surface-1.png)
 
+A surface has the edges of T3 Code's Linked items: 6 px around it, and rows that bring 8 px of their own, as the ready-made row does. Text that is not a row, such as a heading or a form, brings the same 8 px.
+
 A thing with many entries has its whole list in the side panel, and only what somebody pinned in the thread details. The card stays short, and people decide what is worth a line in it.
 
 ![The Bookmarks surface, with a pinned link apart from the others](https://assets.wyrd.foo/kiroshi/issue-151/surface-2.png)

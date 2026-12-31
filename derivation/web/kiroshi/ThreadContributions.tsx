@@ -360,7 +360,7 @@ function KiroshiPanelView({
 
   return (
     <div
-      className="min-h-0 flex-1 overflow-auto p-3"
+      className="min-h-0 flex-1 overflow-auto p-1.5"
       data-kiroshi-panel-view={surface.id}
       hidden={!visible}
       inert={!visible}
