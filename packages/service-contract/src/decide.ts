@@ -6,7 +6,7 @@
 //   3. the request against the declared version's schema       invalid_input (missing_target, malformed_request)
 //   4. the operation's published name                          unknown_operation, unsupported_version (operation)
 //   5. the target the call names    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
-//   6. the caller: enabled, tool, pairing, thread      denied
+//   6. the caller: enabled, pairing, thread                denied
 //      (for a call without a person only the thread counts)
 //   7. the target: assigned, compatible, reach, ready, active  unavailable
 //   8. the input against the operation's input schema          invalid_input (input_schema)

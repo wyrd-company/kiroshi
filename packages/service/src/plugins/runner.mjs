@@ -107,7 +107,6 @@ export function createPluginRunner({
         enabled,
         pairings: caller.pairings ?? [],
         ...(caller.thread ? { thread: caller.thread } : {}),
-        ...(caller.tools ? { tools: caller.tools } : {}),
       };
 
       const decision = decideCall(state, callerModel, request, {

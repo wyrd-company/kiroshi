@@ -1,5 +1,5 @@
 // Qualified operation names: `<plugin ID>/v<major>/<operation name>`. Every caller (a frontend
-// contribution, an independent client, another plugin, a job and an MCP tool) calls an operation
+// contribution, an independent client, another plugin, a job or a trigger) calls an operation
 // by this one published name.
 import { QUALIFIED_OPERATION_NAME_PATTERN } from "./schema.generated.ts";
 import type { OperationName, PluginId, QualifiedOperationName } from "./schema.generated.ts";
