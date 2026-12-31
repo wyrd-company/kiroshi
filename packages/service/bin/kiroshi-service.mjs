@@ -15,6 +15,7 @@ import {
   formatConfigShowYaml,
   loadLayeredConfig,
   parseDurationMs,
+  RETIRED_FLAGS,
 } from "../src/config/index.mjs";
 import { loadIdentity } from "../src/identity.mjs";
 import {
@@ -97,6 +98,7 @@ try {
     allowPositionals: true,
     options: {
       ...configOptionDefs,
+      ...Object.fromEntries(RETIRED_FLAGS.map((name) => [name, { type: "string" }])),
       // Meta-options
       config: { type: "string", short: "c" },
       help: { type: "boolean", short: "h" },
@@ -278,6 +280,10 @@ try {
   loaded = loadCliConfig(process.env);
 } catch (error) {
   fail(2, error.message);
+}
+
+if (loaded.retired.length > 0 && ["run", "serve", "agent"].includes(command)) {
+  log("retired-settings-ignored", { settings: loaded.retired, message: "Kiroshi has no Codex adapter any more, so these settings do nothing. Remove them." });
 }
 
 const effectiveState =

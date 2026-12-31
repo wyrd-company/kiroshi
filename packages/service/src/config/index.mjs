@@ -9,6 +9,7 @@ export {
   parseYamlConfigFile,
   redactEffectiveConfig,
   redactUrlCredentials,
+  RETIRED_FLAGS,
   validateLayerObject,
 } from "./loader.mjs";
 export {

@@ -16,7 +16,7 @@ Read this section before you update the Controller. The steps are the same from 
 
 - **You sign in first.** When your team uses an identity provider, Kiroshi asks you to sign in before you see T3 Code. If you are signed in when the Controller updates, you stay signed in.
 - **Then you finish what your team requires.** A required plugin that needs something from you asks for it before you go on. Plugins that only reminded you before now ask here too, once they are updated for 0.7.0. To work without Kiroshi, choose **View → Restore Bundled Frontend** in Desktop.
-- **Nothing asks you to allow a plugin.** Every plugin that is on for you works, also one you never allowed. A permission you refused now applies while that plugin is on. Turn the plugin off if you do not want that. Your team's required plugins stay on.
+- **Nothing asks you to allow a plugin.** Every plugin that is on for you works, also one you never allowed. A plugin that is on can now also do what you once refused it. Turn it off if you do not want that. Your team's required plugins stay on.
 - **What you hid stays hidden.** Turn it on again from the menu in the thread details or in **Settings → Plugins**. The block of plugins below the icons in the sidebar is gone.
 
 ### What owners notice
@@ -36,10 +36,10 @@ Read this section before you update the Controller. The steps are the same from 
 **Service owners,** in this order:
 
 1. **Git Identity on a server that binds threads as they are created:** if you set `KIROSHI_GIT_IDENTITY_ALLOW_CREATE_TRIGGER` for an Agent, remove it and restart that Agent. Git Identity 0.3.0 cannot do this under Kiroshi 0.7.0. While the variable is set, new threads of people who chose **on-thread-created** get no identity until someone binds them by hand. Without it, a thread gets the identity of the person who opens it. Bind threads that nobody opens by hand.
-2. **The 0.6 Codex adapter:** if you used it, [remove it](#remove-the-06-codex-adapter). Kiroshi 0.7.0 does not start while its configuration still has an `mcp-adapter` section.
-3. [Back up the Controller](#back-up-before-you-update), then update it as an [npm installation](#upgrade-an-npm-installation), a [container](#upgrade-a-container-deployment) or in a [Dev Container](devcontainer.md#update-kiroshi).
-4. **Update the Agent on every server** soon after. Agents keep their approval and connections. For plugin tools and work without a person, the Agent also needs [access to the local T3 Code](agent-tools.md#on-the-server).
-5. **Update the plugins last.** A version made for 0.7.0 cannot run on an Agent of 0.6. The page of the update names each server that has to follow first, and the installed version keeps running until then.
+2. [Back up the Controller](#back-up-before-you-update), then update it as an [npm installation](#upgrade-an-npm-installation), a [container](#upgrade-a-container-deployment) or in a [Dev Container](devcontainer.md#update-kiroshi).
+3. **Update the Agent on every server** soon after. Agents keep their approval and connections. For plugin tools and work without a person, the Agent also needs [access to the local T3 Code](agent-tools.md#on-the-server).
+4. **Update the plugins last.** A version made for 0.7.0 cannot run on an Agent of 0.6. The page of the update names each server that has to follow first, and the installed version keeps running until then.
+5. **Tidy up the 0.6 Codex adapter** if you used it: [remove what is left of it](#remove-the-06-codex-adapter). Kiroshi 0.7.0 starts with its settings still there, ignores them and names them once in its log at each start.
 
 ### Remove the 0.6 Codex adapter
 

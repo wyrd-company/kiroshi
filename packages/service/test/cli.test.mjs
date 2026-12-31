@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -40,6 +40,29 @@ test("startup failures exit 3 before anything listens", () => {
   assert.match(missing.stderr, /No build has been installed/u);
   const noKey = cli("fingerprint", "--state", join(scratch, "none"));
   assert.equal(noKey.status, 3);
+});
+
+test("what 0.6 had for its Codex adapter is ignored and named once, and any other unknown setting is refused", async () => {
+  const config = join(scratch, "from-0-6.yml");
+  writeFileSync(config, `state: ${join(scratch, "from-0-6")}\nmcp-adapter:\n  controller: https://kiroshi.lan\n  adapter-id: one\n`);
+  const build = makeBuild(join(scratch, "build-from-0-6"), "from-0-6");
+  const child = spawn(process.execPath, [bin, "serve", "--config", config, "--build", build, "--origin", `http://127.0.0.1:${await freePort()}`, "--mcp-adapter-ttl", "1h"], { env: { ...env, KIROSHI_MCP_ADAPTER_KEYCHAIN: "/tmp/keychain" } });
+  let output = "";
+  await new Promise((done, failed) => {
+    child.stdout.on("data", (chunk) => (output += chunk).includes('"event":"ready"') && done());
+    child.on("exit", (code) => failed(new Error(`it ended with ${code}`)));
+  });
+  child.removeAllListeners("exit");
+  const ended = new Promise((done) => child.on("exit", done));
+  child.kill("SIGTERM");
+  assert.equal(await ended, 0);
+  const named = output.trim().split("\n").map((line) => JSON.parse(line)).filter(({ event }) => event === "retired-settings-ignored");
+  assert.deepEqual(named.map(({ settings }) => settings), [["KIROSHI_MCP_ADAPTER_KEYCHAIN", "--mcp-adapter-ttl", `mcp-adapter in ${config}`]]);
+
+  writeFileSync(config, "mcp-adapters: {}\n");
+  const refused = cli("serve", "--config", config);
+  assert.deepEqual([refused.status, /unknown configuration key "mcp-adapters"/u.test(refused.stderr)], [2, true]);
+  assert.equal(cli("serve", "--mcp-adapter-other", "x").status, 2);
 });
 
 test("serve logs the fingerprint and build, fingerprint and status read the same state, and SIGTERM stops cleanly", async () => {

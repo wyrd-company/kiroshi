@@ -29,6 +29,10 @@ import {
   resolveCommandExecutable,
 } from "./schema.mjs";
 
+/** The settings of the Codex adapter, which 0.7.0 removed. An installation updated from 0.6 can still have them, and starts without them. */
+const RETIRED_SECTION = "mcp-adapter";
+export const RETIRED_FLAGS = ["controller", "adapter-id", "keychain", "ttl", "wait-approval"].map((name) => `${RETIRED_SECTION}-${name}`);
+
 export const DEFAULT_SYSTEM_CONFIG_PATH = "/etc/kiroshi/config.yml";
 const CALLBACK_PATH = "/oauth/callback";
 const MIN_SESSION_TTL_MS = 1_000;
@@ -456,6 +460,7 @@ export function validateLayerObject(
   { sourceLabel, baseDir = process.cwd(), homeDir = homedir(), resolvePaths = true, allowStdin = false, schema = loadConfigurationSchema() } = {},
 ) {
   const issues = [];
+  let hasRetired = false;
   if (raw === null || raw === undefined) return { data: {}, issues };
   if (!isPlainObject(raw)) {
     issues.push({ path: "", source: sourceLabel, message: "configuration root must be a YAML mapping." });
@@ -468,6 +473,10 @@ export function validateLayerObject(
   function validateSection(rawObj, schemaProps, prefix, targetObj) {
     for (const [key, value] of Object.entries(rawObj)) {
       const fieldPath = prefix ? `${prefix}.${key}` : key;
+      if (fieldPath === RETIRED_SECTION) {
+        hasRetired = true;
+        continue;
+      }
       if (!Object.hasOwn(schemaProps, key)) {
         issues.push({ path: fieldPath, source: sourceLabel, message: `unknown configuration key ${JSON.stringify(key)}.` });
         continue;
@@ -664,7 +673,7 @@ export function validateLayerObject(
   }
 
   validateSection(raw, topProps, "", out);
-  return { data: out, issues };
+  return { data: out, issues, hasRetired };
 }
 
 /** Parses and strictly validates a YAML configuration file from disk. */
@@ -978,6 +987,10 @@ export function loadLayeredConfig({
   const issues = [];
   const loadedFiles = [];
   const layers = [];
+  const retired = [
+    ...Object.keys(env).filter((name) => name.startsWith("KIROSHI_MCP_ADAPTER_")),
+    ...RETIRED_FLAGS.filter((name) => cliOptions[name] !== undefined).map((name) => `--${name}`),
+  ];
 
   // 1. Determine config file path(s): explicit `--config` / `-c` / `KIROSHI_CONFIG` replaces discovery.
   const cliConfigRaw = explicitConfig !== undefined ? explicitConfig : cliOptions.config;
@@ -1001,6 +1014,7 @@ export function loadLayeredConfig({
         const parsed = parseYamlConfigFile(resolvedPath, { sourceLabel: fileLabel, homeDir, resolvePaths: true });
         loadedFiles.push({ kind: "explicit", path: resolvedPath, loaded: parsed.issues.length === 0 });
         issues.push(...parsed.issues);
+        if (parsed.hasRetired) retired.push(`${RETIRED_SECTION} in ${resolvedPath}`);
         layers.push({ kind: "file", label: fileLabel, data: parsed.data, fieldSources: null, baseDir: dirname(resolvedPath) });
       }
     }
@@ -1033,6 +1047,7 @@ export function loadLayeredConfig({
         const parsed = parseYamlConfigFile(candidate.path, { sourceLabel: label, homeDir, resolvePaths: true });
         loadedFiles.push({ kind: candidate.kind, path: candidate.path, loaded: parsed.issues.length === 0 });
         issues.push(...parsed.issues);
+        if (parsed.hasRetired) retired.push(`${RETIRED_SECTION} in ${candidate.path}`);
         layers.push({ kind: candidate.kind, label, data: parsed.data, fieldSources: null, baseDir: dirname(candidate.path) });
       }
     }
@@ -1290,6 +1305,7 @@ export function loadLayeredConfig({
     config: effective,
     provenance,
     files: loadedFiles,
+    retired,
     explicitFields,
     vaultMeta: {
       topServer: currentTopVaultServer,
