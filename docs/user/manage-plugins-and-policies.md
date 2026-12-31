@@ -20,12 +20,18 @@ To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.
 
 ## 1. Add a plugin
 
-1. On **Plugins**, choose **Add plugin**. The page lists the plugins published on npm and those of the [GitHub organizations you added](#list-the-plugins-of-a-github-organization), with who published each and which repository it was built from. A plugin that says **Nothing proves where its code comes from** could have been built from anything. Type in the search box to narrow the list, or type the exact name of a package that is not in it.
-2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
-3. Read **What it can do**: the operations the plugin declares, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it for validation and setup, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
+![The list of plugins with their icons or initials, publishers and what each plugin uses](assets/controller-add-list.png)
+
+1. On **Plugins**, choose **Add plugin**. Each entry shows the plugin's icon or first letter and what the plugin uses. Search by name, description or exact package name. The list includes npm and the [GitHub organizations you added](#list-the-plugins-of-a-github-organization).
+2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code. Read **What it uses** again here. This list comes from the package you are about to install.
+3. Under **Who uses it**, keep **Optional** to let people turn it on for themselves. **On by default** turns it on for everyone who has no personal choice. They can turn it off. **Required** keeps it on for everyone. [Check who is ready](#require-a-plugin-and-check-who-has-finished) on **People**.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
-5. Choose who uses it. **Optional** is selected to start with. People turn it on for themselves. **On by default** turns it on for everyone who has no personal choice. They can turn it off. **Required** keeps it on for everyone. You can [check who has finished setup](#require-a-plugin-and-check-who-has-finished) on the **People** tab.
-6. Choose **Add**. You accept what the package declares for everyone who uses the plugin. Nobody has to approve it again.
+5. Check the publisher, the source and **What its code can read**. A package marked **Nothing proves where its code comes from** could have been built from anything. A JavaScript backend can read everything the account running Kiroshi can read on the Controller's machine and each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do.
+6. If you trust the publisher, choose **Add** with the plugin's name. This accepts what it uses for everyone who uses it. Nobody has to approve it again.
+
+![The checked Issue Links package with Optional selected and its two declared uses](assets/controller-add-plugin.png)
+
+![An owner opens the list, reviews Issue Links and adds it with Optional selected](assets/controller-add-plugin.gif)
 
 When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
 
@@ -59,6 +65,8 @@ Kiroshi sends the token to `api.github.com` and `npm.pkg.github.com` and to no o
 To remove an organization, choose the cross beside its name. Its plugins leave the list, and the ones you installed keep working without updates. Kiroshi deletes the token that it kept. Delete the token on GitHub too when nothing else uses it.
 
 ### See whether a plugin works and change where it runs
+
+![Issue Links on Overview with the three choices under Who uses it and the list of what it uses](assets/controller-plugin.png)
 
 **Plugins** shows for each plugin how many people use it and whether it works. Choose a plugin to see each place it runs:
 
@@ -97,11 +105,13 @@ Kiroshi asks such a plugin what is left by itself, once it runs on a server and 
 
 ### Require a plugin and check who has finished
 
-1. Open the plugin on the Controller and choose **Required** under **Who uses it**.
-2. Save the choice. Everyone must [finish setup](use-plugins.md#when-the-setup-comes-before-everything-else) before working in Kiroshi. The plugin decides what it needs.
-3. Open **People** to see who has finished. Only the person sees their values and the plugin's messages.
+1. On **Plugins**, open the plugin. Under **Who uses it** on **Overview**, choose **Required** and **Save**. The same choices are on **People**.
+2. Open **People** to see who has **Finished** and who **Needs setup**. The plugin checks whether each person is ready. Anyone who needs setup [finishes it](use-plugins.md#when-the-setup-comes-before-everything-else) before using Kiroshi. Only that person sees their values and the plugin’s messages. The table refreshes while you keep it open.
+3. To lift the requirement, choose **On by default** or **Optional** and **Save**.
 
-To lift the requirement, choose **On by default** or **Optional** and save.
+![An owner adds Commit Identity as Required and opens People to check readiness](assets/controller-plugin-people.gif)
+
+![The People tab shows the saved choice and each person's setup status](assets/controller-plugin-people.png)
 
 ### Set a plugin's values for everyone
 
@@ -152,8 +162,12 @@ In T3 Code, choose **Review update** in the sidebar, in **Settings → Plugins**
 ![The start page saying that three updates are available, with a button for each](assets/controller-updates.png)
 
 1. On **Plugins**, choose **Update to** with the version beside the plugin.
-2. Read **What's new**, which the plugin's author wrote, and **What it can do**. It also names each server that the new version starts on. Updating accepts new uses for everyone who has the plugin on.
+2. Read **What's new**, which the plugin's author wrote, and **What it uses**. **New** marks each use the installed version did not declare. The page also names each server that the new version starts on. Updating accepts new uses for everyone who has the plugin on.
 3. Choose **Update to** with the version. Each place installs the new version, and calls that are running finish on the old one. There is no way back to the version before.
+
+![The update for Issue Links marks reading the thread as new before the owner installs it](assets/controller-update-plugin.png)
+
+![An owner reviews the changes in Issue Links and installs the update](assets/controller-update-plugin.gif)
 
 When the new version does not fit your setup, the page says so and nothing changes until you decide:
 
