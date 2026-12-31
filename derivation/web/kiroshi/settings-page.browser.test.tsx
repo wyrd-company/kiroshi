@@ -733,6 +733,29 @@ function useControllerRefusals() {
   };
 }
 
+it("names the switches of buttons in the message box and the cite window by their place", async () => {
+  await signIn();
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>';
+  const entry = (point: string, id: string, title: string) => ({ point, id, title, icon, mount() {} });
+  const register = (...more: object[]) => setKiroshiDefinitions([{ source: "issue-links", definition: {
+    pluginId: "issue-links", contractVersion: "1.4",
+    contributions: [entry("composer-button", "write", "Quick Prompts"), entry("cite-button", "cite", "Quick Prompts"), { point: "thread-details-widget", id: "linked", title: "Linked issue", mount() {} }, ...more],
+  } }] as never);
+  register();
+  await using screen = await openSettings("/settings/plugins/issue-links");
+  const names = () => {
+    const section = [...screen.container.querySelectorAll("section")].find((node) => node.querySelector("h2, h3")?.textContent === "Where it shows");
+    return [...(section?.querySelectorAll("[role=switch]") ?? [])].map((node) => node.getAttribute("aria-label")).sort();
+  };
+  await vi.waitFor(() => expect(names()).toEqual(["Cite window", "Linked issue", "Message box"]));
+  await screen.getByRole("switch", { name: "Message box" }).click();
+  await expect.element(screen.getByRole("switch", { name: "Message box" })).not.toBeChecked();
+  await expect.element(screen.getByRole("switch", { name: "Cite window" })).toBeChecked();
+  register(entry("composer-button", "history", "Earlier prompts"));
+  await vi.waitFor(() => expect(names()).toEqual(["Cite window", "Linked issue", "Message box: Earlier prompts", "Message box: Quick Prompts"]));
+  setKiroshiDefinitions([]);
+});
+
 it("shows account suggestions without storing them and saves them together only on request", async () => {
   await signInWithIdentity();
   await using screen = await openSettings(IDENTITY_PATH);

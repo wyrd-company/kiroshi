@@ -215,7 +215,7 @@ What your team publishes applies at once, without signing in again. When it conf
 
 Right-click the thread details card. Under **Plugins**, check or uncheck an item to show or hide it. You can bring it back from the same menu, even when the card shows no plugins. **Reset to default** restores all the items in this menu, including those that start hidden. It leaves your choices for other places alone.
 
-For other places, open **Settings → Plugins** and choose the plugin. Under **Where it shows**, switch each item on or off. The thread details switches make the same changes as the menu. A plugin needs to be on and loaded for its switches to appear.
+For other places, open **Settings → Plugins** and choose the plugin. Under **Where it shows**, switch each item on or off. **Message box** and **Cite window** are the plugin’s buttons in those places. The thread details switches make the same changes as the menu. A plugin needs to be on and loaded for its switches to appear.
 
 ![Where it shows on the Issue Links page with switches for Linked issue and Reviewer](assets/plugin-places.png)
 

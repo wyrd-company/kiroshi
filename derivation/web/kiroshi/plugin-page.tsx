@@ -10,7 +10,7 @@ import { SettingsRow, SettingsSection } from "../../components/settings/settings
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
-import { EXTENSION_POINTS, createSettingsSectionScope, type ContributionState, type RegisteredContribution, type UnavailableReason } from "../frontend-extensions/index.ts";
+import { EXTENSION_POINTS, createSettingsSectionScope, type ContributionState, type ExtensionPointId, type RegisteredContribution, type UnavailableReason } from "../frontend-extensions/index.ts";
 import type { LiveActivationState } from "./activation.ts";
 import { setContributionVisible, useContributionVisibility, useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
@@ -239,6 +239,15 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
   );
 }
 
+/** Two places whose buttons usually have the same title, which is their tooltip, so the place names the switch. */
+const BUTTON_PLACES: Partial<Record<ExtensionPointId, string>> = { "composer-button": "Message box", "cite-button": "Cite window" };
+
+function placeTitle(place: RegisteredContribution<ExtensionPointId>, places: readonly RegisteredContribution<ExtensionPointId>[]): string {
+  const name = BUTTON_PLACES[place.point];
+  if (!name) return place.title;
+  return places.filter(({ point }) => point === place.point).length > 1 ? `${name}: ${place.title}` : name;
+}
+
 function PluginPlaces({ pluginId }: { pluginId: string }) {
   const registry = useKiroshiRegistry();
   const visible = useContributionVisibility();
@@ -250,13 +259,10 @@ function PluginPlaces({ pluginId }: { pluginId: string }) {
   if (!places.length) return null;
   return (
     <SettingsSection title="Where it shows" description="On this computer only, like T3 Code’s own items.">
-      {places.map((place) => (
-        <SettingsRow
-          key={place.qualifiedId}
-          title={place.title}
-          control={<Switch aria-label={place.title} checked={visible(place)} onCheckedChange={(checked) => setContributionVisible(place, checked)} />}
-        />
-      ))}
+      {places.map((place) => {
+        const title = placeTitle(place, places);
+        return <SettingsRow key={place.qualifiedId} title={title} control={<Switch aria-label={title} checked={visible(place)} onCheckedChange={(checked) => setContributionVisible(place, checked)} />} />;
+      })}
     </SettingsSection>
   );
 }

@@ -355,7 +355,7 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 
 From `contractVersion` `1.4`, a `right-panel-tab` can supply a standalone SVG `icon` and ask for a `letter`, such as `"K"`. The icon appears in both surface lists and on the tab. If you omit it, Kiroshi uses the package icon or a puzzle piece. Choose a letter from A to Z. T3 Code keeps its letters, then the first surface in plugin order gets each remaining letter. A surface without a shortcut still opens by name.
 
-Kiroshi uses each contribution’s title for its switch under **Where it shows** in **Settings → Plugins**. Keep the ID stable so a person’s choice survives an update. With contract `1.4`, set `startsHidden: true` to show a place only after someone switches it on. Settings sections and message checks have no visibility switch.
+Kiroshi uses each contribution’s title for its switch under **Where it shows** in **Settings → Plugins**. The switches of a `composer-button` and a `cite-button` say **Message box** and **Cite window** instead, followed by the title when your plugin has several there. Keep the ID stable so a person’s choice survives an update. With contract `1.4`, set `startsHidden: true` to show a place only after someone switches it on. Settings sections and message checks have no visibility switch.
 
 Kiroshi ignores `sidebar-widget` in bundles through contract `1.3` and loads their other contributions. Remove it before moving to `1.4`.
 
