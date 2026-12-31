@@ -1,0 +1,35 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: An owner requires a plugin, has it on by default, or leaves it optional
+relationships:
+  related-to:
+    - plugin-settings
+    - plugin-host
+    - layered-configuration-engine
+description: >-
+  Until 0.6.0 an owner could turn a plugin on for everyone, and each person still had to approve it before it worked for them. This decision settles what an owner's choice means for the people who use the service.
+considered-options:
+  "1": >-
+    **The owner's choice decides:** An owner makes a plugin required, on by default or optional. The first two need no approval by anyone else.
+  "2": >-
+    **Each person approves:** An owner offers a plugin, and it starts for a person once they have approved what it may do.
+decision-outcome:
+  chosen-option: 1
+  justification: |-
+    The operator set the three choices:
+
+    - **Required:** the plugin is on for everyone, and nobody can turn it off. A person has to set it up when it needs that. The [two levels](two-levels-of-required-plugins.yml) say what happens until they have.
+    - **On by default:** the plugin is on for everyone, and a person can turn it off.
+    - **Optional:** the plugin is off until a person turns it on. Every plugin starts this way when an owner adds it.
+
+    The owner reviews and trusts the package for the whole service, so asking each person again adds a step and no protection. It follows from the rule that the [team owns](thread-and-team-own-things.yml) what is not about one thread.
+expected-outcomes:
+  positive:
+    - >-
+        A plugin that an owner turns on for the team works for everyone at once.
+    - >-
+        Turning an optional plugin on is one step, and says yes to what it does.
+  negative:
+    - >-
+        A person is no longer asked before a plugin that an owner turned on reads the threads they use it in.
+    - >-
+        The approval of permissions by each person, in the service and in T3 Code's settings, has to change with this.
