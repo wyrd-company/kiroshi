@@ -202,6 +202,7 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
             const { user, baseRevision } = authenticate(request);
             return [200, configuration.get(user, baseRevision)];
           }],
+          ["GET", /^controller\/team-settings\/(\d+)$/u, (request, [revision]) => [200, configuration.publication(authenticate(request).user, Number(revision))]],
           ["POST", /^configuration\/base$/u, async (request) => {
             const { user } = authenticate(request);
             const body = await readJson(request);

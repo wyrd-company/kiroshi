@@ -260,7 +260,8 @@ export function createPluginRoutes({
             confirmedStores,
           };
         });
-        return [200, { revision: model.revision, startupValidated: plugins.isStartupValidated(), plugins: installed, targetReach }];
+        const servers = user.owner ? model.agents.filter(({ state }) => state === "approved").map(({ agentId, name, tags }) => ({ agentId, name, tags })) : undefined;
+        return [200, { revision: model.revision, startupValidated: plugins.isStartupValidated(), plugins: installed, targetReach, servers }];
       },
     ],
     [

@@ -317,6 +317,14 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     },
 
     /** Returns the caller's configuration view, effective values, provenance, timing and conflicts. */
+    /** An owner can compare an earlier publication with the one before it in Activity. */
+    publication(user, revision) {
+      if (!user.owner) throw new ConfigurationRequestError(403, "denied", "Only an owner can inspect earlier team settings.", { reason: "not_owner" });
+      const index = store.baseHistory.findIndex((item) => item.revision === revision);
+      if (index < 0) throw new ConfigurationRequestError(404, "not_found", "No such team settings.");
+      return { before: store.baseHistory[index - 1] ?? emptyBaseRevision(), after: store.baseHistory[index] };
+    },
+
     get(user, sessionBaseRevision) {
       return getForSession(user, sessionBaseRevision);
     },

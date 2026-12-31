@@ -1329,10 +1329,10 @@
       "enum": ["controller", "server"]
     },
     "Places": {
-      "description": "API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed.",
+      "description": "API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed, including server groups by tag.",
       "oneOf": [
         { "const": "everywhere" },
-        { "type": "array", "uniqueItems": true, "items": { "oneOf": [{ "$ref": "#/$defs/ControllerSelector" }, { "$ref": "#/$defs/AgentSelector" }] } }
+        { "type": "array", "uniqueItems": true, "items": { "oneOf": [{ "$ref": "#/$defs/ControllerSelector" }, { "$ref": "#/$defs/AgentSelector" }, { "$ref": "#/$defs/TagSelector" }] } }
       ]
     },
     "PlaceOption": {

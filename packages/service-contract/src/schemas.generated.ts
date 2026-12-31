@@ -3340,7 +3340,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "Places": {
-      "description": "API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed.",
+      "description": "API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed, including server groups by tag.",
       "oneOf": [
         {
           "const": "everywhere"
@@ -3355,6 +3355,9 @@ export const API_SCHEMA: unknown = {
               },
               {
                 "$ref": "#/$defs/AgentSelector"
+              },
+              {
+                "$ref": "#/$defs/TagSelector"
               }
             ]
           }

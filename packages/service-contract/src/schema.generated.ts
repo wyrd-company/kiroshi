@@ -954,8 +954,8 @@ export interface PluginStageRequest {
 export const PLACE_KINDS = ["controller", "server"] as const;
 export type PlaceKind = (typeof PLACE_KINDS)[number];
 
-/** API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed. */
-export type Places = "everywhere" | readonly (ControllerSelector | AgentSelector)[];
+/** API 1.2. Where an owner runs a plugin: `everywhere` it can run, now and later, or the targets listed, including server groups by tag. */
+export type Places = "everywhere" | readonly (ControllerSelector | AgentSelector | TagSelector)[];
 
 /** API 1.2. Whether a plugin can run on one target, and what its code can reach there. */
 export type PlaceOption = {
