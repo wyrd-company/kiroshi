@@ -91,7 +91,7 @@ const CALL_RULES = ["signed", "personOnly", "controllerOnly"] as const;
 const MAX_CONNECTION_NAME_LENGTH = 64;
 
 /** Access that arrived with a later backend contract version than 1.0, and that version. */
-const ACCESS_CONTRACT_VERSIONS: Readonly<Record<AccessName, ApiVersion>> = { "config.read": "1.1", "shared.read": "1.2", "shared.write": "1.2" };
+const ACCESS_CONTRACT_VERSIONS: Readonly<Record<AccessName, ApiVersion>> = { "config.read": "1.1", "shared.read": "1.2", "shared.write": "1.2", "setup.changed": "1.6" };
 
 export interface FrontendEntryPoint {
   readonly module: string;
@@ -1279,6 +1279,10 @@ export function validateHostOperationRequest(
     return { ok: false, message: `\`${op}\` requires an \`owner\` (\`thread\`, \`team\` or \`person\`), a string \`key\` (1..128 chars)${op === "state.write" ? ", a `value` and at most an `expectedRevision`" : ""}, and nothing else.` };
   }
   switch (op) {
+    case "setup.changed": {
+      if (!acceptsVersion(backendContract, "1.6") || Object.keys(input).length > 0) return { ok: false, message: "`setup.changed` takes an empty object and needs backend contract 1.6." };
+      return { ok: true, operation: op, requiredAccess: op };
+    }
     case "config.read": {
       if (Object.keys(input).length > 0) return { ok: false, message: "`config.read` takes an empty object." };
       return { ok: true, operation: op, requiredAccess };

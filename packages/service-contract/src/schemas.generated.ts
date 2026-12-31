@@ -5148,7 +5148,7 @@ export const AGENT_SCHEMA: unknown = {
       "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
     },
     "HostOperationName": {
-      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2.",
+      "description": "A host operation Kiroshi defines. `config.read` arrived with protocol 1.1 and backend contract 1.1, and the `shared.*` operations with protocol 1.3 and backend contract 1.2. `setup.changed` requires protocol and backend contract 1.6.",
       "enum": [
         "config.read",
         "state.read",
@@ -5160,7 +5160,8 @@ export const AGENT_SCHEMA: unknown = {
         "thread.read",
         "thread.command",
         "connection.call",
-        "plugin.invoke"
+        "plugin.invoke",
+        "setup.changed"
       ]
     },
     "CallerKind": {

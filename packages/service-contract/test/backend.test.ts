@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { isAgentValue, isApiValue } from "../src/index.ts";
+import { isAgentValue, isApiValue, protocolDefinesHostOperation, validateHostOperationRequest } from "../src/index.ts";
 import type { CheckSetup, InvocationCaller, PluginManifest, PluginTools, PluginUse, SetupStatus, StateReadResult, StateWriteResult, ToolCall, ToolDispatch, ToolResult, ToolSettings } from "../src/index.ts";
 import { readSchemas } from "../tools/generate-contract.ts";
 
@@ -75,6 +75,13 @@ const checkSetup: CheckSetup = async ({ settings }) => {
 
 it("distinguishes missing settings, whole-form problems and an unavailable check", async () => {
   check("SetupChanged", { operation: "setup.changed", input: {} });
+  for (const version of ["1.5", "1.6"]) {
+    const allowed = version === "1.6";
+    assert.equal(isAgentValue("HostOperationName", "setup.changed", version), allowed);
+    assert.equal(protocolDefinesHostOperation(version, "setup.changed"), allowed);
+    assert.equal(validateHostOperationRequest("setup.changed", {}, version).ok, allowed);
+    assert.equal(validateHostOperationRequest("setup.changed", { userId: "other" }, version).ok, false);
+  }
   check("SetupChanged", { operation: "setup.changed", input: { userId: "other" } }, false);
   for (const settings of [{}, { name: "Ana" }]) check("SetupAnswer", await checkSetup({ settings, owner: {} }));
   check("SetupAnswer", "Choose a signing method");

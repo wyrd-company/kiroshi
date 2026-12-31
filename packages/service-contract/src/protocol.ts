@@ -12,6 +12,7 @@ export type Frame = { readonly from: "agent"; readonly message: AgentMessage } |
 /** Host operations that arrived with a later Agent protocol version than 1.0, and that version. */
 const HOST_OPERATION_VERSIONS: Readonly<Partial<Record<HostOperationName, ApiVersion>>> = {
   "config.read": "1.1",
+  "setup.changed": "1.6",
   "shared.list": "1.3",
   "shared.read": "1.3",
   "shared.write": "1.3",

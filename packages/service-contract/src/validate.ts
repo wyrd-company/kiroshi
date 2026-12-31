@@ -128,6 +128,7 @@ function valid(schema: unknown, value: unknown, base: string, version: string): 
   const rules = schema as Schema;
   if (rules.$ref !== undefined) {
     const target = resolve(rules.$ref as string, base, version);
+    if (target.base === AGENT_ID && rules.$ref === "#/$defs/HostOperationName" && value === "setup.changed" && !acceptsVersion(version, "1.6")) return false;
     if (!valid(target.schema, value, target.base, version)) return false;
   }
   if (rules.type !== undefined) {
