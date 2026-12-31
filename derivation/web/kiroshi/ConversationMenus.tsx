@@ -39,7 +39,12 @@ function entriesFor<P extends MenuPoint>(menu: RegisteredMenu<P>, scope: ScopeBy
   try {
     entries = menu.items.call(menu.contribution, { scope, host, signal })
       .filter((item) => !item.items || item.items.length)
-      .map((item) => item.items ? { ...item, items: item.items.map(action) } : action(item));
+      .map((item) => {
+        if (!item.items) return action(item);
+        // Only actions can be checked. A parent just opens its submenu.
+        const { checked: _checked, ...parent } = item;
+        return { ...parent, items: item.items.map(action) };
+      });
   } catch {
     host.reportError(`Could not load ${menu.title}.`);
   }
@@ -59,25 +64,6 @@ function useMenuHost() {
   };
 }
 
-// Desktop takes a 32px PNG, the same representation as the editor icons in its Open with menu.
-async function menuIcon(svg: string) {
-  const image = new Image();
-  image.src = "data:image/svg+xml," + encodeURIComponent(svg);
-  try {
-    await image.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 32;
-    const context = canvas.getContext("2d")!;
-    context.drawImage(image, 0, 0, 32, 32);
-    context.globalCompositeOperation = "source-in";
-    context.fillStyle = getComputedStyle(document.body).color;
-    context.fillRect(0, 0, 32, 32);
-    return canvas.toDataURL("image/png");
-  } catch {
-    return undefined;
-  }
-}
-
 export function useThreadMenu() {
   const menus = usePlaces("thread-menu");
   const host = useMenuHost();
@@ -95,19 +81,16 @@ export function useThreadMenu() {
     const opened = menus.map((item) => entriesFor(item, scope, host(item.pluginId)));
     const actions = new Map<string, MenuAction>();
     let next = 0;
-    async function native(item: Entry): Promise<ContextMenuItem> {
+    function native(item: Entry): ContextMenuItem {
       const id = "kiroshi:" + next++;
-      const iconImage = item.icon ? await menuIcon(item.icon) : undefined;
-      if (!item.items) actions.set(id, item);
-      return {
-        id, label: item.title,
-        ...(iconImage ? { iconImage } : {}),
-        ...(item.checked === undefined ? {} : { checked: item.checked }),
-        ...(item.items ? { children: await Promise.all(item.items.map(native)) } : {}),
-      };
+      // T3 Code's thread menu is text-only, both here and on Desktop.
+      const entry = { id, label: item.title };
+      if (item.items) return { ...entry, children: item.items.map(native) };
+      actions.set(id, item);
+      return item.checked === undefined ? entry : { ...entry, checked: item.checked };
     }
     async function choose(): Promise<T | null> {
-      const extra = await Promise.all(opened.flatMap(({ entries }) => entries.map(native)));
+      const extra = opened.flatMap(({ entries }) => entries.map(native));
       if (!extra.length) return menu.show(stock, position, source, options);
       extra[0]!.separatorBefore = true;
       const items: ContextMenuItem[] = [...stock];

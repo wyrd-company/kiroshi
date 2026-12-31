@@ -283,6 +283,33 @@ describe("a check's host", () => {
 });
 
 describe("a message the plugin keeps", () => {
+  it("holds a send beside a notice with two full-width rows", async () => {
+    const notice = {
+      pluginId: "example.notice", contractVersion: "1.4",
+      contributions: [{ point: "composer-above", id: "notice", title: "Notice",
+        mount({ element, host }) {
+          element.append(host.parts!.row({ label: "Team", value: "Storefront" }), host.parts!.row({ label: "Budget", value: "Shared" }));
+        } }],
+    } satisfies FrontendPluginDefinition;
+    await using _app = await open({ plugins: [notice] });
+    await send("Fix the settings page");
+    await expect.element(choice("Send and wait")).toBeVisible();
+    expect(texts()).toEqual([]);
+    expect(draftOf()?.prompt).toBe("Fix the settings page");
+    const budget = page.getByText("Shared", { exact: true });
+    await expect.element(budget).toBeVisible();
+    const banner = budget.element().closest('[data-slot="composer-banner"]')!;
+    const [first, second] = [...banner.querySelectorAll("[data-kiroshi-row]")].map((row) => row.getBoundingClientRect());
+    const style = getComputedStyle(banner);
+    const width = banner.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    expect(first!.width).toBeCloseTo(width, 0);
+    expect(second!.width).toBeCloseTo(width, 0);
+    expect(second!.top).toBeGreaterThanOrEqual(first!.bottom);
+    await choice("Send and wait").click();
+    await vi.waitFor(() => expect(texts()).toEqual(["Fix the settings page"]));
+    await expect.element(budget).toBeVisible();
+  });
+
   it("stays as it was until the person chooses, and then goes once, with the ID the check got", async () => {
     await using app = await open();
     await send("Fix the settings page");

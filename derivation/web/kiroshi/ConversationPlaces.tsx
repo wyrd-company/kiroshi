@@ -36,7 +36,7 @@ export function usePlaces<P extends ExtensionPointId>(point: P) {
 
 // A mount can start empty and change its mind, including inside a shadow root.
 // Keep measuring it while it takes no space in the row.
-function Inline({ children, bottom = false, strip = false }: { children: ReactNode; bottom?: boolean; strip?: boolean }) {
+function Place({ children, bottom = false, strip = false, block = false }: { children: ReactNode; bottom?: boolean; strip?: boolean; block?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [filled, setFilled] = useState(false);
   const [plainText, setPlainText] = useState<string | null>(null);
@@ -65,8 +65,9 @@ function Inline({ children, bottom = false, strip = false }: { children: ReactNo
       side={bottom ? "bottom" : "top"}
       render={<div ref={ref} data-kiroshi-filled={filled || undefined}
         className={cn(
-          "flex min-w-0 max-w-full items-center [overflow-wrap:anywhere] [&>div]:min-w-0",
-          plainText ? "max-w-[min(15rem,45vw)] [&>div]:truncate" : "[&>div]:flex",
+          "min-w-0 max-w-full [overflow-wrap:anywhere] [&>div]:min-w-0",
+          block ? "w-full" : "flex items-center",
+          !block && (plainText ? "max-w-[min(15rem,45vw)] [&>div]:truncate" : "[&>div]:flex"),
           !filled && "invisible absolute",
         )} />}
     >
@@ -81,12 +82,12 @@ export function MessageActions({ role, messageId, text, standalone }: MessageAct
   const scope = useMemo(() => chat && createMessageActionScope({ thread: chat.thread, message: { role, messageId, text } }), [chat, role, messageId, text]);
   if (!scope || !actions.length) return null;
   const items = actions.map((action) => (
-    <Inline key={action.qualifiedId}>
+    <Place key={action.qualifiedId}>
       <ContributionView<"message-action"> quiet contribution={action} scope={scope} />
-    </Inline>
+    </Place>
   ));
   return standalone
-    ? <div className="flex flex-wrap items-center gap-2 has-[[data-kiroshi-filled]]:mt-1.5 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100">{items}</div>
+    ? <div className="flex flex-wrap items-center gap-2 has-[[data-kiroshi-filled]]:mt-1.5 opacity-0 has-[[aria-describedby]]:opacity-100 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100">{items}</div>
     : items;
 }
 
@@ -110,9 +111,9 @@ export function HeaderActions() {
   return (
     <div ref={row} className="flex max-w-[20vw] items-center gap-1 overflow-x-auto [&>div]:shrink-0 [scrollbar-width:none] not-has-[[data-kiroshi-filled]]:absolute">
       {actions.map((action) => (
-        <Inline key={action.qualifiedId} bottom>
+        <Place key={action.qualifiedId} bottom>
           <ContributionView<"thread-header"> quiet contribution={action} scope={scope} />
-        </Inline>
+        </Place>
       ))}
     </div>
   );
@@ -126,7 +127,7 @@ export function AboveComposer() {
     <div className="pointer-events-auto relative mx-auto max-w-(--chat-content-max-width) text-sm">
       {views.map((view) => (
         <ComposerBanner.Root key={view.qualifiedId} detached className="mb-1 max-h-[25dvh] overflow-auto px-3 not-has-[[data-kiroshi-filled]]:absolute not-has-[[data-kiroshi-filled]]:invisible">
-          <Inline><ContributionView<"composer-above"> quiet contribution={view} scope={scope} /></Inline>
+          <Place block><ContributionView<"composer-above"> quiet contribution={view} scope={scope} /></Place>
         </ComposerBanner.Root>
       ))}
     </div>
@@ -140,9 +141,9 @@ export function BelowSide({ side }: { side: "left" | "right" }) {
   return (
     <div className={cn("flex max-w-full flex-wrap items-center gap-1 not-has-[[data-kiroshi-filled]]:absolute", side === "right" ? "ms-auto" : "me-auto")}>
       {views.map((view) => (
-        <Inline key={view.qualifiedId} strip>
+        <Place key={view.qualifiedId} strip>
           <ContributionView<"composer-below"> quiet contribution={view} scope={scope} />
-        </Inline>
+        </Place>
       ))}
     </div>
   );

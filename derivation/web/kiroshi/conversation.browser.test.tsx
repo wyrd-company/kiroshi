@@ -1,3 +1,4 @@
+import { EventId } from "@t3tools/contracts/baseSchemas";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -5,7 +6,7 @@ import "../../index.css";
 import "../../components/ChatView";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { persistClientSettingsPatch } from "../../hooks/useSettings";
-import { type FakeDriver } from "../../../test/fakeEnvironment";
+import { pushThreadEvent, threadWithHistory, type FakeDriver } from "../../../test/fakeEnvironment";
 import type { FrontendPluginDefinition } from "../frontend-extensions/index.ts";
 import { openTeamApp } from "../sidebar/app.fixture.ts";
 import { getKiroshiActivation } from "./activation.ts";
@@ -109,6 +110,39 @@ it("puts only applicable actions beside the stock buttons and removes empty moun
   expect(positions()).toEqual(empty);
 });
 
+it("keeps the streaming action visible over its tooltip and uses the growing answer", async () => {
+  const thread = threadWithHistory("shipping", 1);
+  const run = { ...thread.runs[0]!, status: "running" as const, completedAt: null };
+  const answer = thread.items[1]!;
+  if (answer.type !== "assistant_message") throw new Error("Expected an assistant message");
+  const first = { ...answer, status: "running" as const, completedAt: null, streaming: true, text: "Checking" };
+  await using _app = await openTeamApp({ plugins: [plugin], histories: {
+    shipping: { runs: [run], items: [thread.items[0]!, first] },
+  } });
+  await expect.element(page.getByText(first.text, { exact: true })).toBeVisible();
+  const latest = { ...first, text: "Checking the delivery date" };
+  pushThreadEvent({
+    id: EventId.make("answer-grew"), type: "turn-item.updated",
+    threadId: thread.id, occurredAt: latest.updatedAt, payload: latest,
+  });
+  await expect.element(page.getByText(latest.text, { exact: true })).toBeVisible();
+  const save = button("Save answer");
+  await expect.element(save).toBeVisible();
+  const row = save.element().closest("[data-kiroshi-filled]")!.parentElement!;
+  expect(row.querySelector('button[aria-label="Copy message"]')).toBeNull();
+  await commands.resetPointer();
+  await save.hover();
+  const tip = page.getByText("Save answer", { exact: true });
+  await expect.element(tip).toBeVisible();
+  await tip.hover();
+  await wait(300);
+  await expect.element(tip).toBeVisible();
+  expect(row.matches(":hover")).toBe(false);
+  expect(getComputedStyle(row).opacity).toBe("1");
+  await save.click();
+  expect(picked).toHaveBeenCalledWith("shipping", expect.objectContaining({ messageId: first.messageId, text: latest.text }));
+});
+
 async function cite() {
   await page.getByRole("region", { name: "Conversation" }).getByText("Answer 0 for shipping.").tripleClick();
   await button("Cite selection in composer").click();
@@ -155,13 +189,13 @@ const menus = {
       items({ scope, signal }) {
         if (scope.thread.threadId !== "address") return [];
         return [
-          { title: "Set budget", icon: budgetIcon, items: [{ title: "Small", checked: true, run() { picked(scope.thread, signal); } }] },
-          { title: "Use my Git identity", run() { picked(scope.thread, signal); } },
+          { title: "Set budget", checked: true, icon: budgetIcon, items: [{ title: "Small", checked: true, run() { picked(scope.thread, signal); } }] },
+          { title: "Use my Git identity", icon, run() { picked(scope.thread, signal); } },
         ];
       } },
     { point: "group-menu", id: "all", title: "Group budget",
       items({ scope, signal }) {
-        return [{ title: "Set budget for the group", icon: budgetIcon, items: [
+        return [{ title: "Set budget for the group", checked: true, icon: budgetIcon, items: [
           { title: "Small", checked: true, run() { picked(scope, signal); } },
           { title: "Large", checked: false, run() { picked(scope, signal); } },
         ] }];
@@ -173,12 +207,29 @@ const threadMenu = async () => page.getByText("Address form validation", { exact
 const groupMenu = () => button("Group actions for Shop");
 const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
 
+function threadLabels() {
+  const offset = (name: string) => {
+    const entry = item(name).element();
+    expect(entry.querySelector("img, svg:not([data-context-menu-chevron])")).toBeNull();
+    expect(entry.firstElementChild?.textContent).toBe(name);
+    return entry.firstElementChild!.getBoundingClientRect().left - entry.getBoundingClientRect().left;
+  };
+  const stock = offset("Copy link");
+  const action = offset("Use my Git identity");
+  const submenu = offset("Set budget");
+  expect(action).toBe(stock);
+  expect(submenu).toBe(stock);
+  return { stock, action, submenu };
+}
+
 it("uses the clicked thread, and captures the threads of a group on opening", async () => {
   await using _app = await openTeamApp({ plugins: [menus], threads, settings: { threadGroupsEnabled: true } });
   picked.mockClear();
   await threadMenu();
   await expect.element(item("Use my Git identity")).toBeVisible();
+  threadLabels();
   await item("Set budget").hover();
+  await expect.element(page.getByRole("menuitemradio", { name: "Small" })).toBeChecked();
   await page.getByRole("menuitemradio", { name: "Small" }).click();
   await vi.waitFor(() => expect(picked).toHaveBeenCalledWith(expect.objectContaining({ threadId: "address" }), expect.objectContaining({ aborted: true })));
   (groupMenu().element() as HTMLElement).focus();
@@ -296,6 +347,7 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES).each(shots)("pictures the conver
     if (width < 600) await button("Toggle main sidebar").first().click();
     await threadMenu();
     await expect.element(item("Copy link")).toBeVisible();
+    if (enabled) console.log("THREAD", JSON.stringify({ prefix, ...threadLabels() }));
     await snap("thread");
     await userEvent.keyboard("{Escape}");
     await groupMenu().click();

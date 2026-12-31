@@ -259,7 +259,7 @@ Declare `contractVersion: "1.4"` for the [conversation examples](fixtures/places
 
 Use the same picker for `composer-button` and `cite-button`. In a citation, `host.readComposerText()` reads the comment and `host.insertComposerText(text)` inserts before its selection. Neither call changes the quote or sends a message. Call `host.close()` to return to the comment.
 
-For `thread-menu` and `group-menu`, return entries synchronously from `items({ scope, host, signal })`. Each entry has a `title`, an optional SVG `icon`, an optional boolean `checked`, and either `run()` or one level of child actions in `items`. Return `[]` for no entry. Pass the captured thread or group members to your operation. The group includes loaded threads across shelves. Return a promise for asynchronous work so the signal remains live until it finishes.
+For `thread-menu` and `group-menu`, return entries synchronously from `items({ scope, host, signal })`. Each entry has a `title` and either `run()` or one level of child actions in `items`. Set `checked` only on actions with `run()`. Group menus show an optional SVG `icon`. Thread menus ignore it to keep the labels aligned with T3 Code’s entries. Return `[]` for no entry. Pass the captured thread or group members to your operation. The group includes loaded threads across shelves. Return a promise for asynchronous work so the signal remains live until it finishes.
 
 ## Checking a message before it is sent
 
