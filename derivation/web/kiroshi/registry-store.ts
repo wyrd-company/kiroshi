@@ -21,6 +21,8 @@ function sameRegistration(
 ): boolean {
   if (current.contribution !== previous.contribution || current.source !== previous.source ||
       current.title !== previous.title || current.order !== previous.order || current.icon !== previous.icon) return false;
+  if (current.point === "right-panel-tab" && previous.point === "right-panel-tab" &&
+      current.letter !== previous.letter) return false;
   if (current.point === "thread-field" && previous.point === "thread-field") {
     return current.observe === previous.observe && current.valueType === previous.valueType &&
       current.singular === previous.singular && current.plural === previous.plural &&
