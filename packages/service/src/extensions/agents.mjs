@@ -108,6 +108,9 @@ export class AgentApiError extends Error {
   }
 }
 
+/** How an Agent's worker host ends an invocation by itself. When a call is stopped, the Controller has answered it already. */
+const WORKER_ENDS = new Set(["backend_failed", "invalid_input", "invalid_reply", "timeout"]);
+
 /**
  * Creates the Controller's Agent manager and `/ws/agent` WebSocket handler.
  */
@@ -1757,14 +1760,10 @@ export function createAgents({
           }
           conn.invocations.delete(invocationId);
           router = endInvocation(router, invocationId);
-          // Worker failures are not plugin-authored errors. Never pass a remote exception through.
-          if (outcome.error?.code === "backend_failed") {
-            finishCaller({ outcome: "error", error: backendFailed(tool ? "The plugin failed while running the tool." : undefined), effects, progress: "ended" });
-            return;
-          }
-          // The Agent checked the arguments before it ran anything, and says what the caller can correct.
-          if (tool && outcome.error?.code === "invalid_input") {
-            finishCaller({ outcome: "error", error: outcome.error, effects, progress: "ended" });
+          // Kiroshi's own reason for the end, in the words of the Controller's worker host. A plugin cannot give one: its worker host has refused every error without the plugin's ID.
+          if (WORKER_ENDS.has(outcome.error?.code)) {
+            const failedTool = tool && outcome.error.code === "backend_failed";
+            finishCaller({ outcome: "error", error: failedTool ? backendFailed("The plugin failed while running the tool.") : outcome.error, effects, progress: "ended" });
             return;
           }
           const released = releaseOutcome({ callId, operation, target }, outcome, validateResult);

@@ -19,7 +19,7 @@ import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
 import { createToolServer } from "./tool-server.mjs";
-import { interruptedError, invalidInputError } from "../runtime/errors.mjs";
+import { backendFailed, interruptedError, invalidInputError } from "../runtime/errors.mjs";
 import { openAgentStore } from "./store.mjs";
 import { serviceVersion } from "../version.mjs";
 
@@ -717,7 +717,7 @@ export async function startAgent(
           if (stopReason !== null) sendTerminatedOnce(progress);
           else if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
             conn.completedInvocations.add(message.invocationId);
-            conn.sendFrame({ type: "result", invocationId: message.invocationId, outcome: { error: { code: "backend_failed", message: "The plugin backend failed." } } });
+            conn.sendFrame({ type: "result", invocationId: message.invocationId, outcome: { error: backendFailed() } });
           }
         } finally {
           conn.invocations.delete(message.invocationId);
@@ -749,7 +749,7 @@ export async function startAgent(
         return answer({ error: { code: "unavailable", reason, target: { kind: "server", environmentId: message.environmentId }, message: `The Agent refused the check (${refused}).` } });
       }
       const target = { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId };
-      const running = runCheck(workerHost, { invocationId, pluginId: plugin.pluginId, backend, target }).catch(() => ({ error: { code: "backend_failed", message: "The plugin backend failed." } }));
+      const running = runCheck(workerHost, { invocationId, pluginId: plugin.pluginId, backend, target }).catch(() => ({ error: backendFailed() }));
       // It stops with every other worker when the Agent is revoked, or loses its server or the connection.
       conn.invocations.set(invocationId, { finishedPromise: running, triggerStop: (reason) => workerHost.interrupt(invocationId, reason) });
       const outcome = await running;

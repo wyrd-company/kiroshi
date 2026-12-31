@@ -56,8 +56,8 @@ export async function world(t) {
       provider.setUser({ sub, name, email: `${name.toLowerCase()}@example.com` });
       return (await signIn(controller, provider)).done.body.session;
     },
-    async agent(controller, session, name) {
-      const enrolled = await enrollAndApproveAgent({ scratch, controller, ownerSession: session, serverUrl: SERVERS[name], connector: servers.connector, name: `server-${name}` });
+    async agent(controller, session, name, agentRuntimeOptions) {
+      const enrolled = await enrollAndApproveAgent({ scratch, controller, ownerSession: session, serverUrl: SERVERS[name], connector: servers.connector, name: `server-${name}`, agentRuntimeOptions });
       running.add(enrolled.agent);
       return enrolled;
     },

@@ -621,3 +621,45 @@ test("a backend that throws ends as backend_failed on the Controller and on a se
   const forged = [502, "invalid_reply", "The backend's reply does not match the operation's declaration."];
   assert.deepEqual(answers, { "controller invoke": failed, "controller resume": failed, "controller forged": forged, "server invoke": failed, "server resume": failed, "server forged": forged });
 });
+
+test("however a backend ends by itself, a caller reads the same on the Controller and on a server", async (t) => {
+  // Each side holds its workers to these limits. The Agent's shorter deadline runs out before the Controller's.
+  const workerLimits = { maxHostOperations: 1, maxRssBytes: 160 * 1024 * 1024, maxMessageBytes: 16 * 1024 };
+  const here = await world(t);
+  const controller = await here.start({ workerLimits });
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent } = await here.agent(controller, owner, "a", { workerLimits: { ...workerLimits, maxDeadlineMs: 1_000 } });
+  const code = `
+    const ask = [1, { operation: "config.read", input: {} }];
+    const ends = {
+      early: () => process.exit(3),
+      late: () => { for (;;); },
+      memory: () => { const all = []; for (;;) all.push(Buffer.alloc(8e6, 1)); },
+      promise: () => Promise.resolve([0, {}]),
+      shape: () => [0, "no object"],
+      asks: () => ask,
+    };
+    export const invoke = ({ input }) => ends[input.when]();
+    export const resume = () => ask;`;
+  assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { code }) }), "add-ends"))).status, 201);
+  await waitFor(() => agent.status().activePlugins.length === 1, { label: "the plugin on the Agent" });
+  assert.equal((await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+  const call = async (target, when, more = {}) => {
+    const { status, body } = await controller.v1("calls", { method: "POST", session: owner, body: { callId: `ends-${target.kind}-${when}`, operation: OPERATION, target, input: { when, ...more }, deadlineMs: target.kind === "controller" && when === "late" ? 1_000 : 20_000 } });
+    return [status, body.error];
+  };
+  const expected = {
+    early: [502, { code: "backend_failed", message: "The plugin backend failed during execution." }],
+    late: [504, { code: "timeout", message: "The invocation exceeded its deadline." }],
+    memory: [502, { code: "backend_failed", message: "The plugin backend exceeded its memory limit." }],
+    promise: [502, { code: "invalid_reply", message: "The backend's reply does not match the backend contract." }],
+    shape: [502, { code: "invalid_reply", message: "The backend's reply does not match the operation's declaration." }],
+    asks: [502, { code: "backend_failed", message: "The plugin backend exceeded the host operation limit for one invocation." }],
+    large: [400, { code: "invalid_input", message: "The invocation input exceeds the message byte limit.", reason: "malformed_request" }],
+  };
+  for (const [when, answer] of Object.entries(expected)) {
+    for (const target of [{ kind: "controller" }, { kind: "server", environmentId: "env-a" }]) {
+      assert.deepEqual(await call(target, when, when === "large" ? { text: "x".repeat(20_000) } : {}), answer, `${when} on the ${target.kind}`);
+    }
+  }
+});
