@@ -76,7 +76,7 @@ const policyUi = createPolicyUi({
 
 async function pageApi(path, options = {}) {
   const { session } = state;
-  const answer = await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.3" } });
+  const answer = await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.3", ...options.headers } });
   if (state.session !== session) return { ok: false };
   if (answer.status === 401) reloadConfiguration();
   return answer;

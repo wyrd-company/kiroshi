@@ -62,9 +62,9 @@ async function mountControllerPage(section = "personal", { pluginRequests = fals
     },
     location: { href: `http://127.0.0.1:1${pathname}`, pathname },
     WebSocket: FakeSocket,
-    fetch: (path, { method, body }) =>
+    fetch: (path, { method, body, headers }) =>
       pluginRequests || path.startsWith("/api/configuration") || path.startsWith("/api/auth")
-        ? new Promise((respond) => waiting.push({ path, method, body, respond }))
+        ? new Promise((respond) => waiting.push({ path, method, body, headers, respond }))
         : Promise.resolve({ status: 503, ok: false, json: async () => null }),
   });
   element("personal-layer-editor").hidden = true;
@@ -108,6 +108,7 @@ test("the visible People table refreshes while the owner keeps editing", async (
   });
   const take = (path) => waiting.find((request) => request.path === path);
   await answer(reads()[0], config);
+  assert.equal(take("/api/plugins").headers["Kiroshi-Api-Version"], "1.6", "the Controller page keeps the plugin API version");
   await answer(take("/api/plugins"), { plugins: [{ pluginId, packageName: "example-links", configuration: { title: "Link Titles" } }] });
   await answer(take("/api/v1/policies"), { policies: [], bindings: [] });
   await answer(take(path), roster(false));
