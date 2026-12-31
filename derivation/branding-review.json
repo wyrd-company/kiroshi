@@ -280,6 +280,14 @@
       "reason": "service"
     },
     {
+      "file": "apps/web/src/components/onboarding/DesktopSignInStep.tsx",
+      "text": "<T>Welcome to T3 Code</T>",
+      "reason": "service",
+      "releases": [
+        "v0.1.18"
+      ]
+    },
+    {
       "file": "apps/web/src/components/onboarding/FirstRunGate.tsx",
       "text": ": gt`T3 Code could not confirm this workspace.`}",
       "reason": "server"

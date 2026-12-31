@@ -597,16 +597,6 @@ export default {
       mode: "replace",
       text: `${plural}: part\`Kiroshi removed \${{ count: prompt.hiddenCharacters }}`,
     })),
-    {
-      id: "identity/welcome",
-      purpose: "identity",
-      reason: "The first-run sign-in page welcomes the user to the app.",
-      kind: "edit",
-      file: "apps/web/src/components/onboarding/DesktopSignInStep.tsx",
-      anchor: "<T>Welcome to T3 Code</T>",
-      mode: "replace",
-      text: "<T>Welcome to Kiroshi</T>",
-    },
 
     // Notices: the upstream license and an unofficial-build attribution, in the build and in the
     // app.
