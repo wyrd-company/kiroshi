@@ -1,22 +1,7 @@
-# Layered configuration live browser check
+# Checking configuration
 
-This check exercises the configuration sections under **Advanced** on the Controller's page (`/controller/advanced`), team base publication, ordered personal layering, provenance, a publish that applies at once, two-session isolation, invalid revision rollback, visible conflict details, optimistic revision conflicts, and the dispatch decision for an enabled plugin, using two isolated real Chromium sessions (`agent-browser`) against an isolated Kiroshi Controller and synthetic OIDC provider. No live plugins are installed or activated, and stock Desktop signed frontend serving is verified independently without sign-in.
+Install the service dependencies with `pnpm --dir packages/service install --frozen-lockfile`. Run these checks from the repository root.
 
-## Run
-
-Install the service dependencies first, then run the check with an output folder outside the Git worktree:
-
-```sh
-pnpm --dir packages/service install --frozen-lockfile
-node scripts/configuration-check/live-check.mjs --out /tmp/kiroshi-config-check
-```
-
-It writes `results.json`, `report.md`, and desktop (`1280x900`) plus mobile (`390x844`) screenshots under `screenshots/`. The script starts in a failed state and exits 0 only when every check passes and the final step completes.
-
-## Targeted remediation check
-
-To re-verify personal draft editor layer identity across reorders and removals without repeating unaffected checks:
-
-```sh
-node scripts/configuration-check/remediation-check.mjs --out /tmp/kiroshi-config-remediation
-```
+- `node --test --test-concurrency=2 scripts/configuration-check/layers.test.mjs` uses the edit and reset functions from T3 Code’s Settings → Plugins with a real Controller and plugin. The member has three personal layers, two of which set the same field. The check compares what Settings reads with what the plugin receives at each step.
+- `node --test --test-concurrency=2 packages/service/test/configuration.test.mjs` covers concurrent saves, isolation between accounts, provenance and recovery when a later team change conflicts with a personal setting.
+- `node scripts/controller-page-check/check.mjs --only places --out /tmp/kiroshi-places` uses Chromium to import a team settings file, check the source beside the setting and restore the previous values from Activity. The [browser check](../controller-page-check/README.md) captures the pages in both colour schemes at desktop and phone widths.

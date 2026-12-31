@@ -1,7 +1,10 @@
 // The pages about plugins: the installed ones, the list of published ones, adding one, and a page for each.
 // Every page reads what it shows from the Controller and draws it again when that changed.
 import { ask, box, choice, h, heading, icon, readable, tone } from "./dom.js";
-import { ADD, advanced, back, by, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
+import { ADD, back, by, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
+import { packageActions } from "./packages.js";
+import { sharedRules } from "./placement.js";
+import { teamMenu } from "./team-settings.js";
 import { createChecks } from "./plugin-checks.js";
 import { createPeople, USES, useChoices } from "./plugin-people.js";
 import { createSettings } from "./plugin-settings.js";
@@ -40,16 +43,29 @@ const usesPanel = (plugin) => h("section", { class: "panel plugin-uses" }, h("h2
  * Where a plugin runs: everywhere it can, or the places chosen. Answers the form's part and what is chosen,
  * and calls `changed` when that changes.
  */
-function placesChoice({ places, placeKinds, start, changed }) {
+function placesChoice({ places, placeKinds, start, changed, servers = [] }) {
   let everywhere = start === "everywhere";
   const available = places.filter(({ state }) => state === "available");
-  const chosen = new Set((everywhere ? available.map(({ target }) => target) : start).map(targetKey));
+  const initial = everywhere ? available.map(({ target }) => target) : start;
+  const chosen = new Set(initial.filter(({ kind }) => kind !== "tag").map(targetKey));
+  const groups = new Set(initial.filter(({ kind }) => kind === "tag").map(({ tag }) => tag));
+  const members = (tag) => servers.filter(({ tags }) => tags.includes(tag));
+  const inGroup = (target) => [...groups].some((tag) => members(tag).some(({ agentId }) => agentId === target.agentId));
+  const selected = ({ target }) => everywhere || chosen.has(targetKey(target)) || inGroup(target);
   const later = placeKinds.includes("server");
   const names = available.map(({ target }) => placeName(target));
   const reaches = [...(names.length > 0 ? [listed(names)] : []), ...(later ? [names.length > 0 ? "and servers you add later" : "Servers you add later"] : [])].join(", ");
+  const updateMembers = [];
   const nested = h(
     "div",
     { class: "nested" },
+    later && [...new Set([...groups, ...servers.flatMap(({ tags }) => tags)])].sort().map((tag) =>
+      choice("checkbox", { id: `group-${tag}`, checked: groups.has(tag), onchange({ currentTarget }) {
+        if (currentTarget.checked) groups.add(tag);
+        else groups.delete(tag);
+        for (const update of updateMembers) update();
+        changed();
+      } }, `Every server in “${tag}”`, listed(members(tag).map(({ name }) => name)) || "When a server joins this group")),
     places.map((place) => {
       const { target, byPolicy } = place;
       const key = targetKey(target);
@@ -64,7 +80,18 @@ function placesChoice({ places, placeKinds, start, changed }) {
           changed();
         },
       };
-      return choice("checkbox", attributes, placeName(target), why ?? (byPolicy ? "Your own choices under Advanced also run it here" : placeKind(target)));
+      const detail = h("span");
+      const item = choice("checkbox", attributes, placeName(target), detail);
+      const update = () => {
+        const input = item.querySelector("input");
+        const grouped = inGroup(target);
+        input.disabled = !!(why || byPolicy || grouped);
+        input.checked = !why && !!(byPolicy || chosen.has(key) || grouped);
+        detail.textContent = why ?? (byPolicy ? "A shared rule also runs it here" : grouped ? "Included in the group" : placeKind(target));
+      };
+      updateMembers.push(update);
+      update();
+      return item;
     }),
   );
   nested.hidden = everywhere;
@@ -83,9 +110,12 @@ function placesChoice({ places, placeKinds, start, changed }) {
       nested,
     ),
     /** The places as the Controller takes them. */
-    value: () => (everywhere ? "everywhere" : available.filter(({ target }) => chosen.has(targetKey(target))).map(({ target }) => (target.kind === "controller" ? { kind: "controller" } : { kind: "agent", agentId: target.agentId }))),
-    exposure: () => exposureOf(places, ({ target }) => everywhere || chosen.has(targetKey(target))),
-    none: () => (everywhere ? available.length === 0 && !later : !available.some(({ target, byPolicy }) => byPolicy || chosen.has(targetKey(target)))),
+    value: () => everywhere ? "everywhere" : [
+      ...[...groups].map((tag) => ({ kind: "tag", tag })),
+      ...available.filter(({ target }) => chosen.has(targetKey(target))).map(({ target }) => target.kind === "controller" ? { kind: "controller" } : { kind: "agent", agentId: target.agentId }),
+    ],
+    exposure: () => exposureOf(places, selected),
+    none: () => everywhere ? available.length === 0 && !later : groups.size === 0 && !available.some((place) => place.byPolicy || selected(place)),
   };
 }
 
@@ -111,6 +141,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     }
   }
 
+  const packages = packageActions({ request, installed: () => installed, navigate, refresh, usesPanel });
   const change = (body) => request("v1/changes", { method: "POST", body });
   const errorOf = (answer) => answer.body?.error ?? { reason: "unreachable" };
   const isOwner = () => configuration().user.owner;
@@ -210,7 +241,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const updates = owner ? plugins.filter(({ update }) => update) : [];
     fill(
       "Plugins",
-      h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, "Plugins"), !owner && h("p", {}, "Service owners manage the plugins here. Your own settings are in T3 Code, under Settings, Plugins.")), owner && plugins.length > 0 && add()),
+      h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, "Plugins"), !owner && h("p", {}, "Service owners manage the plugins here. Your own settings are in T3 Code, under Settings, Plugins.")), h("div", { class: "actions" }, owner && plugins.length > 0 && add(), teamMenu({ configuration, plugins, request, showToast }))),
       h(
         "div",
         { class: "stack" },
@@ -327,7 +358,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       h("div", { class: "toolbar" }, h("div", { class: "search" }, icon("search"), search), sources.element),
       status,
       results,
-      h("p", { class: "muted" }, "Writing your own plugin? ", h("a", { href: advanced("plugins") }, "Add it from a folder on the server"), "."),
+      h("div", {}, h("button", { type: "button", class: "btn-quiet", id: "package-add", onclick: () => packages.open() }, "Add from a folder or registry")),
     ];
     let drawn = false;
     return {
@@ -419,7 +450,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const button = h("button", { type: "submit", id: "add", class: "btn btn-primary" }, `Add ${nameOf(plugin)}`);
       // Beside the button, where the person who pressed it looks.
       const problem = h("div", {}, notice);
-      const places = placesChoice({ ...staged, start: chosen.places, changed: update });
+      const places = placesChoice({ ...staged, servers: installed.servers, start: chosen.places, changed: update });
       function update() {
         chosen.places = places.value();
         button.disabled = places.none();
@@ -565,7 +596,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const problem = h("div", {});
       const save = h("button", { type: "submit", class: "btn btn-primary" }, "Save");
       const cancel = h("button", { type: "button", class: "btn", onclick: () => close() }, "Cancel");
-      const places = placesChoice({ ...plugin, start: placesOf(pluginId), changed: update });
+      const places = placesChoice({ ...plugin, servers: installed.servers, start: placesOf(pluginId), changed: update });
       function update() {
         const more = places.exposure();
         code.replaceChildren(
@@ -636,8 +667,11 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         "section",
         { class: "panel" },
         h("h2", {}, "Where it runs"),
+        placesOf(pluginId) === "everywhere" ? h("p", { class: "muted" }, "Everywhere it can run") :
+          placesOf(pluginId).filter(({ kind }) => kind === "tag").map(({ tag }) => h("p", { class: "muted" }, `Every server in “${tag}”`)),
         shownPlaces.length > 0 ? h("ul", { class: "plain places" }, shownPlaces.map(row)) : h("p", {}, "It runs nowhere."),
         h("button", { type: "button", id: "change-places", class: "btn", onclick: () => edit(plugin) }, "Change where it runs"),
+        sharedRules(pluginId, installed, request, refresh),
       );
     }
 
@@ -649,7 +683,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       return [
         added === plugin.use && !busy && box("success", `${nameOf(plugin)} is added`, next, added === "required" && plugin.setup?.ready === false && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Check who is ready")),
         updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, "The places below use it now. A server that is offline gets it when it is back."),
-        plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version${plugin.update ? "" : " under Advanced"}.`),
+        plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version from Versions.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
         where(plugin),
         view.form,
@@ -663,7 +697,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     const source = sourceOf({ kind, organization, registryUrl });
     if (source === "npm") return null;
     if (source) return h("p", { class: "muted" }, `Kiroshi looks for newer versions while ${organization} is among the organizations under `, h("a", { href: ADD }, "Add a plugin"), ".");
-    return h("p", { class: "muted" }, "Kiroshi looks for newer versions on npm and in the organizations you added. You install one of this plugin ", h("a", { href: advanced("plugins") }, "under Advanced"), ".");
+    return null;
   }
 
   function versionsPage(pluginId) {
@@ -683,7 +717,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
             return undefined;
           }
           const { reason, names, message } = errorOf(answer);
-          if (reason === "plugin_in_policy") return [`Your own choices under Advanced also run it: ${listed(names)}. `, h("a", { href: advanced("policies") }, "Take it out there first"), "."];
+          if (reason === "plugin_in_policy") return [`Shared rules include this plugin: ${listed(names)}. `, h("a", { href: pluginAddress(pluginId) }, "Take it out under Where it runs first"), "."];
           if (reason === "incompatible_upgrade") return `${listed(names.map((id) => nameOf(installed.plugins.find((other) => other.pluginId === id) ?? { pluginId: id })))} ${names.length === 1 ? "needs" : "need"} it. Remove that first.`;
           return reason === "unreachable" ? "Kiroshi does not answer. Nothing was removed." : message;
         },
@@ -705,11 +739,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
             h(
               "tbody",
               {},
-              plugin.update && h("tr", {}, h("td", {}, plugin.update.version), h("td", {}, "Newest"), h("td", {}, h("a", { class: "btn", href: updateAddress(pluginId) }, "Review update"))),
+              plugin.update && !plugin.newerVersions?.includes(plugin.update.version) && h("tr", {}, h("td", {}, plugin.update.version), h("td", {}, "Newest"), h("td", {}, h("a", { class: "btn", href: updateAddress(pluginId) }, "Review update"))),
+              (plugin.newerVersions ?? []).map((version) =>
+                h("tr", {}, h("td", {}, version), h("td", {}, "On the Controller"), h("td", {}, h("button", { type: "button", class: "btn", onclick: () => packages.kept(plugin, version) }, `Use ${version}`)))),
               h("tr", {}, h("td", {}, plugin.version), h("td", {}, tone("success", "Installed")), h("td", {})),
             ),
           ),
           whereNewer(plugin.source),
+          h("button", { type: "button", class: "btn-quiet", id: "package-version-add", onclick: () => packages.open(plugin) }, "Install from a folder or registry"),
         ),
         h(
           "section",

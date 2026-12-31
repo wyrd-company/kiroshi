@@ -3,7 +3,7 @@
 import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
-import { ADD, advanced, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
+import { ADD, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
 import { useLines, lacks, listed, nameOf, organizationOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
 
 /**
@@ -99,7 +99,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     });
     const policies = [...new Set(blocked.flatMap(({ policies: kept }) => kept))];
     const leave = policies.length > 0
-      ? ["Your own choices under Advanced also run it there: ", listed(policies), ". ", h("a", { href: advanced("policies") }, "Change them first"), ", then come back here."]
+      ? ["These shared rules also run it there: ", listed(policies), ". ", h("a", { href: pluginAddress(pluginId) }, "Change them first"), ", then come back here."]
       : [`Stop using ${name} on ${names}. ${remains ? "It keeps working everywhere else." : "It then runs nowhere until you choose another place."}${narrowed ? " It does not start by itself on servers you add later: you choose them on its page." : ""}`];
     return box("warning", `${version} cannot run on ${names}`, [
       ...(blocked.length > 1 ? blocked.map((place) => h("p", {}, `${placeName(place.target)}: ${why(place)}.`)) : [h("p", {}, `${why(blocked[0])}.`)]),

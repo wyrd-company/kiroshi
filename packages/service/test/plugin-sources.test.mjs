@@ -351,7 +351,7 @@ test("an installed plugin takes no version from another source, whichever reques
     const requests = {
       update: (staged) => update(controller(), owner, updateFor(staged, `update-${what.length}`)),
       add: (staged) => add(controller(), owner, requestFor(staged, `add-${what.length}`)),
-      // What **Advanced** sends.
+      // What adding from a registry sends.
       trust: ({ stagedId, places }) => send("plugins/trust", { method: "POST", body: { stagedId, confirm: places.map(({ exposure }) => exposure) } }),
     };
     for (const [way, send] of Object.entries(requests)) {
@@ -379,7 +379,7 @@ test("an installed plugin takes no version from another source, whichever reques
   assert.equal((await add(controller(), owner, requestFor(await stage(controller(), owner, brought["`@acme-robotics/kiroshi-links` from npm"]), "add-npm"))).status, 201);
   assert.deepEqual(await pinned(), ["2.0.0", "public-registry"]);
 
-  // Under **Advanced** an owner names npm by its address, and it is the same place.
+  // An owner names npm by its address, and it is the same place.
   publishOnNpm("2.1.0");
   const { stagedId, places } = await stage(controller(), owner, { kind: "public-registry", registryUrl: "https://registry.npmjs.org/", packageName: NAME, version: "2.1.0" });
   assert.equal((await send("plugins/trust", { method: "POST", body: { stagedId, confirm: places.map(({ exposure }) => exposure) } })).status, 201);

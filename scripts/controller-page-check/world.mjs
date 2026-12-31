@@ -247,6 +247,11 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       addMachine,
       pair,
       stop,
+      folder: (id) => join(scratch, `${id}-${PLUGINS.find((item) => item.id === id).version}`),
+      async sharedRule(id) {
+        await applyOwnerChange(controller, sessions.ana, { kind: "policy.put", policy: "editors", plugins: [id] });
+        await applyOwnerChange(controller, sessions.ana, { kind: "binding.create", policy: "editors", selector: { kind: "controller" } });
+      },
       /** Adds a published plugin everywhere, on for everyone. */
       async install(id) {
         const { name, version } = PLUGINS.find((plugin) => plugin.id === id);
@@ -285,7 +290,7 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       /** A fresh Agent asks to join and waits for the owner to compare its fingerprint. */
       async requestServer(name) {
         const config = resolveAgentConfiguration({ state: join(scratch, name), "agent-controller": controller.origin, "agent-server": SERVERS[name] }, {});
-        const agent = await startAgent(config, { connector: fake.connector, backoffBaseMs: 50, backoffMaxMs: 250 });
+        const agent = await startAgent(config, { connector: fake.connector, backoffBaseMs: 50, backoffMaxMs: 250, rejectedRetryMs: 500 });
         t.after(() => agent.stop());
         return waitFor(() => agent.enrollment(), { label: `${name} asks to join` });
       },

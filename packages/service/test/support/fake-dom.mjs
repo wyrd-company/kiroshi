@@ -35,6 +35,12 @@ export class FakeElement {
   remove() {
     if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
   }
+  contains(element) {
+    return [...this.all()].includes(element);
+  }
+  querySelector(tag) {
+    return [...this.all()].find((element) => element.tagName === tag);
+  }
   querySelectorAll() {
     return [];
   }

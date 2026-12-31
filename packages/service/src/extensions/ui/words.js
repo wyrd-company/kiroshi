@@ -1,5 +1,4 @@
-// What the plugin pages say, in the words of the people who read them. A policy, a binding, a pin, a layer
-// and a revision are words for **Advanced**.
+// What the plugin pages say, in the words of the people who read them.
 const NPM = "https://registry.npmjs.org";
 const LIST = new Intl.ListFormat("en-GB");
 const NUMBER = new Intl.NumberFormat("en");

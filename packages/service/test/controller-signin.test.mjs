@@ -156,7 +156,8 @@ test("after signing out, and when a session ends in an open page, the page waits
   await idle(tab.page);
   assert.equal(tab.page.goesTo, null);
   assert.equal(tab.element("signin-error").textContent, "Your session ended. Sign in again.");
-  assert.equal(tab.element("workspace-view").hidden, true);
+  assert.equal(tab.element("plugins-view").hidden, true);
+  assert.equal(tab.element("management-view").hidden, true);
 });
 
 test("a tab that did not start the sign-in changes nothing and offers to start again", async () => {

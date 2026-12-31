@@ -14,12 +14,9 @@
 //    with ZERO spurious `cancel(access_revoked)`.
 // 8. Personal enablement and pairing membership changes immediately emit `availability` WS events
 //    without unrelated placement mutations.
-// 9. Controller UI `policy-ui.js`: unaffected connected Agent is NOT falsely marked stale on an
-//    unrelated global revision bump (while disconnected Agent IS marked stale).
-// 10. Controller UI `policy-ui.js`: combined-mode owner-only `reach.confirm` action shows
-//     additional stores and activates the held JS backend while members cannot submit it.
-// 11. P3: `#exposure-confirm-box` sits outside hidden tab panels so tag/binding confirmation is
-//     immediately visible and focusable from any tab.
+// 9. Servers distinguishes disconnected reports even after an unrelated revision bump.
+// 10. An owner can confirm the additional reach on a combined Controller. Members cannot.
+// 11. An approval reviews the access of a waiting Agent again when the assignment changes.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -34,7 +31,9 @@ import WebSocket, { WebSocketServer } from "ws";
 import { createPairingPolicy } from "../src/extensions/pairing-policy.mjs";
 import { createLibraryConnector } from "../src/extensions/pairings.mjs";
 import { createPluginManager } from "../src/plugins/manager.mjs";
-import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
+import { openWindow } from "./support/pages.mjs";
+import { createManagementPages } from "../src/extensions/ui/management-pages.js";
+import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
 import { freePort, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import {
@@ -960,82 +959,7 @@ test("Finding 5: bound plugin upgrades report exact target/reach exposure, requi
 // ============================================================================
 // Findings 9, 10, & P3: Controller UI staleness, combined-mode reach.confirm, and visible confirm prompt
 // ============================================================================
-function createFakeDom() {
-  const byId = new Map();
-  class FakeEl {
-    constructor(tag, id = null) {
-      this.tagName = tag.toUpperCase();
-      this.id = id;
-      this.hidden = false;
-      this.disabled = false;
-      this.checked = false;
-      this.value = "";
-      this.textContent = "";
-      this.className = "";
-      this.dataset = {};
-      this.attributes = {};
-      this.children = [];
-      this.listeners = new Map();
-      this.focused = false;
-      if (id) byId.set(id, this);
-    }
-    setAttribute(k, v) {
-      this.attributes[k] = String(v);
-    }
-    append(...nodes) {
-      this.children.push(...nodes);
-    }
-    replaceChildren(...nodes) {
-      this.children = [...nodes];
-    }
-    addEventListener(type, fn) {
-      const list = this.listeners.get(type) ?? [];
-      list.push(fn);
-      this.listeners.set(type, list);
-    }
-    async click() {
-      for (const fn of this.listeners.get("click") ?? []) {
-        await fn({ preventDefault() {} });
-      }
-    }
-    focus() {
-      this.focused = true;
-    }
-    allText() {
-      return [this.textContent, ...this.children.map((c) => (typeof c === "string" ? c : c.allText()))].filter(Boolean).join(" | ");
-    }
-    findAll(pred) {
-      const out = [];
-      const walk = (node) => {
-        if (pred(node)) out.push(node);
-        for (const child of node.children ?? []) {
-          if (child && typeof child === "object") walk(child);
-        }
-      };
-      walk(this);
-      return out;
-    }
-  }
-  const ensure = (id) => byId.get(id) ?? new FakeEl("div", id);
-  const prevDoc = globalThis.document;
-  globalThis.document = {
-    createElement: (tag) => new FakeEl(tag),
-  };
-  return {
-    $: ensure,
-    restore() {
-      globalThis.document = prevDoc;
-    },
-  };
-}
-
-test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated global revision, combined-mode UI offers owner-only reach.confirm, and exposure prompt sits outside hidden tabs", async () => {
-  // P3 structural check on index.html: #exposure-confirm-box appears before .tabs-shell (outside any tabpanel).
-  const html = readFileSync(new URL("../src/extensions/ui/index.html", import.meta.url), "utf8");
-  const confirmIdx = html.indexOf('id="exposure-confirm-box"');
-  const tabsIdx = html.indexOf('class="tabs-shell"');
-  assert.ok(confirmIdx > 0 && tabsIdx > confirmIdx, "exposure-confirm-box must be outside .tabs-shell / hidden tabpanels");
-
+test("Servers distinguishes disconnected reports and only an owner can confirm additional access", async (t) => {
   const scratch = makeTempDir("kiroshi-rem-ui-");
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -1052,7 +976,7 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
   let combinedController = await startController({ scratch, provider, connector: fakeServers.connector });
   let agentA;
   let agentB;
-  const dom = createFakeDom();
+  const previous = globalThis.document;
   try {
     const ownerSession = await signInSession(controller, provider, OWNER_USER);
     ({ agent: agentA } = await enrollAndApproveAgent({ scratch, controller, ownerSession, serverUrl: serverA, connector: fakeServers.connector, name: "Agent A" }));
@@ -1066,33 +990,22 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     const tagRes = await applyOwnerChange(controller, ownerSession, { kind: "agent.tags", agentId: agentAId, tags: ["gpu"] });
     assert.equal(tagRes.status, 200);
 
-    const uiA = createPolicyUi({
-      $: dom.$,
-      api: (path, opts = {}) =>
-        controller
-          .api(path, { ...opts, session: ownerSession })
-          .then((r) => ({ ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body })),
-      showToast: () => {},
-      getUser: () => ({ userId: "owner-1", owner: true }),
+    const page = new FakeElement("main");
+    globalThis.document = fakeDocument(() => null);
+    globalThis.location = { origin: controller.origin };
+    const ui = createManagementPages({
+      page, configuration: () => ({ user: { owner: true } }), showWaiting() {}, showToast() {},
+      api: (path, options) => controller.api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.6" }, session: ownerSession }).then(({ status, body }) => ({ ok: status === 200, body })),
     });
-    await uiA.loadAll();
-
-    const rows = dom.$("agents-tbody").children;
-    const rowB = rows.find((r) => r.dataset.agentId === agentBId);
-    assert.ok(rowB, "Expected Agent B row");
-    const rowBText = rowB.allText();
-    assert.ok(rowBText.includes("Confirmed · rev"), `Unaffected connected Agent B must not be marked stale: ${rowBText}`);
-    assert.ok(!rowBText.includes("Stale report"), `Unexpected stale badge on unaffected connected Agent B: ${rowBText}`);
-
-    // Now disconnect Agent B -> MUST be marked stale!
+    const row = () => [...page.all()].find((item) => item.tagName === "li" && item.textContent.includes(agentBId));
+    await ui.open("/controller/servers");
+    assert.match(row().textContent, /Last confirmed/u);
     await agentB.stop();
-    await waitFor(async () => {
-      const a = await controller.v1("agents", { session: ownerSession });
-      return a.body.agents.find((x) => x.agentId === agentBId)?.connected === false;
-    });
-    await uiA.loadAll();
-    const rowBAfter = dom.$("agents-tbody").children.find((r) => r.dataset.agentId === agentBId);
-    assert.ok(rowBAfter.allText().includes("Stale report"), `Disconnected Agent B must be marked stale: ${rowBAfter.allText()}`);
+    await waitFor(async () => !(await controller.v1("agents", { session: ownerSession })).body.agents.find((x) => x.agentId === agentBId).connected);
+    await ui.refresh();
+    assert.match(row().textContent, /Before disconnecting/u);
+    delete globalThis.location;
+    globalThis.document = previous;
 
     // Part 2 (Finding 10): Combined-mode owner UI confirms reach for held JS backend; member cannot.
     const combOwnerSession = await signInSession(combinedController, provider, OWNER_USER);
@@ -1111,20 +1024,9 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     const beforeAssign = await combinedController.v1("assignment", { session: combOwnerSession });
     assert.equal(beforeAssign.body.targets.find((t) => t.target.kind === "controller").plugins[0].reason, "exposure_unconfirmed");
 
-    // Member UI sees additional stores notice but NO confirm-reach button, and API rejects member reach.confirm!
-    const memberUi = createPolicyUi({
-      $: dom.$,
-      api: (path, opts = {}) =>
-        combinedController
-          .api(path, { ...opts, session: combAliceSession })
-          .then((r) => ({ ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body })),
-      showToast: () => {},
-      getUser: () => ({ userId: "alice-1", owner: false }),
-    });
-    await memberUi.loadAll();
-    const memberAssignRow = dom.$("assignment-tbody").children.find((r) => r.dataset.targetKey === "controller");
-    assert.ok(memberAssignRow.allText().includes("agent"), `Expected additional store shown to member: ${memberAssignRow.allText()}`);
-    assert.equal(memberAssignRow.findAll((el) => el.dataset?.action === "confirm-reach").length, 0, "Member UI must not offer confirm-reach button");
+    const member = await openWindow(t, combinedController, combAliceSession);
+    await member.go("/controller/plugins/rem.comb");
+    assert.equal(member.byId("allow-controller"), null);
     const memberDenied = await combinedController.v1("changes", {
       method: "POST",
       session: combAliceSession,
@@ -1133,22 +1035,11 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     assert.equal(memberDenied.status, 403);
     assert.equal(memberDenied.body.error.reason, "not_owner");
 
-    // Owner UI sees additional stores AND the Confirm reach button; clicking it activates the held JS backend!
-    const ownerUi = createPolicyUi({
-      $: dom.$,
-      api: (path, opts = {}) =>
-        combinedController
-          .api(path, { ...opts, session: combOwnerSession })
-          .then((r) => ({ ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body })),
-      showToast: () => {},
-      getUser: () => ({ userId: "owner-1", owner: true }),
-    });
-    await ownerUi.loadAll();
-    const ownerAssignRow = dom.$("assignment-tbody").children.find((r) => r.dataset.targetKey === "controller");
-    assert.ok(ownerAssignRow.allText().includes("agent"), `Expected additional store shown to owner: ${ownerAssignRow.allText()}`);
-    const confirmBtn = ownerAssignRow.findAll((el) => el.dataset?.action === "confirm-reach")[0];
-    assert.ok(confirmBtn, "Owner UI must render confirm-reach action button for held combined-mode target");
-    await confirmBtn.click();
+    const owner = await openWindow(t, combinedController, combOwnerSession);
+    await owner.go("/controller/plugins/rem.comb");
+    owner.byId("allow-controller").press();
+    await owner.says("T3 Code sign-ins");
+    owner.press("Run it on Kiroshi Controller");
 
     await waitFor(
       async () => {
@@ -1189,7 +1080,7 @@ test("Findings 9, 10, & P3: unaffected connected Agent is not stale on unrelated
     assert.equal(approved.body.outcome, "applied");
     await waitFor(() => combinedController.localAgent().status().reconciled, { label: "approved from the Servers page" });
   } finally {
-    dom.restore();
+    globalThis.document = previous;
     await agentA?.stop();
     await agentB?.stop();
     await controller.stop();

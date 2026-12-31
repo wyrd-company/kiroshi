@@ -98,9 +98,9 @@ test("a server that cannot run the new version is named with what to do, and the
   await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "macs", plugins: [PLUGIN] });
   await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "macs", selector: { kind: "agent", agentId: agents.b.agentId } });
   await window.go(UPDATE);
-  await window.says("1.1.0 cannot run on server-b", `The plugin does not run on ${platforms.other}.`, "Your own choices under Advanced also run it there: macs.", "Keep 1.0.0");
+  await window.says("1.1.0 cannot run on server-b", `The plugin does not run on ${platforms.other}.`, "These shared rules also run it there: macs.", "Keep 1.0.0");
   assert.equal(window.byId("update"), null);
-  assert.equal(window.find("a", "Change them first").attributes.href, "/controller/advanced/policies");
+  assert.equal(window.find("a", "Change them first").attributes.href, `/controller/plugins/${PLUGIN}`);
   await applyOwnerChange(controller, owner, { kind: "binding.remove", id: `macs:agent:${agents.b.agentId}` });
 
   await window.go(UPDATE);
@@ -166,7 +166,7 @@ test("a server that an owner's own policy names is kept until that policy change
   const window = await openWindow(t, controller, owner);
   await released(setup, window, writePlugin(here.scratch, "2.0.0", { manifest: { configuration, places: ["controller"] } }));
   await window.follow("Update ");
-  await window.says("2.0.0 cannot run on server-a", "Your own choices under Advanced also run it there: links.");
+  await window.says("2.0.0 cannot run on server-a", "These shared rules also run it there: links.");
   assert.equal(window.byId("update"), null);
 
   // The request says no more than the page does.

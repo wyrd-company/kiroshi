@@ -86,10 +86,9 @@ export function KiroshiPluginBreadcrumb({ pathname, children }: { pathname: stri
   );
 }
 
-function AccountCard({ activation, settings }: { activation: LiveActivationState; settings: PluginSettingsState }) {
+function AccountCard({ activation }: { activation: LiveActivationState }) {
   const kiroshi = getKiroshiActivation();
   const { user } = activation;
-  const layers = settings.configuration?.personal.layers.length ?? 0;
   return (
     <SettingsSection title="Account" data-kiroshi-account-panel={activation.status}>
       <SettingsRow
@@ -101,17 +100,6 @@ function AccountCard({ activation, settings }: { activation: LiveActivationState
           </Button>
         }
       />
-      {layers > 1 ? (
-        <SettingsRow
-          title="My layers"
-          description={`You keep ${layers} of them. Add, order and edit them on Kiroshi's own page.`}
-          control={
-            <Button size="sm" variant="outline" render={<a href={controllerPage("/advanced/personal")} target="_blank" rel="noopener noreferrer" />}>
-              Open <ExternalLinkIcon />
-            </Button>
-          }
-        />
-      ) : null}
     </SettingsSection>
   );
 }
@@ -182,7 +170,7 @@ function PluginList({ activation, settings }: { activation: LiveActivationState;
           )}
         </SettingsSection>
       ) : null}
-      <AccountCard activation={activation} settings={settings} />
+      <AccountCard activation={activation} />
     </>
   );
 }

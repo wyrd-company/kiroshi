@@ -8,11 +8,9 @@ import { test } from "node:test";
 import { HOST_OPERATIONS } from "@wyrd-company/kiroshi-service-contract";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { createControllerUi } from "../src/extensions/controller-ui.mjs";
-import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
 import { accessText, ago, codeCanRead, placeState, pluginState, useLines } from "../src/extensions/ui/words.js";
 import { PLUGIN, records, SERVERS, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
-import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
 import { startNpm } from "./support/npm.mjs";
 import { openWindow } from "./support/pages.mjs";
 import { applyOwnerChange, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
@@ -108,7 +106,9 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   await others.go(LISTED);
   await others.says("Service owners manage the plugins here", "Link Titles", "Shows what a link leads to.");
   assert.deepEqual([...others.sent].map(({ path }) => path).filter((path) => path !== "plugins"), [], "the page asks for nothing that a member may not read");
-  assert.equal(others.find("a", "") ?? others.find("button", ""), undefined, "and offers nothing they cannot use");
+  assert.equal(others.find("a", ""), undefined);
+  assert.ok(others.find("button", "Export team settings"));
+  assert.equal(others.find("button", "Import team settings"), undefined);
 });
 
 test("adding a required plugin without required settings leaves everyone finished", async (t) => {
@@ -258,7 +258,7 @@ test("an owner changes where a plugin runs and removes it, and is told what keep
   assert.ok(confirm(), "a question that was answered cannot be taken back");
   confirm().press();
   answer();
-  await window.says("Your own choices under Advanced also run it: team.");
+  await window.says("Shared rules include this plugin: team.");
   assert.equal(window.sent.filter(({ path }) => path === `plugins/${PLUGIN}`).length, 1, "or answered twice");
   await applyOwnerChange(controller, owner, { kind: "policy.delete", policy: "team" });
   await controller.api(`plugins/${PLUGIN}/revoke-trust`, { method: "POST", session: owner, body: {} });
@@ -313,23 +313,16 @@ test("a place that waits for the owner is shown with what the code can read ther
   await waitFor(async () => (await onController()).every((status) => status === "active"), { label: "both run on the Controller again" });
 });
 
-test("Advanced offers to pin only a kept version that is newer, and leaves the managed policy to the plugin's page", async (t) => {
+test("Versions offers only a kept version that is newer", async (t) => {
   const here = await world(t);
   let controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
   for (const version of ["1.0.0", "1.1.0"]) await installLocalPlugin(controller, owner, writePlugin(here.scratch, version));
   await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: "everywhere" });
-  /** What the buttons and links of a section say. */
-  const offers = async (section) => {
-    const elements = new Map();
-    const element = (id) => elements.get(id) ?? elements.set(id, new FakeElement()).get(id);
-    globalThis.document = fakeDocument(element);
-    const api = (path, options) => controller.api(path, { ...options, session: owner }).then(({ status, body }) => ({ ok: status < 400, body }));
-    await createPolicyUi({ $: element, api, showToast() {}, getUser: () => ({ owner: true }) }).loadAll();
-    return [...element(section).all()].filter(({ tagName }) => tagName === "button" || tagName === "a").map(({ textContent }) => textContent);
-  };
-  assert.deepEqual(await offers("plugins-tbody"), ["Remove"]);
-  assert.deepEqual([await offers("policies-tbody"), await offers("bindings-tbody")], [["Managed on the plugin's page"], ["Managed on the plugin's page"]]);
+  const versions = `/controller/plugins/${PLUGIN}/versions`;
+  const current = await openWindow(t, controller, owner);
+  await current.go(versions);
+  assert.equal(current.find("button", "Use 1.0.0"), undefined);
 
   // Kiroshi let an owner go back to a kept version once, so a newer one can be waiting.
   await here.stop(controller);
@@ -338,7 +331,13 @@ test("Advanced offers to pin only a kept version that is newer, and leaves the m
   kept.plugins[PLUGIN].version = "1.0.0";
   writeFileSync(file, JSON.stringify(kept));
   controller = await here.again(controller);
-  assert.ok((await offers("plugins-tbody")).includes("Pin 1.1.0"));
+  const earlier = await openWindow(t, controller, owner);
+  await earlier.go(versions);
+  earlier.press("Use 1.1.0");
+  earlier.press("Install 1.1.0");
+  await earlier.says("Run these plugins here?");
+  earlier.press("Save and run");
+  await waitFor(async () => (await records(controller, owner)).pins[0][1] === "1.1.0", { label: "the retained version runs" });
 });
 
 test("an owner's open page hears that a server installed a plugin, also a server that only somebody else paired", async (t) => {

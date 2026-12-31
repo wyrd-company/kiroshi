@@ -43,7 +43,7 @@ test("a plugin without settings is required for its permissions, and a pin never
   const narrower = await staged("3.0.0", { type: "string", enum: ["Mine"] });
   const post = (path, body) => controller.api(path, { method: "POST", session: owner, body });
   for (const [route, answer] of [
-    ["trusting it under Advanced", await post("plugins/trust", { stagedId: own.stagedId })],
+    ["trusting the package", await post("plugins/trust", { stagedId: own.stagedId })],
     ["trusting one that refuses the value", await post("plugins/trust", { stagedId: narrower.stagedId })],
     ["pinning a kept one", await post("plugins/pin", { pluginId: PLUGIN, version: "2.0.0" })],
     ["pinning it with a change", await controller.v1("changes", { method: "POST", session: owner, body: { change: { kind: "plugin.pin", pluginId: PLUGIN, version: "2.0.0" } } })],

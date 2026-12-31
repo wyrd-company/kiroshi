@@ -1,8 +1,9 @@
+import { sourceButton } from "./team-settings.js";
 // The view where an owner sets a plugin's values for everyone: what only owners see, what people start with and
 // whether they can change it. It saves everything that changed as one new version of the team settings.
 import { createConnections } from "./plugin-connections.js";
 import { box, h } from "./dom.js";
-import { advanced, pluginAddress } from "./pieces.js";
+import { HOME, pluginAddress } from "./pieces.js";
 import { hintOf, isMany, isWide, linesOf, same, settingControl, small, UNREADABLE } from "./setting-controls.js";
 import { listed, nameOf } from "./words.js";
 
@@ -123,7 +124,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
       element: h(
         "div",
         { class: `setting${part === "owner" ? " setting-owner" : ""}${isWide(rules) ? " setting-wide" : ""}` },
-        h("div", {}, name, hint && h("span", { class: "hint", id: `${id}-hint` }, hint)),
+        h("div", {}, name, sourceButton(configuration, pluginId, key, title, part), hint && h("span", { class: "hint", id: `${id}-hint` }, hint)),
         h("div", { class: "setting-value" }, holder, state, note, ruleNote),
         part === "team" && h("div", { class: "setting-lock" }, lockLabel, lock, lockProblem),
       ),
@@ -248,7 +249,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
     };
   }
 
-  /** What the Controller did not accept about a setting, without the words that belong under **Advanced**. */
+  /** What the Controller did not accept about a setting. */
   function wordsOf({ code, setting, relatedSetting, message }) {
     const rule = code === "constraint_violation" && schema.constraints?.find((one) => one.setting === setting && [one.listSetting, one.limitSetting, one.whenSetting].includes(relatedSetting) && [undefined, message].includes(one.message));
     if (rule) return rule.message ?? RULES[rule.kind](rule, (key) => schema.settings[key]?.title ?? key);
@@ -293,7 +294,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
 
   function why({ reason }, isOutdated, isMarked, others) {
     if (isOutdated) return box("warning", "Another owner saved first", "Your changes are still here and not saved yet. The other settings show what is newest. Look at them, then save again.");
-    if (others.length > 0) return box("error", "Nothing was saved", [h("p", {}, `Some team settings of ${listed(others)} are not accepted any more. `, h("a", { href: advanced("base") }, "Correct them under Advanced"), ", then save again.")]);
+    if (others.length > 0) return box("error", "Nothing was saved", [h("p", {}, `Some team settings of ${listed(others)} are not accepted any more. `, h("a", { href: HOME }, "Correct them in Plugins"), ", then save again.")]);
     if (isMarked) return box("error", "Nothing was saved", "Correct what is marked above, then save again.");
     return reason === "unreachable" ? box("error", "Kiroshi does not answer", "Your changes are still here. Save again.") : box("error", "Nothing was saved", "Kiroshi did not take this. Your changes are still here. Save again.");
   }

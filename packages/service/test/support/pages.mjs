@@ -6,8 +6,8 @@ import { createPluginPages } from "../../src/extensions/ui/plugin-pages.js";
 import { fakeDocument, FakeElement } from "./fake-dom.mjs";
 import { waitFor } from "./policy-helpers.mjs";
 
-/** Words an owner meets under **Advanced** alone. */
-const ADVANCED_WORDS = /\b(polic(y|ies)|bindings?|pin(s|ned)?|layers?|revisions?)\b/iu;
+/** Internal terms that do not belong on the page. */
+const INTERNAL_WORDS = /\b(polic(y|ies)|bindings?|pin(s|ned)?|layers?|revisions?)\b/iu;
 
 /** A browser window of a person on the plugin pages, with everything it showed checked for words it must not say. */
 export async function openWindow(t, controller, session) {
@@ -63,7 +63,7 @@ export async function openWindow(t, controller, session) {
       await waitFor(() => texts.every((text) => window.text().includes(text)), { label: `“${texts.join("”, “")}”` }).catch((error) => {
         throw new Error(`${error.message} The page says: ${window.text()}`);
       });
-      assert.doesNotMatch(window.text(), ADVANCED_WORDS);
+      assert.doesNotMatch(window.text(), INTERNAL_WORDS);
     },
     async go(address, state = null) {
       Object.assign(globals.history, { state });

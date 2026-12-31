@@ -6,7 +6,6 @@ export const HOME = "/controller";
 export const ADD = "/controller/plugins/add";
 export const pluginAddress = (pluginId) => `/controller/plugins/${pluginId}`;
 export const listedAddress = ({ source, packageName }) => `${ADD}/${source}/${packageName}`;
-export const advanced = (section) => `/controller/advanced/${section}`;
 
 /** An ID the Controller accepts for a request. `crypto.randomUUID` is missing on a page served without TLS. */
 export const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");

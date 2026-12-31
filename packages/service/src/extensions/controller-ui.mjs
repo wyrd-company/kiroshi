@@ -13,7 +13,7 @@ export const CONTROLLER_UI_PREFIX = "/controller";
 export const SIGNED_IN_PATH = "/controller/signed-in";
 
 /** The addresses of the Controller's page. Its script shows what belongs to each. */
-const PAGES = /^\/controller(?:\/|\/plugins(?:\/.+)?|\/(?:servers|people|activity)|\/advanced(?:\/[a-z]+)?)?$/u;
+const PAGES = /^\/controller(?:\/|\/plugins(?:\/.+)?|\/(?:servers|people|activity))?$/u;
 
 const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "ui");
 
@@ -24,7 +24,9 @@ const ASSETS = new Map([
   ["/controller/sign-in.js", { file: "sign-in.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/styles.css", { file: "styles.css", type: "text/css; charset=utf-8" }],
   ["/controller/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }],
-  ["/controller/policy-ui.js", { file: "policy-ui.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/team-settings.js", { file: "team-settings.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/placement.js", { file: "placement.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/packages.js", { file: "packages.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/plugin-pages.js", { file: "plugin-pages.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/pieces.js", { file: "pieces.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/update-page.js", { file: "update-page.js", type: "text/javascript; charset=utf-8" }],

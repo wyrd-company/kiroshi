@@ -15,6 +15,7 @@ export function h(tag, attributes = {}, ...children) {
 }
 
 const ICONS = {
+  more: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
   add: ["M12 5v14", "M5 12h14"],
   added: ["M5 12.5l4.5 4.5L19 7.5"],
   back: ["M11 6l-6 6 6 6", "M5 12h14"],
@@ -73,7 +74,7 @@ export function ask({ title, content, label, busy = label, dismiss = "Cancel", d
   const form = h("form", {
     async onsubmit(event) {
       event.preventDefault();
-      if (confirm.disabled) return;
+      if (!label || confirm.disabled) return;
       confirm.disabled = cancel.disabled = true;
       confirm.replaceChildren(busy);
       problem.replaceChildren();
@@ -84,7 +85,7 @@ export function ask({ title, content, label, busy = label, dismiss = "Cancel", d
       problem.replaceChildren(...[why].flat());
     },
   }, startAtTitle ? h("div", { class: "dialog-content", tabindex: "0", role: "region", "aria-label": "Approval details" }, contents) : contents,
-  h("div", { class: "dialog-actions" }, cancel, confirm));
+  h("div", { class: "dialog-actions" }, cancel, label && confirm));
   const opener = document.activeElement?.id;
   const dialog = h("dialog", { class: startAtTitle ? "dialog dialog-review" : "dialog", "aria-labelledby": "dialog-title", onclose, oncancel: (event) => cancel.disabled && event.preventDefault() }, form);
   function onclose() {

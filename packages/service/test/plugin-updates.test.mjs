@@ -9,13 +9,12 @@ import { test } from "node:test";
 import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { startAgent } from "../src/agent/runtime.mjs";
-import { createPolicyUi } from "../src/extensions/ui/policy-ui.js";
 import { createPluginUpdates } from "../src/extensions/updates.mjs";
 import { createNpmCatalog } from "../src/plugins/npm-catalog.mjs";
 import { PackageSourceError } from "../src/plugins/sources.mjs";
 import { add, OPERATION, PLUGIN, records, refusalOf, reportPlatforms, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
-import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
+import { openWindow } from "./support/pages.mjs";
 import { applyOwnerChange, CONTRACT_HEADERS, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
 import { HOUR, NAME, withPlugin } from "./support/updating.mjs";
 
@@ -427,7 +426,7 @@ test("a version that leaves a lock, an owner value or a team value invalid is in
   assert.deepEqual([revision, summary, schemas[PLUGIN].settings.code.maxLength], [staged.baseRevision + 1, `Updated ${PLUGIN} to 2.0.0`, 5], "what the request leaves out stays");
 });
 
-test("under Advanced, a version that would leave a server is refused with that server until an owner says where the plugin runs", async (t) => {
+test("on Versions, a version that would leave a server is refused with that server until an owner says where the plugin runs", async (t) => {
   const here = await world(t);
   let controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
@@ -449,15 +448,11 @@ test("under Advanced, a version that would leave a server is refused with that s
   for (const way of ways) assert.deepEqual(refusalOf(await way()), [409, "incompatible_upgrade", [agentId]]);
   assert.deepEqual(await records(controller, owner), before);
 
-  // The page there says the server's name.
-  const elements = new Map();
-  const element = (id) => elements.get(id) ?? elements.set(id, new FakeElement()).get(id);
-  t.after(() => delete globalThis.document);
-  globalThis.document = fakeDocument(element);
-  const api = (path, options) => controller.api(path, { ...options, session: owner }).then(({ status, body }) => ({ ok: status < 400, status, body }));
-  await createPolicyUi({ $: element, api, showToast() {}, getUser: () => ({ owner: true }) }).loadAll();
-  [...element("plugins-tbody").all()].find(({ textContent, tagName }) => tagName === "button" && textContent === "Pin 1.1.0").press();
-  await t.waitFor(() => assert.match(element("plugins-error-message").textContent, new RegExp(`would leave them.*\\(server-a \\(${agentId}\\)\\)$`, "u")));
+  const window = await openWindow(t, controller, owner);
+  await window.go(`/controller/plugins/${PLUGIN}/versions`);
+  window.press("Use 1.1.0");
+  window.press("Install 1.1.0");
+  await window.says("server-a");
 
   await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [{ kind: "controller" }] });
   assert.equal((await applyOwnerChange(controller, owner, pin)).body.outcome, "applied");

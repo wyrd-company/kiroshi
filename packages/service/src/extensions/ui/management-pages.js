@@ -1,4 +1,6 @@
-// The Controller's Servers, People, Activity and Advanced pages.
+// The Controller's Servers, People and Activity pages.
+import { applyChange, menu } from "./placement.js";
+import { historyDetails } from "./team-settings.js";
 import { ask, box, h, heading, icon, readable, tone } from "./dom.js";
 import { ago, codeCanRead, counted, listed, nameOf, placeName, placeState } from "./words.js";
 
@@ -10,18 +12,6 @@ const mark = (symbol) => h("span", { class: "mark", "aria-hidden": true }, icon(
 const empty = (title, text) => h("div", { class: "panel empty" }, h("h2", {}, title), h("p", {}, text));
 const list = (items) => h("ul", { class: "list" }, items);
 
-const advanced = [
-  ["base", "Team settings as a file", "Review the settings that apply to everyone."],
-  ["agents", "Groups of servers", "Tag servers and manage their connections, including ended sessions."],
-  ["personal", "My layers", "Keep several sets of your own settings and choose their order."],
-  ["effective", "Why a setting has its value", "See where each of your settings comes from."],
-  ["history", "Team settings history", "See previous versions of the team settings."],
-  ["plugins", "Plugin packages", "Install or upgrade a plugin from a package."],
-  ["policies", "Policies & Bindings", "Choose which plugins run on each group of servers."],
-  ["assignment", "Where plugins are assigned", "See what runs on each server and why."],
-];
-export const ownerSections = new Set(["plugins", "policies"]);
-
 const actionLabels = {
   "plugin.add": "Added",
   "plugin.update": "Updated",
@@ -32,9 +22,10 @@ const actionLabels = {
   "placement.confirm": "Allowed",
   "agent.approve": "Approved",
   "agent.reject": "Rejected",
-  "agent.revoke": "Revoked access for",
+  "agent.revoke": "Removed",
+  "agent.retry": "Allowed another request from",
   "agent.identity": "Approved a new identity for",
-  "agent.tags": "Changed the tags for",
+  "agent.tags": "Changed the groups of",
   "policy.put": "Changed a group of plugins",
   "policy.delete": "Removed a group of plugins",
   "binding.create": "Assigned plugins to a place",
@@ -71,7 +62,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       return { ok: false };
     }
   };
-  const change = (change) => request("v1/changes", { method: "POST", body: { change } });
+  const remove = (agentId, revision) => request(`controller/remove-server/${agentId}`, { method: "POST", body: { revision } });
   const retry = () => h("button", { type: "button", class: "btn", id: "management-retry", onclick: () => void refresh() }, "Try again");
   const rows = (...content) => h("div", { class: "stack" }, content);
   const pluginDetails = (plugins) => new Map(plugins.map((plugin) => [plugin.pluginId, plugin]));
@@ -137,14 +128,15 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     });
   }
 
-  function reject(agent) {
+  function reject(agent, revision) {
     ask({
       title: `Reject ${agent.name}?`,
-      content: [h("p", {}, "The request will be removed. To ask again, the server needs a new Kiroshi Agent identity.")],
+      content: [h("p", {}, "This server cannot join. You can let it ask again from Servers.")],
       label: "Reject server",
       danger: true,
       async act() {
-        const answer = await change({ kind: "agent.revoke", agentId: agent.agentId });
+        const answer = await remove(agent.agentId, revision);
+        if (answer.status === 409) return "The request changed. Close this and review it again.";
         if (!answer.ok) return "Kiroshi could not reject the request. Try again.";
         await refresh();
         showToast(`Rejected ${agent.name}.`);
@@ -152,7 +144,53 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     });
   }
 
-  function servers(agents, installed) {
+  function servers({ agents, revision }, installed, { sessions }, { requests }) {
+    const again = (agent) => ask({
+      title: `Let ${agent.name} ask again?`,
+      content: [h("p", {}, "The Agent tries once a minute. You still need to compare its fingerprint and approve it.")],
+      label: "Allow another request",
+      async act() {
+        const answer = await request(`controller/rejected/${agent.agentId}`, { method: "POST" });
+        if (!answer.ok) return answer.body?.error?.message ?? "Could not reopen the request. Try again.";
+        await refresh();
+      },
+    });
+    const groups = (agent) => {
+      const input = h("input", { id: "groups", type: "text", value: agent.tags.join(", "), placeholder: "build, desktop" });
+      ask({ title: `Groups of ${agent.name}`, content: [
+        h("label", { for: "groups" }, "Group names, separated by commas"), input,
+        h("p", { class: "muted" }, "A plugin can run on every server in a group.")],
+        label: "Save groups",
+        act() {
+          const tags = [...new Set(input.value.split(",").map((name) => name.trim()).filter(Boolean))];
+          if (tags.some((tag) => tag.length > 48 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(tag))) return "Start with a lowercase letter. Use lowercase letters, numbers and single hyphens, up to 48 characters.";
+          return applyChange({ kind: "agent.tags", agentId: agent.agentId, tags }, request, installed, refresh);
+        },
+      });
+    };
+    const forget = (agent, assigned) => ask({
+      title: `Remove ${agent.name}?`, danger: true,
+      content: [h("p", {}, assigned.length ? `${listed(assigned.map(nameOf))} will stop there.` : "No plugins run there."),
+        h("p", {}, "This ends its pairings. To come back, the server needs a new Kiroshi Agent identity.")],
+      label: `Remove ${agent.name}`,
+      async act() {
+        const answer = await remove(agent.agentId, installed.revision);
+        if (answer.status === 409) return "The plugins or server changed. Close this and review them again.";
+        if (!answer.ok) return "Kiroshi could not remove the server. Try again.";
+        await refresh();
+        showToast(`Removed ${agent.name}.`);
+      },
+    });
+    const markRevoked = ({ sessionId, environmentId }) => ask({
+      title: "Already revoked on the server?",
+      content: [h("p", {}, "This only records that you revoked this session in T3 Code."), h("code", {}, sessionId)],
+      label: "Mark as revoked",
+      async act() {
+        const res = await request("v1/sessions/mark-revoked", { method: "POST", body: { sessionId, environmentId } });
+        if (!res.ok) return "Could not mark this session as revoked. Try again.";
+        await refresh();
+      },
+    });
     const pending = agents.filter(({ state }) => state === "pending");
     const approved = agents.filter(({ state }) => state === "approved").sort((a, b) => a.name.localeCompare(b.name));
     const pendingBoxes = pending.map((agent) => {
@@ -164,21 +202,39 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       h("button", { type: "button", class: "btn btn-primary", id: `approve-${agent.agentId}`,
         "aria-disabled": pendingReview === agent.agentId ? "true" : undefined,
         onclick: () => { if (pendingReview === null) void review(agent); } }, pendingReview === agent.agentId ? "Opening review…" : `Approve ${agent.name}`),
-      h("button", { type: "button", class: "btn", id: `reject-${agent.agentId}`, "aria-label": `Reject ${agent.name}`, onclick: () => reject(agent) }, "Reject"),
+      h("button", { type: "button", class: "btn", id: `reject-${agent.agentId}`, "aria-label": `Reject ${agent.name}`, onclick: () => reject(agent, revision) }, "Reject"),
       ));
     });
     const serverRow = (agent) => {
-      const assigned = installed.filter(({ assignedTargets }) => assignedTargets.some(({ target }) => target.kind === "agent" && target.agentId === agent.agentId));
+      const assigned = installed.plugins.filter(({ assignedTargets }) => assignedTargets.some(({ target }) => target.kind === "agent" && target.agentId === agent.agentId));
       const state = agent.ready ? { tone: "success", label: "Connected" } : placeState({ reason: agent.reason });
       const description = assigned.length ? listed(assigned.map(nameOf).sort((a, b) => a.localeCompare(b))) : "No plugins run here";
       const detail = agent.reason === "server_unconfirmed" ? "It connects by itself when somebody who uses a plugin here opens T3 Code with this server." : state.detail;
-      return h("li", { class: "item" }, mark("server"), h("div", {}, h("h2", {}, agent.name), h("p", {}, description), detail && muted(detail),
+      const actions = isOwner() && menu(`more-${agent.agentId}`, `More for ${agent.name}`, [
+        ["Groups…", () => groups(agent)], ["Remove…", () => forget(agent, assigned)],
+      ]);
+      const report = agent.acknowledged?.active.map(({ pluginId, version }) => `${pluginId} ${version}`);
+      return h("li", { class: "item" }, mark("server"), h("div", {},
+        h("details", {}, h("summary", { id: `server-${agent.agentId}` }, h("strong", {}, agent.name)),
+          muted(`${agent.agentId} · ${agent.server.environmentId}`), h("code", {}, agent.fingerprint),
+          agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Node ${agent.runtime.node}`),
+          report && muted(`${agent.connected ? "Last confirmed" : "Before disconnecting"}: ${listed(report) || "no plugins"}`)),
+        h("p", {}, description), detail && muted(detail),
         agent.ownSession === false && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
           h("a", { href: "https://wyrd.foo/docs/kiroshi/agent-tools#on-the-server", target: "_blank", rel: "noopener noreferrer" }, "How to enable tools")])),
-        h("div", { class: "item-end" }, tone(state.tone, state.label)));
+        h("div", { class: "actions" }, agent.tags.length > 0 && h("span", { class: "muted" }, listed(agent.tags)), tone(state.tone, state.label), actions));
     };
-    const firstServer = approved.length === 0 && pending.length === 0;
-    return rows(pendingBoxes, approved.length > 0 && list(approved.map(serverRow)),
+    const rejected = requests.length > 0 && h("section", { class: "stack" }, h("h2", {}, "Rejected requests"),
+      list(requests.map((agent) => h("li", { class: "item" }, mark("server"), h("div", {}, h("strong", {}, agent.name), muted(agent.fingerprint)),
+        agent.waiting ? muted("Waiting for the Agent to ask again") :
+          h("button", { class: "btn", type: "button", id: `again-${agent.agentId}`, onclick: () => again(agent) }, "Allow it to ask again")))));
+    const ended = sessions.length > 0 && h("details", { class: "panel" }, h("summary", {}, "Ended sessions"),
+      sessions.map((session) => h("div", { class: "rule" }, h("strong", {}, session.environmentId), h("p", {}, h("code", {}, session.sessionId)),
+        muted(session.state === "deleted" ? "Local copy deleted" : "Local deletion unconfirmed"),
+        session.tokenExpiry && muted(["Last known expiry ", time(session.tokenExpiry)]),
+        h("button", { type: "button", class: "btn", onclick: () => markRevoked(session) }, "Mark revoked on server"))));
+    const firstServer = approved.length === 0 && pending.length === 0 && !requests.length;
+    return rows(pendingBoxes, approved.length > 0 && list(approved.map(serverRow)), rejected, ended,
       isOwner() ? serverSetup(firstServer) : firstServer && empty("No servers yet", "T3 Code servers that Kiroshi is connected to for you appear here."));
   }
 
@@ -221,9 +277,16 @@ export function createManagementPages({ page, api, configuration, showToast, sho
   function activity(history, agentRecords, installed) {
     const plugins = pluginDetails(installed);
     const agents = new Map(agentRecords.map(({ agentId, name }) => [agentId, name]));
-    const added = new Set(history.filter(({ kind }) => kind === "plugin.add").map(({ result }) => result.baseRevision));
-    const team = configuration().base.history.filter(({ publishedBy, publishedAt, revision }) => publishedBy && publishedAt && !added.has(revision))
-      .map(({ publishedBy, publishedAt, summary }) => ({ kind: "team.settings", owner: publishedBy, at: publishedAt, summary }));
+    const team = new Map(configuration().base.history.filter(({ publishedBy, publishedAt }) => publishedBy && publishedAt)
+      .map(({ publishedBy, publishedAt, summary, revision }) => [revision, { kind: "team.settings", owner: publishedBy, at: publishedAt, summary, publication: revision }]));
+    const events = history.map((event) => {
+      // An addition publishes its defaults in the same change. Show the comparison with the addition.
+      if (event.kind !== "plugin.add") return event;
+      const publication = event.result?.baseRevision;
+      if (!team.get(publication)?.summary?.startsWith(`Added ${event.pluginId} ${event.version},`)) return event;
+      team.delete(publication);
+      return { ...event, publication };
+    });
     const openRows = new Set([...page.querySelectorAll(".activity-row details[open]")].map(({ dataset }) => dataset.entry));
     const row = (entry) => {
       const { change, owner, at, person, kind, exposure, summary, revision } = entry;
@@ -241,13 +304,14 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         h("span", {}, h("strong", {}, label), owner && h("span", { class: "activity-owner" }, personName(owner))),
         at && h("span", { class: "muted" }, time(at)));
       const entryKey = JSON.stringify([kind, at, revision, id, change?.agentId, person?.userId]);
-      return h("li", { class: "item activity-row" }, body || stores || summary
-        ? h("details", { "data-entry": entryKey, open: openRows.has(entryKey) },
+      const earlier = entry.publication && historyDetails(entry.publication, configuration, installed, request, showToast);
+      return h("li", { class: "item activity-row" }, body || stores || summary || earlier
+        ? h("details", { "data-entry": entryKey, open: openRows.has(entryKey), ontoggle: ({ currentTarget }) => { if (earlier && currentTarget.open) void earlier.load(); } },
           h("summary", { id: `activity-${encodeURIComponent(entryKey)}` }, line),
-          h("div", { class: "activity-details" }, summary && muted(summary), stores && muted(listed(stores)), body))
+          h("div", { class: "activity-details" }, summary && muted(summary), earlier && earlier.content, stores && muted(listed(stores)), body))
         : h("div", { class: "activity-static" }, line));
     };
-    const entries = [...history, ...team].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    const entries = [...events, ...team.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     return entries.length ? list(entries.map(row)) : empty("Nothing yet", "Changes owners make to plugins, people and servers show up here.");
   }
 
@@ -255,8 +319,8 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     "/controller/servers": {
       title: "Servers",
       subtitle: "T3 Code servers that plugins can run on.",
-      read: () => Promise.all([readAgents(), request("plugins")]),
-      draw: ([agents, plugins]) => servers(agents.agents, plugins.plugins),
+      read: () => Promise.all([readAgents(), request("plugins"), request("v1/sessions"), isOwner() ? request("controller/rejected") : { ok: true, body: { requests: [] } }]),
+      draw: (data) => servers(...data),
     },
     "/controller/people": {
       title: "People",
@@ -269,14 +333,6 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       subtitle: "What owners changed, newest first.",
       read: () => Promise.all([request("controller/history"), readAgents(), request("plugins")]),
       draw: ([history, agents, plugins]) => activity(history.history, agents.agents, plugins.plugins),
-    },
-    "/controller/advanced": {
-      title: "Advanced",
-      subtitle: "You do not need these to add, set up or update a plugin.",
-      draw: () => list(advanced.filter(([section]) => isOwner() || !ownerSections.has(section)).map(([section, title, text]) =>
-        h("li", { class: "item item-detail" },
-          h("div", {}, h("h2", {}, h("a", { href: `/controller/advanced/${section}` }, title)), h("p", {}, text)),
-          h("div", { class: "item-end" }, h("a", { class: "btn", href: `/controller/advanced/${section}`, "aria-label": `Open ${title}` }, "Open"))))),
     },
   };
 
@@ -303,7 +359,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     open(path) {
       shown = { ...pages[path] };
       pendingReview = null;
-      draw(shown, shown.read ? undefined : []);
+      draw(shown);
       return refresh();
     },
     close() {

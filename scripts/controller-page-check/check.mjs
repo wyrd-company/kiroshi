@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Walks the Controller's pages about plugins in Chromium, as the README beside it describes:
 //
-//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks|sources|source-failures] [--docs]
+//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only places|plugins|updates|settings|people|checks|sources|source-failures] [--docs]
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,15 +13,15 @@ import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs"
 import { PEOPLE, startWorld } from "./world.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false }, only: { type: "string" } } });
-if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only plugins|updates|settings|people|checks|sources|source-failures] [--docs]");
+if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only places|plugins|updates|settings|people|checks|sources|source-failures] [--docs]");
 const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
 
 const SIZES = { computer: [1280, 720], phone: [390, 844] };
 const RULES = "wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa,best-practice";
-/** Words that belong to **Advanced** alone. */
-const ADVANCED_WORDS = "polic(?:y|ies)|bindings?|pin(?:s|ned)?|layers?|revisions?";
+/** Internal terms that do not belong on the page. */
+const INTERNAL_WORDS = "polic(?:y|ies)|bindings?|pin(?:s|ned)?|layers?|revisions?";
 
 const report = { status: "failed", commit: execFileSync("git", ["-C", import.meta.dirname, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), checks: [] };
 function record(name, ok, details) {
@@ -52,7 +52,7 @@ function openBrowser(name) {
       await settled(text);
     },
     /** Takes a page's four screenshots and checks it: accessibility in both schemes, its width on a phone and its words. */
-    async shoot(page, { full = true, advanced = false } = {}) {
+    async shoot(page, { full = true } = {}) {
       for (const [scheme, size] of [["light", "computer"], ["light", "phone"], ["dark", "phone"], ["dark", "computer"]]) {
         await look(scheme, size);
         await ab("screenshot", join(out, `${page}-${size}-${scheme}.png`), ...(full ? ["--full"] : []));
@@ -66,8 +66,8 @@ function openBrowser(name) {
           record(`${page}: nothing is wider than a phone`, width <= SIZES.phone[0], width);
         }
       }
-      const words = await evaluate(`[...new Set((document.querySelector("main").innerText + document.title).match(/\\b(?:${ADVANCED_WORDS})\\b/giu) ?? [])]`);
-      if (!advanced) record(`${page}: no word that belongs under Advanced`, words.length === 0, words);
+      const words = await evaluate(`[...new Set((document.querySelector("main").innerText + document.title).match(/\\b(?:${INTERNAL_WORDS})\\b/giu) ?? [])]`);
+      record(`${page}: no internal terms`, words.length === 0, words);
       await look("light", "computer");
     },
     close: () => ab("close").catch(() => {}),
@@ -251,16 +251,7 @@ async function main(world, ana, ben) {
   await ana.settled("What its code can read in the added places");
   await ana.shoot("plugin-add-places");
   await ana.press("button", "Save", "Change where it runs");
-  await go("/controller/advanced", "Why a setting has its value");
-  await ana.shoot("advanced", { advanced: true });
-  await ana.press("link", "Open Why a setting has its value", "Why a setting has its value");
-  record("Advanced links, tabs and section titles use the same name", await ana.evaluate(`(() => {
-    const title = document.getElementById("workspace-heading").textContent;
-    return title === "Why a setting has its value"
-      && document.querySelector('[role="tab"][aria-selected="true"]').textContent === title
-      && document.querySelector('[role="tabpanel"]:not([hidden]) h2').textContent === title;
-  })()`));
-  await ana.shoot("advanced-effective", { advanced: true });
+  record("the Controller has no Advanced page", await ana.evaluate('!document.querySelector("nav").innerText.includes("Advanced")'));
 
   const waiting = await world.requestServer("build box");
   await ana.press("link", "Servers", "A server asks to join");
@@ -341,11 +332,8 @@ async function main(world, ana, ben) {
   })()`));
   await ben.shoot("servers-member");
   await go("/controller/people", "Service owners manage", ben);
-  await go("/controller/advanced", "My layers", ben);
-  await ben.press("link", "Open My layers", "My layers");
-  await ben.press("tab", "Team settings as a file", "Read-only (Member)");
-  record("a member can read team settings without publishing them",
-    await ben.evaluate('!document.getElementById("base-readonly-view").hidden && document.getElementById("base-owner-form").hidden'));
+  await ben.ab("click", "#team-settings");
+  record("a member can export team settings without publishing them", await ben.evaluate('document.querySelector(".options").innerText.trim() === "Export team settings"'));
   await ana.press("link", "People", "Ben Ortiz");
   record("an account without a last visit since the upgrade has an explanation", await ana.evaluate('document.querySelector("#management-view").innerText.includes("Has not been here since Kiroshi was upgraded.")'));
   record("People aligns the desktop buttons at the right edge", await ana.evaluate(`(() => {
@@ -845,7 +833,117 @@ async function sourceFailures(world, ana) {
 }
 
 /** Each walk with the world that it starts in. */
-const WALKS = { plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }], checks: [checks, { servers: [] }], sources: [sources, {}], "source-failures": [sourceFailures, { servers: [], openBao: true }] };
+async function places(world, ana) {
+  const { ab, evaluate, settled, press, shoot } = ana;
+  const go = async (path, text) => {
+    await ab("open", `${world.origin}/controller${path}`);
+    await settled(text);
+  };
+  const id = "northwind.issue-links";
+  const plugin = `/plugins/${id}`;
+  const click = (selector) => ab("click", selector);
+  const dialog = (page) => shoot(page, { full: false });
+  await world.install(id);
+  await world.setForEveryone(id, { shown: true });
+  await go("", "Issue Links");
+  await click("#team-settings");
+  await shoot("team-menu");
+  await press("button", "Import team settings", "Review changes");
+  const { layer, schemas } = (await world.configuration("ana")).base.latest;
+  layer.plugins[id].settings.shown = false;
+  const file = join(out, "team-settings.json");
+  writeFileSync(file, JSON.stringify({ layer, schemas }));
+  await ab("upload", "#team-file", file);
+  await press("button", "Review changes", "Change for everyone");
+  await dialog("import");
+  await press("button", "Change for everyone", "Saved team settings");
+  const value = async () => (await world.configuration("ana")).base.latest.layer.plugins[id].settings.shown;
+  record("import changes what the team uses", await value() === false);
+  await go(`${plugin}/settings`, "Show it");
+  await click("#source-team-shown");
+  await settled("Earlier values");
+  await dialog("setting-source");
+  await press("link", "Earlier values", "Changed team settings");
+  await click(".activity-row details summary");
+  await settled("Go back to before this change");
+  await shoot("history");
+  await press("button", "Go back to before this change", "Restore for everyone");
+  await dialog("restore");
+  await press("button", "Restore for everyone", "Saved team settings");
+  record("restoring the preceding settings puts the value back", await value() === true);
+  await go("/plugins/add", "Standup Notes");
+  await click("#package-add");
+  await dialog("package");
+  await ab("fill", "#package-folder", world.folder("mira.standup-notes"));
+  await press("button", "Review package", "Choose where it runs");
+  await dialog("package-review");
+  await click("dialog button[type=submit]");
+  await settled("It runs nowhere.");
+  await go(`${plugin}/versions`, "Remove it");
+  await shoot("versions");
+  const gone = await world.addServer("build box");
+  await waitFor(() => gone.status().activePlugins.length > 0, { label: "the plugin runs on build box" });
+  await gone.stop();
+  await go("/servers", "Offline");
+  await click("#more-agent-1");
+  await press("button", "Groups", "Save groups");
+  await ab("fill", "#groups", "engineering");
+  await dialog("groups");
+  await press("button", "Save groups", "engineering");
+  await go(plugin, "Change where it runs");
+  await click("#change-places");
+  await click("#places-chosen");
+  await click("#place-agent-1");
+  await click("#group-engineering");
+  record("a selected group includes its server", await evaluate('document.querySelector("#place-agent-1:checked:disabled") !== null'));
+  await shoot("places");
+  await press("button", "Save", "Saved where it runs");
+  await go("/servers", "Offline");
+  await click("#more-agent-2");
+  await press("button", "Remove", "Remove build box?");
+  record("the removal names the affected plugin and the need for a new identity", await evaluate('["Issue Links", "new Kiroshi Agent identity"].every(text => document.querySelector("dialog").innerText.includes(text))'));
+  await dialog("remove-offline");
+  await press("button", "Remove build box", "Removed build box");
+  record("the offline server leaves Servers", await evaluate('!document.getElementById("management-view").innerText.includes("build box")'));
+  const waiting = await world.requestServer("lab-pc");
+  await settled("A server asks to join");
+  await press("button", "Reject lab-pc", "Reject lab-pc?");
+  await press("button", "Reject server", "Rejected requests");
+  await shoot("rejected");
+  await press("button", "Allow it to ask again", "Allow another request");
+  await dialog("retry");
+  await press("button", "Allow another request", "A server asks to join");
+  await press("button", "Approve lab-pc", "Approve server");
+  record("the returning request shows the same fingerprint", await evaluate(`document.querySelector("dialog code").textContent === ${JSON.stringify(waiting.fingerprint)}`));
+  await dialog("returned");
+  await press("button", "Approve server", "Approved lab-pc");
+  await settled("Not paired yet");
+  await shoot("approved");
+  await click("details.panel summary");
+  await settled("Mark revoked on server");
+  await shoot("ended");
+  await go("/activity", "Removed build box");
+  await settled("Approved lab-pc");
+  await shoot("decisions");
+  await world.sharedRule(id);
+  await go(plugin, "Change plugins");
+  await shoot("rule");
+  await press("button", "Change plugins", "Plugins in");
+  await click("dialog .choice input:not(:checked)");
+  await dialog("rule-plugins");
+  await click("dialog button[type=submit]");
+  await settled("Run these plugins here?");
+  await press("button", "Save and run", "Standup Notes");
+  await waitFor(() => evaluate('!document.querySelector("dialog") && document.querySelector(".rule").innerText.includes("Standup Notes")'), { label: "the rule runs both plugins" });
+  await press("button", "Remove Kiroshi Controller from editors", "Remove place");
+  await press("button", "Remove place", "Delete rule");
+  await press("button", "Delete rule", "Delete “editors”?");
+  await click("dialog button[type=submit]");
+  await waitFor(() => evaluate('!document.body.innerText.includes("editors")'), { label: "the rule disappears" });
+  record("changing and deleting an existing rule leaves the plugin’s own places intact", await evaluate('document.querySelector(".places").innerText.includes("studio")'));
+}
+
+const WALKS = { places: [places, {}], plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }], checks: [checks, { servers: [] }], sources: [sources, {}], "source-failures": [sourceFailures, { servers: [], openBao: true }] };
 let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {
@@ -855,9 +953,14 @@ try {
     world = await startWorld(start);
     await walk(world, ...browsers);
   }
-  report.status = report.checks.every(({ ok }) => ok) ? "passed" : "failed";
+  report.status = report.checks.length > 0 && report.checks.every(({ ok }) => ok) ? "passed" : "failed";
   if (values.docs && report.status === "passed") {
     const captures = [
+      ["places-computer-light.png", "controller-places.png"],
+      ["groups-computer-light.png", "controller-server-groups.png"],
+      ["history-computer-light.png", "controller-team-history.png"],
+      ["import-computer-light.png", "controller-team-import.png"],
+      ["retry-computer-light.png", "controller-server-retry.png"],
       ["start-installed-computer-light.png", "controller-plugins.png"],
       ["add-list-computer-light.png", "controller-add-list.png"],
       ["add-one-computer-light.png", "controller-add-plugin.png"],

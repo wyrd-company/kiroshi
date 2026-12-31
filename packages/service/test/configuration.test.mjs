@@ -449,7 +449,7 @@ test("Controller configuration web UI serves strict CSP assets on /controller wi
     const issue = new URL(html.match(/href="([^"]+)"[^>]*>Raise an issue</u)[1]);
     assert.equal(issue.origin + issue.pathname, "https://github.com/wyrd-company/kiroshi/issues/new");
     assert.equal(issue.searchParams.get("body"), `Kiroshi ${serviceVersion()}`);
-    for (const page of ["/controller/", "/controller/plugins/add", "/controller/plugins/add/npm/@example/kiroshi-links", "/controller/plugins/example.links/versions", "/controller/advanced", "/controller/advanced/base"]) {
+    for (const page of ["/controller/", "/controller/plugins/add", "/controller/plugins/add/npm/@example/kiroshi-links", "/controller/plugins/example.links/versions", "/controller/servers", "/controller/activity"]) {
       const answer = await fetch(`${service.origin}${page}`);
       assert.deepEqual([answer.status, answer.headers.get("content-security-policy"), await answer.text()], [200, csp, html], `${page} opens the page`);
     }

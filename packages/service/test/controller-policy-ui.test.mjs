@@ -43,7 +43,7 @@ test("Controller web UI serves strict-CSP plugin/policy assets and drives the co
   let agentB;
 
   try {
-    // 1. Verify /controller HTML, CSS, app.js, and policy-ui.js serve with strict CSP & zero inline scripts/handlers.
+    // 1. Verify /controller HTML, CSS, app.js, and the plugin pages serve with strict CSP & zero inline scripts/handlers.
     const htmlRes = await fetch(`${controller.origin}/controller`);
     assert.equal(htmlRes.status, 200);
     const csp = htmlRes.headers.get("content-security-policy") ?? "";
@@ -53,28 +53,10 @@ test("Controller web UI serves strict-CSP plugin/policy assets and drives the co
     const html = await htmlRes.text();
     assert.equal(/<script[^>]*>[\s\S]+?<\/script>/iu.test(html), false, "HTML must contain zero inline scripts");
     assert.equal(/\son[a-z]+\s*=/iu.test(html), false, "HTML must contain zero inline event handlers");
-    for (const expectedId of [
-      "tab-plugins",
-      "tab-policies",
-      "tab-agents",
-      "tab-assignment",
-      "plugin-stage-form",
-      "policy-form",
-      "binding-form",
-      "exposure-confirm-box",
-      "agents-tbody",
-      "assignment-tbody",
-      "sessions-tbody",
-      "placement-history-tbody",
-    ]) {
-      assert.ok(html.includes(`id="${expectedId}"`), `expected UI element #${expectedId}`);
+    assert.doesNotMatch(html, /Advanced|Load synthetic|workspace-view/u);
+    for (const path of ["advanced", "advanced/base", "policy-ui.js"]) {
+      assert.equal((await fetch(`${controller.origin}/controller/${path}`)).status, 404);
     }
-
-    const policyJsRes = await fetch(`${controller.origin}/controller/policy-ui.js`);
-    assert.equal(policyJsRes.status, 200);
-    assert.match(policyJsRes.headers.get("content-type") ?? "", /text\/javascript/u);
-    const policyJs = await policyJsRes.text();
-    assert.equal(/\.innerHTML\b/u.test(policyJs), false, "policy-ui.js must not use .innerHTML");
 
     // 2. Sign in as Ana (owner) and Ben (non-owner).
     provider.setUser({ sub: "owner-1", name: "Ana Owner", email: "ana@example.com" });
