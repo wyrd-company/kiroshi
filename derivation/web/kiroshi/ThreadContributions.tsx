@@ -1,3 +1,4 @@
+import { useViewParts } from "./view-parts.tsx";
 import { useRouter } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
 import {
@@ -96,6 +97,7 @@ export function ContributionView<P extends Point>({
   quiet?: boolean;
 }) {
   const view = useRef<HostedView<P> | null>(null);
+  const { createParts, overlay } = useViewParts();
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
   const pendingFailureFocus = useRef<ContributionState | null>(null);
@@ -107,6 +109,7 @@ export function ContributionView<P extends Point>({
     let disposed = false;
     let latestState: ContributionState | undefined;
     const hosted = hostView<P>(contribution, {
+      createParts,
       element,
       scope,
       host: {
@@ -211,6 +214,7 @@ export function ContributionView<P extends Point>({
   return (
     <>
       <div ref={container} tabIndex={-1} />
+      {overlay}
       {state.status === "mounting" ? (
         <p role="status">Loading {contribution.title}…</p>
       ) : null}
@@ -290,7 +294,15 @@ function DetailsWidget({ widget, scope }: { widget: RegisteredContribution<"thre
       className={cn("px-2", visible && "border-t border-border/65 pt-2 pb-2.5")}
       data-kiroshi-details-widget={widget.qualifiedId}
     >
-      <div ref={content} className="mx-px flow-root px-2.5">
+      <div
+        ref={content}
+        className={cn(
+          "mx-px flow-root px-2.5",
+          // A top-level stock row already has the same padding and a transparent 1px border.
+          "[&_[data-kiroshi-contribution]>[data-kiroshi-row]]:mx-[calc(-1px---spacing(2.5))]",
+          "[&_[data-kiroshi-contribution]>[data-kiroshi-row]]:w-[calc(100%+2px+--spacing(5))]",
+        )}
+      >
         <ContributionView<"thread-details-widget">
           quiet
           contribution={widget}

@@ -69,6 +69,49 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 
 `settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"` or later. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
 
+## Drawing in thread details
+
+Mount your content directly into `element`. The card supplies the same left and right inset as T3 Code's controls and separates each visible widget with a divider. Leave off outer margins and padding. When there is nothing to say, use `element.replaceChildren()`. Even a widget that appears later can leave the card completely empty in the meantime.
+
+Use `host.parts` in a view to get T3 Code's controls and theme. The helpers are optional. You can draw your own content or mix it with the parts. Use the parts in the document's light DOM so the app's styles reach them. A plugin with a shadow root supplies its own styles.
+
+```ts
+mount({ element, host }) {
+  const parts = host.parts!;
+  const more = element.ownerDocument.createElement("div");
+  more.textContent = "Resets Friday at noon";
+  more.hidden = true;
+  const row = parts.row({
+    icon: chartSvg,
+    label: "Storefront",
+    value: "18 of 30%",
+    expanded: false,
+    activate() {
+      more.hidden = !more.hidden;
+      row.ariaExpanded = String(!more.hidden);
+    },
+  });
+  element.append(row, more);
+}
+```
+
+- `row()` gives you an empty line to fill. You can also pass `icon` (an SVG string), `label` and a smaller `value`. Long labels and values have an ellipsis and the full text in their tooltip. Append the row directly to `element` so the hover area reaches the same edges as the rows above it.
+- With `activate`, the whole row is a button. For a disclosure, supply its initial `expanded` state and update `aria-expanded` when you show or hide the content. The last arrow points right when closed and down when open. For a menu, pass `menu: true` instead. Its last arrow always points down. A plain action has no arrow.
+- For a separate action, append `parts.iconButton("Try again", retrySvg, retry)` to a noninteractive row in place of its value. The title is both tooltip and accessible name. Keep buttons out of other buttons.
+- `parts.menu(anchor, items)` shows actions and tracks the menu row's `aria-expanded`. For a custom popup, use `parts.popup(anchor, content)` with an element you made. Either call returns a function that closes it. Escape closes it and returns focus to the anchor. Ending the mount closes it too.
+
+```ts
+const row = parts.row({
+  icon: chartSvg,
+  label: "Storefront",
+  menu: true,
+  activate() {
+    parts.menu(row, budgets.map((title) => ({ title, run: () => choose(title) })));
+  },
+});
+element.append(row);
+```
+
 ## Opening a page from the sidebar
 
 A `sidebar-page` gets an icon after T3 Code's own in the row at the bottom of the sidebar. Since contract version `1.3` it declares the icon:

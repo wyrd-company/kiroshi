@@ -18,6 +18,7 @@ import type {
   UnavailableReason,
   ViewInstance,
   ViewPointId,
+  ViewParts,
 } from "./contract.ts";
 import { codePointLength, promiseOf } from "./internal.ts";
 import type { RegisteredContribution } from "./registry.ts";
@@ -38,6 +39,8 @@ export interface HostViewOptions<P extends ViewPointId> {
   readonly scope: ScopeByPoint[P];
   /** The integration's implementation of the host calls. Calls after disposal or failure are dropped. */
   readonly host: HostByPoint[P];
+  /** Bind DOM helpers to the document and lifetime of each mount attempt. */
+  readonly createParts?: (document: Document, signal: AbortSignal) => ViewParts;
   readonly mountTimeoutMs?: number;
   readonly onStateChange?: (state: ContributionState) => void;
   /**
@@ -394,6 +397,8 @@ export function hostView<P extends ViewPointId>(
         return cleanup;
       };
     }
+    const parts = options.createParts?.(current.element.ownerDocument, current.controller.signal) ?? options.host.parts;
+    if (parts) Object.assign(guarded, { parts });
     return Object.freeze(guarded) as unknown as HostByPoint[P];
   };
 

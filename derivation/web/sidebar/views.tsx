@@ -1,3 +1,4 @@
+import { useViewParts } from "../host/view-parts.tsx";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -87,6 +88,7 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
   readonly quiet?: boolean;
   readonly onStateChange?: (state: ContributionState) => void;
 }) {
+  const { createParts, overlay } = useViewParts();
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
   const instance = useRef<HostedView<P> | null>(null);
@@ -102,6 +104,7 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
     if (!container.current) return;
     let disposing = false;
     const owner = hostView<P>(contribution, {
+      createParts,
       element: container.current,
       scope: latest.current.scope,
       // A mounted plugin can call the current navigation handlers after a router or registry update.
@@ -158,6 +161,7 @@ function MountedView<P extends Point>({ contribution, scope, host, focusOnOpen, 
   return (
     <div data-kiroshi-contribution={contribution.qualifiedId}>
       <div ref={container} />
+      {overlay}
       {message ? (
         <div ref={notice} tabIndex={-1} role="status" className="px-2 py-1 text-sm">
           {message}
