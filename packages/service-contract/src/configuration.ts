@@ -1608,7 +1608,7 @@ const isKeyList = (value: unknown): value is readonly string[] => Array.isArray(
 
 /** The installed plugins, as a check of a team base reads them. */
 export interface InstalledSettings extends Pick<ResolveEffectiveInput, "manifestSchemas" | "matchPatterns"> {
-  /** Every installed plugin, also those without settings, which have permissions to require. */
+  /** Every installed plugin, including those without settings. */
   readonly installed: readonly string[];
 }
 

@@ -249,7 +249,7 @@ test("the catalog, staged package and installed plugin disclose the same icon an
   const controller = await here.start();
   const session = await here.session(controller, "owner-1", "Ana");
   const icon = '<svg xmlns="http://www.w3.org/2000/svg"/>';
-  const uses = ["config.read"];
+  const uses = ["config.read", "agent.tools"];
   npm.publish(writePlugin(here.scratch, "1.0.0", { keywords: ["kiroshi-plugin"], manifest: { access: undefined, icon, uses }, backend: { backendContract: "1.6" } }));
   const body = { source: "npm", packageName: "@example/kiroshi-links", version: "1.0.0" };
   const headers = { "Kiroshi-Api-Version": "1.6" };

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:plugin-packages:schema:v1",
   "title": "Kiroshi plugin packages and trust 1.0",
-  "description": "Every value for Kiroshi plugin package manifests, trust decisions, version pins, the tarballs kept for each trusted version, legacy grant records, and startup validation.",
+  "description": "Every value for Kiroshi plugin package manifests, trust decisions, version pins, the tarballs kept for each trusted version, and startup validation.",
   "$defs": {
     "PluginId": {
       "description": "Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters.",
@@ -103,6 +103,7 @@
         "properties": { "required": true, "optional": true },
         "required": ["required", "optional"],
         "anyOf": [
+          { "properties": { "required": { "type": "array", "contains": { "const": "agent.tools" } }, "optional": { "type": "array", "contains": { "const": "agent.tools" } } } },
           { "properties": { "required": { "type": "array", "contains": { "const": "state.read" } }, "optional": { "type": "array", "contains": { "const": "state.read" } } } },
           { "properties": { "required": { "type": "array", "contains": { "const": "state.write" } }, "optional": { "type": "array", "contains": { "const": "state.write" } } } },
           { "properties": { "required": { "type": "array", "contains": { "const": "config.read" } }, "optional": { "type": "array", "contains": { "const": "config.read" } } } },

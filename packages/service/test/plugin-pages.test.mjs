@@ -20,7 +20,8 @@ const UI = new URL("../src/extensions/ui/", import.meta.url);
 const TITLES = { configuration: { title: "Link Titles", description: "Shows what a link leads to.", settings: { label: { type: "string" } } } };
 const LISTED = "/controller/plugins/add/npm/@example/kiroshi-links";
 
-test("permissions distinguish calls to this plugin from calls to another one", () => {
+test("owners see agent tools and the distinction between calls to this plugin and to another one", () => {
+  assert.equal(accessText("agent.tools", PLUGIN), "Gives agents tools");
   assert.equal(accessText(`plugin.invoke:${PLUGIN}`, PLUGIN), "Run another part of this plugin");
   assert.equal(accessText("plugin.invoke:example.notes", PLUGIN), "Run another plugin (example.notes)");
   assert.equal(accessText("plugin.invoke", PLUGIN), "Run any plugin you use");

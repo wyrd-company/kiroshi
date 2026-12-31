@@ -49,6 +49,7 @@ export function sourceName(source) {
 
 // The same words as T3 Code's Settings page.
 const ACCESS = {
+  "agent.tools": "Gives agents tools",
   "config.read": "Read your settings for this plugin",
   "state.read": "Read what it saved for you",
   "state.write": "Save data for you",

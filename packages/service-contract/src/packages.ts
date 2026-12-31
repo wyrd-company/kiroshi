@@ -937,7 +937,7 @@ export function validateDependencyGraph(
 /**
  * Evaluates whether moving from `previous` (if any) to `next` requires a fresh owner trust
  * decision, explicitly flagging runtime changes (`javascript` <-> `wasm`), frontend entry-point
- * additions, and newly requested permissions.
+ * additions, and newly declared uses.
  */
 export function assessTrustChange(previous: ParsedPluginManifest | null, next: ParsedPluginManifest): TrustChangeAssessment {
   const previousRuntime = previous?.backend?.runtime ?? null;

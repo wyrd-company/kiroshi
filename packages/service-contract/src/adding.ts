@@ -1,8 +1,7 @@
 // Adding a published plugin, and updating one, in one request: where a plugin can run and what its
 // code can reach there, and the one change that pins it and places it. The Controller also trusts the
 // package, checks it as any upgrade (`checkPinCompatibility`), publishes a team base revision with
-// who uses an added plugin or with what an update corrects, and approves the permissions it newly
-// requires for the owner who sent the request.
+// who uses an added plugin or with what an update corrects. Adding or updating accepts its uses.
 import { assignedPlugins, failedRequirement, labeledAgentTarget, targetKey, targetsOf } from "./assignment.ts";
 import { blockedTargets, denyUnlessOwner, exposure, leavesTargets, pin, place, refusal, repinned, sameExposure, trusted, withConfirmed } from "./changes.ts";
 import type { ChangeActor, ChangeOutcome } from "./changes.ts";

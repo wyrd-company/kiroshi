@@ -414,7 +414,7 @@ describe("plugin package schema and rules", () => {
       const result = validatePluginManifest({ ...pkg, kiroshi: manifest });
       assert.deepEqual([accepts(manifest), result.ok], [expected, expected], JSON.stringify(manifest));
     };
-    for (const name of ["state.read", "state.write", "config.read", "shared.read", "shared.write", "thread.read", "thread.command", "connection.call", "plugin.invoke", "message.check"]) {
+    for (const name of ["agent.tools", "state.read", "state.write", "config.read", "shared.read", "shared.write", "thread.read", "thread.command", "connection.call", "plugin.invoke", "message.check"]) {
       check({ ...frontend, access: { required: [...new Set(["state.read", name])], optional: [name] }, backend: { ...backend, backendContract: "1.2" } }, false);
     }
     for (const backendContract of ["1.0", "1.1", "1.10"]) {

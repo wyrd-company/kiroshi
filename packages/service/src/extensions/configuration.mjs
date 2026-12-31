@@ -3,7 +3,7 @@
 // `<state>/controller/configuration.json` (mode 600). A published base revision applies to every
 // signed-in user's next request, and personal changes validate and apply immediately. An
 // invocation reads the base revision it started with until it ends. Enabling a plugin never
-// grants permissions and never assigns a plugin to any target.
+// assigns it to a target.
 import { join } from "node:path";
 
 import {
@@ -136,7 +136,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       ...(lastValidBase !== undefined ? { lastValidBase } : {}),
       rollbackSnapshots: snapshotsAtOrBefore(entry.validSnapshots, targetBase.revision),
       ...checked,
-      // Configuration never grants permissions or assigns targets.
+      // Placement is independent of configuration.
       assignedTargetsByPlugin: {},
     });
     return { latest, targetBase, entry, manifests: checked.manifestSchemas, evaluated };
