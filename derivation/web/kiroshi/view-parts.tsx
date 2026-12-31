@@ -60,14 +60,19 @@ function makeButton(doc: Document, signal: AbortSignal, { label, activate, weigh
 
 // A plugin gets its nodes at once, and React draws nothing at once while it mounts a view. So T3 Code's
 // own components draw their nodes here, before any view exists, and each field takes copies.
-const drawnField = document.createElement("div");
-flushSync(() => createRoot(drawnField).render(<><Label /><Input nativeInput size="sm" type="text" /></>));
+function drawField() {
+  const drawn = document.createElement("div");
+  flushSync(() => createRoot(drawn).render(<><Label /><Input nativeInput size="sm" type="text" /></>));
+  return drawn;
+}
+// T3 Code's unit tests load this module in Node.js, where there is no page and no view.
+const drawnField = typeof document === "undefined" ? null : drawField();
 let fields = 0;
 
 function makeTextField(doc: Document, { label, hint, value = "" }: TextFieldOptions): TextField {
   const element = doc.createElement("div");
   element.className = "grid min-w-0 gap-1.5";
-  element.append(...[...drawnField.children].map((node) => doc.importNode(node, true)));
+  element.append(...[...drawnField!.children].map((node) => doc.importNode(node, true)));
   const input = element.querySelector("input")!;
   const id = input.id = `kiroshi-field-${++fields}`;
   const name = element.querySelector("label")!;
