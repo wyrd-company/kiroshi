@@ -97,6 +97,24 @@
           "uniqueItems": true
         }
       },
+      "not": {
+        "$comment": "JSON Schema cannot compare arbitrary strings across arrays. The Controller also checks scoped and custom names.",
+        "type": "object",
+        "properties": { "required": true, "optional": true },
+        "required": ["required", "optional"],
+        "anyOf": [
+          { "properties": { "required": { "type": "array", "contains": { "const": "state.read" } }, "optional": { "type": "array", "contains": { "const": "state.read" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "state.write" } }, "optional": { "type": "array", "contains": { "const": "state.write" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "config.read" } }, "optional": { "type": "array", "contains": { "const": "config.read" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "shared.read" } }, "optional": { "type": "array", "contains": { "const": "shared.read" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "shared.write" } }, "optional": { "type": "array", "contains": { "const": "shared.write" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "thread.read" } }, "optional": { "type": "array", "contains": { "const": "thread.read" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "thread.command" } }, "optional": { "type": "array", "contains": { "const": "thread.command" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "connection.call" } }, "optional": { "type": "array", "contains": { "const": "connection.call" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "plugin.invoke" } }, "optional": { "type": "array", "contains": { "const": "plugin.invoke" } } } },
+          { "properties": { "required": { "type": "array", "contains": { "const": "message.check" } }, "optional": { "type": "array", "contains": { "const": "message.check" } } } }
+        ]
+      },
       "additionalProperties": false
     },
     "FrontendEntryPoint": {
@@ -208,6 +226,10 @@
       "required": ["name", "title", "actions", "credential"],
       "additionalProperties": false
     },
+    "BackendFrom11": {
+      "type": "object",
+      "properties": { "backendContract": { "type": "string", "pattern": "^1\\.[1-9][0-9]*$" } }
+    },
     "BackendEntryPoint": {
       "description": "Optional backend entry point run inside a disposable worker process.",
       "type": "object",
@@ -238,6 +260,7 @@
         }
       },
       "dependentSchemas": {
+        "triggers": { "$ref": "#/$defs/BackendFrom11" },
         "check": { "type": "object", "properties": { "backendContract": { "type": "string", "pattern": "^1\\.([4-9]|[1-9][0-9]+)$" } } }
       },
       "required": ["runtime", "module", "backendContract", "operations"],
@@ -333,6 +356,21 @@
           },
           "if": { "properties": { "uses": { "type": "array", "contains": { "enum": ["shared.read", "shared.write", "agent.tools"] } } } },
           "then": { "properties": { "backend": true }, "required": ["backend"] }
+        },
+        "access": {
+          "type": "object",
+          "if": {
+            "properties": {
+              "access": {
+                "type": "object",
+                "anyOf": [
+                  { "properties": { "required": { "type": "array", "contains": { "const": "config.read" } } }, "required": ["required"] },
+                  { "properties": { "optional": { "type": "array", "contains": { "const": "config.read" } } }, "required": ["optional"] }
+                ]
+              }
+            }
+          },
+          "then": { "properties": { "backend": { "$ref": "#/$defs/BackendFrom11" } } }
         },
         "icon": { "type": "object", "properties": { "uses": true }, "required": ["uses"] },
         "connections": {

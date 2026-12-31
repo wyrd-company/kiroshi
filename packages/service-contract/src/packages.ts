@@ -156,6 +156,7 @@ export interface ParsedPluginManifest {
   readonly hostApi: VersionRange;
   readonly dependencies: Readonly<Record<PluginId, VersionRange>>;
   readonly access: AccessDeclaration;
+  readonly icon?: string;
   /** The plugin's own settings schema. A team base schema can only tighten it. */
   readonly configuration?: PluginConfigurationSchema;
   /** Where the manifest says the plugin is meant to run. `placeKinds` gives the default when it says nothing. */
@@ -406,7 +407,7 @@ export function validatePluginManifest(
     return { ok: false, issues };
   }
   const k = pkgJson.kiroshi;
-  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "uses", "access", "configuration", "places", "connections", "frontend", "backend"]);
+  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "uses", "icon", "access", "configuration", "places", "connections", "frontend", "backend"]);
   for (const key of Object.keys(k)) {
     if (!allowedKiroshiKeys.has(key)) {
       issues.push({ field: `kiroshi.${key}`, message: `Unknown kiroshi manifest field \`${key}\`.` });
@@ -464,6 +465,11 @@ export function validatePluginManifest(
   if (k.uses !== undefined) {
     if (k.access !== undefined) issues.push({ field: "kiroshi.uses", message: "`kiroshi.uses` replaces `kiroshi.access`, so a manifest has one of them." });
     requiredAccess = parseAccessList(k.uses, "kiroshi.uses", issues);
+  }
+  // Match the frontend image limits without a DOM. The browser parses the image before rendering.
+  const icon = k.icon;
+  if (icon !== undefined && (k.uses === undefined || typeof icon !== "string" || icon.length > 8192 || /\p{Surrogate}/u.test(icon) || !/^\s*<svg\s[^>]*\bxmlns=(["'])http:\/\/www\.w3\.org\/2000\/svg\1/u.test(icon) || encodeURIComponent(icon).replace(/%../gu, ".").length > 8192)) {
+    issues.push({ field: "kiroshi.icon", message: "An icon needs uses and a standalone SVG image of at most 8192 UTF-8 bytes." });
   }
   const declaredAccess = new Set<AccessName>([...requiredAccess, ...optionalAccess]);
 
@@ -643,6 +649,7 @@ export function validatePluginManifest(
 
           let tool: ToolDeclaration | undefined;
           if (rawOp.tool !== undefined) {
+            if (k.uses !== undefined) issues.push({ field: `${prefix}.tool`, message: "A plugin with uses exports its tools from the backend." });
             if (!isRecord(rawOp.tool)) {
               issues.push({ field: `${prefix}.tool`, message: "Operation `tool` must be an object." });
             } else {
@@ -836,6 +843,7 @@ export function validatePluginManifest(
       hostApi,
       dependencies,
       access: { required: requiredAccess, optional: optionalAccess },
+      ...(typeof icon === "string" && { icon }),
       ...(configuration ? { configuration } : {}),
       ...(places ? { places } : {}),
       ...(connections ? { connections } : {}),

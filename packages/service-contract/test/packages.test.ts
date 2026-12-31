@@ -412,6 +412,28 @@ describe("plugin package schema and rules", () => {
     assert.equal(validateHostOperationRequest("unknown.op", {}, "1.5").ok, false);
   });
 
+  it("agrees with the published schema on overlapping legacy access, config.read and thread.created", () => {
+    const pkg = validPkg();
+    const { backend, ...frontend } = pkg.kiroshi;
+    const accepts = ajv.getSchema(`${schema.$id}#/$defs/KiroshiManifest`)!;
+    const check = (manifest: object, expected: boolean) => {
+      const result = validatePluginManifest({ ...pkg, kiroshi: manifest });
+      assert.deepEqual([accepts(manifest), result.ok], [expected, expected], JSON.stringify(manifest));
+    };
+    for (const name of ["state.read", "state.write", "config.read", "shared.read", "shared.write", "thread.read", "thread.command", "connection.call", "plugin.invoke", "message.check"]) {
+      check({ ...frontend, access: { required: [...new Set(["state.read", name])], optional: [name] }, backend: { ...backend, backendContract: "1.2" } }, false);
+    }
+    for (const backendContract of ["1.0", "1.1", "1.10"]) {
+      const current = { ...backend, backendContract };
+      const triggers = [{ name: "created", event: "thread.created", operation: "example.notes/v1/echo", target: "thread-server" }];
+      check({ ...frontend, backend: { ...current, triggers } }, backendContract !== "1.0");
+      for (const access of [{ required: ["state.read", "config.read"] }, { required: ["state.read"], optional: ["config.read"] }]) {
+        check({ ...frontend, access, backend: current }, backendContract !== "1.0");
+        check({ ...frontend, access, frontend: { module: "index.js" } }, true);
+      }
+    }
+  });
+
   it("reads the single list of uses with backend contract 1.6 alone", () => {
     const { access: _access, ...kiroshi } = validPkg().kiroshi as Record<string, unknown> & { readonly backend: object };
     const listed = (backendContract: string, more: object = {}) => {
@@ -421,6 +443,13 @@ describe("plugin package schema and rules", () => {
     const valid = listed("1.6");
     assert.ok(valid.ok);
     assert.deepEqual(valid.manifest.access, { required: ["state.read", "state.write"], optional: [] });
+    const icon = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const withIcon = listed("1.6", { icon });
+    assert.ok(withIcon.ok);
+    assert.equal(withIcon.manifest.icon, icon);
+    assert.equal(listed("1.6", { icon: icon.replace("/>", `>${"é".repeat(4096)}</svg>`) }).ok, false);
+    const operation = { ...validPkg().kiroshi.backend.operations[0], tool: { name: "echo", target: "controller" } };
+    assert.equal(listed("1.6", { backend: { ...kiroshi.backend, backendContract: "1.6", operations: [operation] } }).ok, false);
     assert.equal(listed("1.5").ok, false);
     assert.equal(listed("1.6", { access: { required: [] } }).ok, false);
   });
