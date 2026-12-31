@@ -344,6 +344,9 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
   return {
     handles: (pathname) => pathname === EVENTS_PATH,
 
+    /** One person may have several windows connected to the Controller. */
+    connectedUsers: () => new Set(Array.from(sessions.values(), ({ user }) => user.userId)),
+
     /** Registers a callback computing each user's current availability view. */
     attachAvailabilityProvider(provider) {
       availabilityProvider = provider;

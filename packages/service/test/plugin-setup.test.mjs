@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { createSetup } from "../src/extensions/setup.mjs";
 import { add, PLUGIN, requestFor, stage, world, writePlugin } from "./support/adding.mjs";
 import { openEvents } from "./support/extensions.mjs";
 import { CONTRACT_HEADERS as headers, waitFor } from "./support/policy-helpers.mjs";
@@ -22,9 +23,9 @@ export function checkSetup({ settings, owner }) {
   return true;
 }`;
 
-async function fixture(t) {
+async function fixture(t, options) {
   const here = await world(t);
-  let controller = await here.start();
+  let controller = await here.start(options);
   const ana = await here.session(controller, "owner-1", "Ana");
   const ben = await here.session(controller, "ben", "Ben");
   const api = (...args) => controller.api(...args);
@@ -109,7 +110,9 @@ test("a silent check preserves one ready person across restart, leaves the other
   assert.equal(attempt.status, 422);
   assert.deepEqual(attempt.body.error.setup, ben.setup);
   assert.equal((await f.read(f.ben)).personal.revision, 1);
-  t.diagnostic(JSON.stringify({ elapsedMs: Date.now() - start, Ben: ben.setup, Ana: ana.setup, save: attempt.status, revision: 1 }));
+  const elapsedMs = Date.now() - start;
+  assert.ok(elapsedMs < 10_000, "the window still has time to receive the answer");
+  t.diagnostic(JSON.stringify({ elapsedMs, Ben: ben.setup, Ana: ana.setup, save: attempt.status, revision: 1 }));
   for (const failure of ["broken", "invalid"]) {
     await f.team(failure);
     assert.deepEqual((await f.plugin(f.ben)).setup, ben.setup);
@@ -177,6 +180,7 @@ test("sign-in, a host request, enablement and a changed pin refresh the caller's
   answer("Before sign-in");
   await f.install(load, { places: ["controller"], use: "off" });
   assert.deepEqual((await f.plugin(f.ben)).setup, { ready: false, problem: "Before sign-in" });
+  assert.equal((await f.plugin(f.ana)).setup.problem, "Before sign-in");
   answer("Signed in again");
   const session = await f.here.session(f.controller, "ben", "Ben");
   assert.equal((await f.plugin(session)).setup.problem, "Signed in again");
@@ -217,4 +221,111 @@ test("a team change while a draft is being checked prevents a stale commit", asy
   assert.equal((await saving).status, 409);
   assert.equal((await f.read(f.ben)).personal.revision, 0);
   assert.equal((await f.plugin(f.ben)).setup.problem, "Changed while saving");
+});
+
+test("after restart a connected person hears that team settings made them ready", async (t) => {
+  const f = await fixture(t);
+  await f.install('export const checkSetup = ({ owner }) => owner.team === "open" || "Closed";');
+  assert.equal((await f.plugin(f.ben)).setup.ready, false);
+  await f.restart();
+  const events = await openEvents(f.controller, { origin: f.controller.origin });
+  t.after(() => events.socket.close());
+  events.send({ type: "hello", apiVersion: "1.6", session: f.ben });
+  events.send({ type: "subscribe", topic: "plugins", subscriptionId: "plugins" });
+  assert.ok(await events.next(({ type }) => type === "subscribed"));
+  await f.team("open");
+  assert.ok(await events.next(({ event }) => event?.pluginId === PLUGIN && event.change === "updated"));
+  assert.deepEqual((await f.plugin(f.ben)).setup, { ready: true });
+});
+
+test("a cold read of plugins and People during a save does not invalidate the draft", async (t) => {
+  const f = await fixture(t);
+  const started = join(f.here.scratch, "started");
+  const finish = join(f.here.scratch, "finish");
+  await f.install(`import { existsSync, writeFileSync } from "node:fs";
+    export async function checkSetup({ settings }) {
+      if (!settings.key) return "Missing key";
+      writeFileSync(${JSON.stringify(started)}, "started");
+      while (!existsSync(${JSON.stringify(finish)})) await new Promise(resolve => setTimeout(resolve, 10));
+      return true;
+    }`);
+  await f.restart();
+  const saving = f.save(f.ben, "public-example");
+  await waitFor(() => existsSync(started), { label: "the draft reaches the worker" });
+  assert.equal((await f.plugin(f.ben)).setup.ready, false);
+  assert.equal((await f.people()).find(({ user }) => user.name === "Ben").finished, false);
+  writeFileSync(finish, "done");
+  const result = await saving;
+  assert.equal(result.status, 200, JSON.stringify(result.body.error));
+  assert.deepEqual((await f.plugin(f.ben)).setup, { ready: true });
+});
+
+test("team edits recheck just the changed plugin for connected people, once per person", async (t) => {
+  const f = await fixture(t);
+  const calls = join(f.here.scratch, "calls");
+  const load = `import { appendFileSync } from "node:fs";
+    export function checkSetup({ owner }) {
+      appendFileSync(${JSON.stringify(calls)}, (owner.team || "initial") + "\\n");
+      return true;
+    }`;
+  await f.install(load);
+  await Promise.all([f.plugin(f.ana), f.plugin(f.ben)]);
+  for (let i = 0; i < 2; i++) {
+    const events = await openEvents(f.controller, { origin: f.controller.origin });
+    t.after(() => events.socket.close());
+    events.send({ type: "hello", apiVersion: "1.6", session: f.ben });
+    assert.ok(await events.next(({ type }) => type === "welcome"));
+  }
+  writeFileSync(calls, "");
+  await f.team("changed");
+  await f.plugin(f.ben);
+  await f.people();
+  const directory = writePlugin(f.here.scratch, "1.0.0", { pluginId: "example.other", name: "@example/kiroshi-other" });
+  const staged = await stage(f.controller, f.ana, { kind: "local", directory });
+  assert.equal((await add(f.controller, f.ana, requestFor(staged, "install-other"))).status, 201);
+  await f.plugin(f.ben);
+  await f.people();
+  assert.equal(readFileSync(calls, "utf8"), "changed\n");
+  const signedIn = await f.here.session(f.controller, "owner-1", "Ana");
+  await f.plugin(signedIn);
+  assert.equal(readFileSync(calls, "utf8"), "changed\nchanged\n");
+});
+
+test("a full Controller queue never becomes a cached plugin fault", async (t) => {
+  const f = await fixture(t, { workerLimits: { maxConcurrentPerPlugin: 1, maxQueuedPerPlugin: 1 } });
+  const marker = join(f.here.scratch, "busy");
+  const finish = join(f.here.scratch, "finish");
+  await f.install(`import { existsSync, writeFileSync } from "node:fs";
+    export async function checkSetup() {
+      writeFileSync(${JSON.stringify(marker)}, "started");
+      while (!existsSync(${JSON.stringify(finish)})) await new Promise(resolve => setTimeout(resolve, 10));
+      return true;
+    }`);
+  const first = f.retry(f.ana);
+  await waitFor(() => existsSync(marker), { label: "first worker started" });
+  const attempts = [f.save(f.ana, "public-example"), f.retry(f.ben)];
+  const busy = await Promise.race(attempts);
+  writeFileSync(finish, "done");
+  assert.equal(busy.status, 503);
+  assert.deepEqual(busy.body.error.target, { kind: "controller" });
+  assert.equal(busy.body.error.setup, undefined);
+  assert.equal((await first).status, 200);
+  assert.deepEqual((await Promise.all(attempts)).map(({ status }) => status).sort(), [200, 503]);
+  assert.deepEqual((await f.plugin(f.ben)).setup, { ready: true });
+});
+
+test("a later backend minor version checks drafts and only a real invalidation makes one stale", async () => {
+  const entry = { pluginId: PLUGIN, pinned: { manifest: { backend: { runtime: "javascript", backendContract: "1.7" } }, trust: { revokedAt: null } } };
+  const setup = createSetup({
+    plugins: { isStartupValidated: () => true, getInstalledPlugin: () => entry, listInstalledPlugins: () => [entry] },
+    configuration: { wasReady: () => false, rememberReady() {}, setupInput: () => ({ settings: {} }) },
+    events: { connectedUsers: () => new Set(), notifyPluginChanged() {} },
+    workerHost: { checkSetup: async ({ input }) => input.settings.key ? true : "Needs a key" },
+  });
+  assert.deepEqual(await setup.status("ben", PLUGIN), { ready: false, problem: "Needs a key" });
+  const proposed = { [PLUGIN]: { settings: { key: "public-example" } } };
+  const save = setup.checkDraft("ben", [], [{ plugins: proposed }], proposed, {});
+  setup.changed(PLUGIN, "ben");
+  assert.throws((await save).accept, { status: 409 });
+  setup.close();
 });

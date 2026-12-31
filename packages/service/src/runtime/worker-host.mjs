@@ -289,6 +289,8 @@ export function createWorkerHost({
         waiterHandle = null;
         if (settled) return { ...settleOutcome, durationMs: Math.round(performance.now() - startedAt) };
         if (error instanceof SlotError) {
+          // No setup worker ran. Let the Controller report its own load separately from a plugin fault.
+          if (mode === "setup" && error.code === "timeout") throw error;
           if (error.code === "cancelled") {
             return { outcome: "error", error: cancelledError(error.message), effects, progress: "not_started", durationMs: Math.round(performance.now() - startedAt) };
           }

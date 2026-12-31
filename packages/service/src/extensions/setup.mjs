@@ -2,32 +2,39 @@
 // Only the readiness bit survives a restart. Messages stay in memory for that person's window.
 import { isDeepStrictEqual } from "node:util";
 
-import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
-import { CHECK_MS } from "../runtime/check.mjs";
+import { SlotError } from "../runtime/limits.mjs";
 import { ConfigurationRequestError } from "./configuration.mjs";
 
-export function createSetup({ plugins, accounts, configuration, workerHost, events, log }) {
+// Stay inside the window's ten-second deadline for the whole request.
+const SETUP_MS = 5_000;
+const supportsSetup = (backend) => backend?.runtime === "javascript" && acceptsVersion(backend.backendContract, "1.6");
+
+export function createSetup({ plugins, configuration, workerHost, events, log }) {
   const stopped = new AbortController();
   const current = new Map();
+  const drafts = new Set();
+  const lastReady = (userId, entry) => !supportsSetup(entry.pinned.manifest.backend) || configuration.wasReady(userId, entry.pluginId);
   const keyOf = (userId, pluginId) => `${userId} ${pluginId}`;
   const notify = (userId, pluginId) => events.notifyPluginChanged(pluginId, "updated", userId);
 
   async function ask(userId, entry, input, signal) {
     const { pluginId, releaseDir, pinned: { manifest, trust } } = entry;
     const backend = manifest.backend;
-    if (backend?.runtime !== "javascript" || backend.backendContract !== "1.6") return { ready: true };
+    if (!supportsSetup(backend)) return { ready: true };
     const fault = () => ({ ready: configuration.wasReady(userId, pluginId), unavailable: true });
     if (!plugins.isStartupValidated() || trust.revokedAt !== null) return fault();
     try {
-      const answer = await workerHost.checkSetup({ pluginId, userId, packageDir: releaseDir, module: backend.module, input: input ?? configuration.setupInput(userId, pluginId), deadlineMs: CHECK_MS, signal });
+      const answer = await workerHost.checkSetup({ pluginId, userId, packageDir: releaseDir, module: backend.module, input: input ?? configuration.setupInput(userId, pluginId), deadlineMs: SETUP_MS, signal });
       if (answer === true) return { ready: true };
       if (!isApiValue("SetupAnswer", answer)) return fault();
       const messages = typeof answer === "string" ? [answer] : Object.values(answer);
       if (messages.some((message) => !message.trim())) return fault();
       if (typeof answer === "object" && Object.keys(answer).some((key) => !Object.hasOwn(manifest.configuration?.settings ?? {}, key))) return fault();
       return { ready: false, problem: answer };
-    } catch {
+    } catch (error) {
+      if (error instanceof SlotError) throw new ConfigurationRequestError(503, "unavailable", "The Controller is busy. Try again.", { target: { kind: "controller" } });
       return fault();
     }
   }
@@ -41,34 +48,62 @@ export function createSetup({ plugins, accounts, configuration, workerHost, even
     const entry = plugins.getInstalledPlugin(pluginId);
     if (!entry || stopped.signal.aborted) return Promise.resolve({ ready: false, unavailable: true });
     const abort = new AbortController();
-    const pending = { abort, answer: previous?.answer };
+    const pending = { pluginId, userId, abort, answer: previous?.answer ?? { ready: lastReady(userId, entry) } };
     current.set(key, pending);
     // Installation can also publish a team revision. Start once both are in force.
     pending.promise = Promise.resolve().then(async () => {
-      if (abort.signal.aborted) return status(userId, pluginId);
+      if (abort.signal.aborted) return current.get(key)?.promise ?? pending.answer;
       const answer = await ask(userId, entry, null, abort.signal);
-      if (current.get(key) !== pending) return status(userId, pluginId);
+      if (current.get(key) !== pending) return current.get(key)?.promise ?? pending.answer;
       if (!answer.unavailable) configuration.rememberReady(userId, pluginId, answer.ready);
-      if (refresh && !isDeepStrictEqual(pending.answer ?? { ready: true }, answer)) notify(userId, pluginId);
+      if (refresh && !isDeepStrictEqual(pending.answer, answer)) notify(userId, pluginId);
       pending.answer = answer;
       return answer;
+    }).catch((error) => {
+      // A full queue says nothing about the plugin. The next read can try again.
+      if (current.get(key) === pending) current.delete(key);
+      throw error;
     });
     return pending.promise;
   }
 
+  function refreshPerson(pluginId, userId) {
+    status(userId, pluginId, true).catch(() => log("setup-failed", { pluginId }));
+  }
+
+  function signedIn(userId) {
+    for (const { pluginId } of plugins.listInstalledPlugins()) refreshPerson(pluginId, userId);
+  }
+
   function refresh(pluginId, userId) {
-    const users = userId === undefined ? accounts.people().map(({ user }) => user.userId) : [userId];
-    const ids = pluginId === undefined ? plugins.listInstalledPlugins().map((entry) => entry.pluginId) : [pluginId];
-    for (const id of ids) {
-      for (const person of users) {
-        if (!plugins.getInstalledPlugin(id)) {
-          const key = keyOf(person, id);
-          current.get(key)?.abort?.abort();
-          current.delete(key);
-          continue;
-        }
-        status(person, id, true).catch(() => log("setup-failed", { pluginId: id }));
-      }
+    const connected = events.connectedUsers();
+    const installed = plugins.getInstalledPlugin(pluginId);
+    // Drop stale answers without asking about offline people. People reads the last saved decision.
+    for (const [key, cached] of current) {
+      if (cached.pluginId !== pluginId || (userId !== undefined && cached.userId !== userId)) continue;
+      if (installed && connected.has(cached.userId)) continue;
+      current.delete(key);
+      cached.abort?.abort();
+    }
+    if (!installed) return;
+    for (const id of connected) {
+      if (userId === undefined || userId === id) refreshPerson(pluginId, id);
+    }
+  }
+
+  function changed(pluginId, userId) {
+    // Only a plugin's own invalidation can change its decision independently of the pin and revisions.
+    for (const draft of drafts) {
+      if (draft.pluginId === pluginId && (userId === undefined || userId === draft.userId)) draft.stale = true;
+    }
+    refresh(pluginId, userId);
+  }
+
+  function teamChanged(base, previous) {
+    for (const { pluginId } of plugins.listInstalledPlugins()) {
+      const inputs = (revision) => [revision.layer.plugins[pluginId]?.settings, revision.owner?.[pluginId], revision.locked?.[pluginId], revision.schemas[pluginId]];
+      const on = (revision) => revision.required?.[pluginId] || revision.layer.plugins[pluginId]?.enabled;
+      if ((!on(previous) && on(base)) || !isDeepStrictEqual(inputs(previous), inputs(base))) refresh(pluginId);
     }
   }
 
@@ -80,16 +115,20 @@ export function createSetup({ plugins, accounts, configuration, workerHost, even
       return settings && Object.keys(settings).length ? [settings] : [];
     });
     const entries = plugins.listInstalledPlugins().filter(({ pluginId }) => !isDeepStrictEqual(values(saved, pluginId), values(proposed, pluginId)));
-    const checks = await Promise.all(entries.map(async (entry) => {
-      const { pluginId } = entry;
-      const previous = current.get(keyOf(userId, pluginId));
-      const result = await ask(userId, entry, { settings: after[pluginId]?.settings ?? {}, owner: owner?.[pluginId] ?? {} }, stopped.signal);
-      return { pluginId, previous, result, pinned: entry.pinned };
-    }));
+    const checks = entries.map((entry) => ({ entry, pluginId: entry.pluginId, userId }));
+    try {
+      await Promise.all(checks.map(async (draft) => {
+        const { pluginId } = draft;
+        drafts.add(draft);
+        draft.result = await ask(userId, draft.entry, { settings: after[pluginId]?.settings ?? {}, owner: owner?.[pluginId] ?? {} }, stopped.signal);
+      }));
+    } finally {
+      for (const draft of checks) drafts.delete(draft);
+    }
     return {
       accept() {
-        for (const { pluginId, previous, pinned, result } of checks) {
-          if (plugins.getInstalledPlugin(pluginId)?.pinned !== pinned || current.get(keyOf(userId, pluginId)) !== previous) {
+        for (const { pluginId, entry, stale, result } of checks) {
+          if (plugins.getInstalledPlugin(pluginId)?.pinned !== entry.pinned || stale) {
             throw new ConfigurationRequestError(409, "revision_conflict", "The plugin changed. Reload before saving.");
           }
           if (result.unavailable || !result.ready) {
@@ -100,9 +139,10 @@ export function createSetup({ plugins, accounts, configuration, workerHost, even
         return entries.map(({ pluginId }) => pluginId);
       },
       committed() {
-        for (const { pluginId, previous, result } of checks) {
+        for (const { pluginId, result } of checks) {
+          const previous = current.get(keyOf(userId, pluginId));
           previous?.abort?.abort();
-          current.set(keyOf(userId, pluginId), { promise: Promise.resolve(result), answer: result });
+          current.set(keyOf(userId, pluginId), { pluginId, userId, promise: Promise.resolve(result), answer: result });
           if (!isDeepStrictEqual(previous?.answer, result)) notify(userId, pluginId);
         }
       },
@@ -110,7 +150,7 @@ export function createSetup({ plugins, accounts, configuration, workerHost, even
   }
 
   return {
-    status, refresh, checkDraft,
+    status, refresh, changed, signedIn, refreshPerson, teamChanged, lastReady, checkDraft,
     close() {
       stopped.abort();
       for (const entry of current.values()) entry.abort?.abort();

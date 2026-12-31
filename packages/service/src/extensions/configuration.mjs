@@ -210,6 +210,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
         personal[userId] = { state: entry.state, lastValidBaseRevision: base.revision, validSnapshots: { ...entry.validSnapshots, [String(base.revision)]: resolved.effective } };
       }
     }
+    const previous = latestBase();
     const next = { ...store, baseHistory: [...store.baseHistory, base], personal };
     return {
       file,
@@ -217,7 +218,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       done() {
         Object.assign(store, next);
         log("configuration-base-published", { user: base.publishedBy.userId, revision: base.revision, plugins: Object.keys(base.layer.plugins).length });
-        notify(basePublishListeners, base.revision);
+        notify(basePublishListeners, base, previous);
       },
     };
   }

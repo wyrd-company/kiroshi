@@ -281,13 +281,13 @@ export function createPluginRoutes({
       /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/people$/u,
       async (request, [pluginId]) => {
         enforceRead(contractCaller(request, "1.3"), "plugin-people");
-        installedPlugin(pluginId);
-        const people = await Promise.all(accounts.people().map(async ({ user, lastSeenAt }) => ({
+        const entry = installedPlugin(pluginId);
+        const people = accounts.people().map(({ user, lastSeenAt }) => ({
           user,
           ...(lastSeenAt && { lastSeenAt }),
           enabled: configuration.isEnabledFor(user.userId)(pluginId),
-          ...setupProgress(await setup.status(user.userId, pluginId)),
-        })));
+          ...setupProgress({ ready: setup.lastReady(user.userId, entry) }),
+        }));
         return [200, { pluginId, people }];
       },
     ],

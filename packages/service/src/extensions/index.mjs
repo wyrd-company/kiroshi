@@ -78,7 +78,7 @@ export function createExtensions({
     ttlMs: settings.sessionTtlMs,
     clock,
     latestBaseRevision: () => configuration.latestBaseRevision(),
-    signedIn: (userId) => setup.refresh(undefined, userId),
+    signedIn: (userId) => setup.signedIn(userId),
   });
   const signIn = createSignIn({
     oidc: { ...settings.oidc, clientSecretProvider: resolvedSecretProvider },
@@ -106,7 +106,7 @@ export function createExtensions({
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
     log,
   });
-  const setup = createSetup({ plugins, accounts, configuration, workerHost: controllerWorkerHost, events, log });
+  const setup = createSetup({ plugins, configuration, workerHost: controllerWorkerHost, events, log });
   const secrets = createStoredSecrets({ vault, log });
   const connections = createConnections({
     dir,
@@ -121,7 +121,7 @@ export function createExtensions({
     connections,
     pairingPolicy,
     connectionExecutor,
-    setupChanged: setup.refresh,
+    setupChanged: setup.changed,
     readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(userId === undefined ? null : accounts.user(userId), baseRevision, pluginId),
     sharedUserName: accounts.sharedName,
     identity,
@@ -169,7 +169,7 @@ export function createExtensions({
   adding.recover();
   const unsubConfigAvailability = configuration.onPersonalChange((userId, { plugins: now }, { plugins: before }, checked) => {
     const turnedOn = Object.keys(now).filter((pluginId) => now[pluginId].enabled && before[pluginId]?.enabled !== true);
-    for (const id of turnedOn) if (!checked.includes(id)) setup.refresh(id, userId);
+    for (const id of turnedOn) if (!checked.includes(id)) setup.refreshPerson(id, userId);
     const model = agents.getControllerModel();
     for (const agent of model.agents.filter(({ state }) => state !== "revoked")) {
       const placed = placedBeside(model, agent);
@@ -178,8 +178,8 @@ export function createExtensions({
     events.notifyAvailabilityChanged(userId);
     events.notifyConfigurationChanged(userId);
   });
-  const unsubBasePublish = configuration.onBasePublish(() => {
-    setup.refresh();
+  const unsubBasePublish = configuration.onBasePublish((base, previous) => {
+    setup.teamChanged(base, previous);
     events.notifyConfigurationChanged();
     events.notifyAvailabilityChanged();
   });
