@@ -75,12 +75,17 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
       throw answered(error, source);
     }
 
-    const { stagedId, manifest, exposure } = staged;
+    const { stagedId, manifest } = staged;
     // The package is what gets installed, so it says what the plugin is called, whatever its source says of it.
     const { title: _title, description: _description, uses: _uses, icon: _icon, connections: _connections, ...published } = release.plugin;
     const plugin = { ...published, ...disclosureOf(manifest), ...wordsOf(manifest, release.metadata.description) };
+    return { stagedId, plugin, ...partsOf(staged) };
+  }
+
+  /** What an owner reads of a package before it is added: whether it has a part in T3 Code, and what its backend's code can read on the Controller. */
+  function partsOf({ manifest, exposure }) {
     const controllerReach = exposure.kind === "account" ? { kind: "account", stores: exposure.stores } : { kind: "host-operations" };
-    return { stagedId, plugin, hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }) };
+    return { hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }) };
   }
 
   /** The installed plugin that a version is newer than. */
@@ -112,6 +117,22 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
       if (!definesPluginRequest(request.headers[VERSION_HEADER], body)) throw malformed("Staging a package of a GitHub organization needs Kiroshi API 1.3.");
       const staged = await stageFrom(body.source, user, body.packageName, body.version);
       return [201, stagedPluginIn({ ...staged, ...adding.review(user, staged.stagedId) }, request.headers[VERSION_HEADER])];
+    },
+
+    /**
+     * Stages a package that no source lists, from a folder or another registry. It answers what the same
+     * pages need as for a listed one: `installed` when the plugin is there from the same place, and what
+     * an update changes when the package is newer.
+     */
+    async stageUnlisted(user, source, controllerModel) {
+      const report = await plugins.stagePackage(user, source, { controllerModel });
+      const { stagedId, manifest } = report;
+      const { pluginId, packageName, version } = manifest;
+      const entry = plugins.staged(stagedId);
+      const installed = plugins.hasSameOrigin(entry) ? plugins.getInstalledPlugin(pluginId).version : undefined;
+      const plugin = { packageName, version, pluginId, ...disclosureOf(manifest), ...wordsOf(manifest, entry.description) };
+      const isNewer = installed !== undefined && comparePackageVersions(version, installed) > 0;
+      return [201, { ...report, plugin, ...partsOf(report), ...(installed && { installed }), ...(isNewer ? adding.reviewUpdate(user, stagedId) : adding.review(user, stagedId)) }];
     },
 
     /** Stages a newer version of an installed plugin from where the plugin came from. */

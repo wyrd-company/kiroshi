@@ -46,6 +46,12 @@ export function sourceName(source) {
   return origin === NPM ? "npm" : host;
 }
 
+/** What the Controller said, closed so that a sentence can follow. */
+export const closed = (message) => (/[.!?]$/u.test(message) ? message : `${message}.`);
+
+/** An installed package and where it came from, inside a sentence. */
+export const originOf = ({ packageName, source }) => `${packageName} from ${sourceName(source).replace(/^A /u, "a ")}`;
+
 export { accessText, useLines } from "./plugin-uses.js";
 
 export const targetKey = (target) => (target.kind === "controller" ? "controller" : target.agentId);

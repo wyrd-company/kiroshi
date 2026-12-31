@@ -321,14 +321,21 @@ export function createPluginManager({
     if (error !== undefined) throw new PluginLifecycleError(409, error.code, error.message, error);
   }
 
-  /** Keeps the working pin when a request brings another package, or one from elsewhere than the installed plugin. Somebody else can own the same name there. */
-  function assertSameOrigin({ manifest: { pluginId, packageName }, source }) {
+  /** Whether a staged release is the installed plugin's package, from where that came from. */
+  function hasSameOrigin({ manifest: { pluginId, packageName }, source }) {
     const record = pluginStore.plugins[pluginId];
-    if (record === undefined) return;
+    const pinned = record?.releases[record.version];
+    return pinned !== undefined && pinned.manifest.packageName === packageName && placeOf(pinned.source) === placeOf(source);
+  }
+
+  /** Keeps the working pin when a request brings another package, or one from elsewhere than the installed plugin. Somebody else can own the same name there. */
+  function assertSameOrigin(entry) {
+    const { manifest: { pluginId, packageName }, source } = entry;
+    const record = pluginStore.plugins[pluginId];
+    if (record === undefined || hasSameOrigin(entry)) return;
     const pinned = record.releases[record.version];
     const said = (name, from) => `\`${name}\` from ${placeOf(from)}`;
     const [own, brought] = [said(pinned.manifest.packageName, pinned.source), said(packageName, source)];
-    if (own === brought) return;
     throw new PluginLifecycleError(409, "refused", `\`${pluginId}\` is ${own}, and takes no version of ${brought}. To change where it comes from, remove the plugin and add it again.`, { reason: "incompatible_upgrade", names: [pluginId] });
   }
 
@@ -570,6 +577,7 @@ export function createPluginManager({
           stagedId,
           stageDir,
           manifest,
+          description: pkgJson.description,
           integrity: fetched.primary.integrity,
           source: { ...fetched.sourceDescriptor, ...published },
           primaryBytes: fetched.primary.tarballBytes,
@@ -621,6 +629,7 @@ export function createPluginManager({
     beforeTrust,
     assertCompatible,
     assertSameOrigin,
+    hasSameOrigin,
     assertConfigurationCompatible,
     loadStagedBackend,
     trustedRecord,

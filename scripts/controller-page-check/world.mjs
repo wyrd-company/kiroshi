@@ -247,7 +247,11 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       addMachine,
       pair,
       stop,
-      folder: (id) => join(scratch, `${id}-${PLUGINS.find((item) => item.id === id).version}`),
+      /** A plugin's package in a folder, with `changes` when it is another version than the published one. */
+      folder(id, changes) {
+        const plugin = PLUGINS.find((item) => item.id === id);
+        return changes ? writePackage(scratch, { ...plugin, ...changes }) : join(scratch, `${id}-${plugin.version}`);
+      },
       async sharedRule(id) {
         await applyOwnerChange(controller, sessions.ana, { kind: "policy.put", policy: "editors", plugins: [id] });
         await applyOwnerChange(controller, sessions.ana, { kind: "binding.create", policy: "editors", selector: { kind: "controller" } });

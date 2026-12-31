@@ -141,7 +141,9 @@ async function fetchBounded(url, { headers = {}, maxBytes = DEFAULT_MAX_TARBALL_
     delete sendHeaders.Authorization;
   }
 
-  const response = await fetch(targetUrl, { headers: sendHeaders, redirect: "manual" });
+  const response = await fetch(targetUrl, { headers: sendHeaders, redirect: "manual" }).catch(() => {
+    throw new PackageSourceError("source_unreachable", `The registry at ${targetUrl.host} does not answer.`, 502);
+  });
   if (response.status >= 300 && response.status < 400) {
     throw new PackageSourceError("registry_error", `Registry redirect refused (${response.status}) to prevent credential or host leakage.`, 502);
   }
@@ -219,10 +221,10 @@ export async function fetchPackageSource(source, { maxTarballBytes = DEFAULT_MAX
     try {
       stat = statSync(dir);
     } catch {
-      throw new PackageSourceError("not_found", `Local package directory does not exist: ${dir}`, 404);
+      throw new PackageSourceError("not_found", `There is no folder ${dir} on the Controller.`, 404);
     }
     if (!stat.isDirectory()) {
-      throw new PackageSourceError("invalid_source", `Local package path is not a directory: ${dir}`);
+      throw new PackageSourceError("invalid_source", `${dir} on the Controller is not a folder.`);
     }
     const primaryBytes = packDirectoryToTarball(dir);
     if (primaryBytes.byteLength > maxTarballBytes) {

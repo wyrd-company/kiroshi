@@ -1,9 +1,11 @@
 // What the plugin pages share: their addresses, and the parts that more than one of them shows.
 import { h, icon } from "./dom.js";
-import { ago, codeCanRead, counted, descriptionOf, nameOf, publisherOf, siteOf, targetKey } from "./words.js";
+import { ago, codeCanRead, counted, descriptionOf, nameOf, publisherOf, siteOf, sourceName, targetKey } from "./words.js";
 
 export const HOME = "/controller";
 export const ADD = "/controller/plugins/add";
+/** Adds a package from a folder or another registry, which the entry of the history names. */
+export const ADD_PACKAGE = `${ADD}/package`;
 export const pluginAddress = (pluginId) => `/controller/plugins/${pluginId}`;
 export const listedAddress = ({ source, packageName }) => `${ADD}/${source}/${packageName}`;
 
@@ -46,6 +48,9 @@ export function by({ version, publishedAt, repository, weeklyDownloads, ...publi
     weeklyDownloads !== undefined && h("span", {}, `${counted(weeklyDownloads, "download", "downloads")} a week`),
   );
 }
+
+/** The same of a staged package, also of one that no source lists. */
+export const byStaged = ({ plugin, source }) => (source ? by(plugin, { source: sourceName(source), isListed: false }) : by(plugin));
 
 /** What a plugin's code can read in the places its exposure names. */
 export function codeWords(plugin, exposure, places) {

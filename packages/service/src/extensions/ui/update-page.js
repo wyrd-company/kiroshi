@@ -3,15 +3,19 @@
 import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon, readable } from "./dom.js";
 import { notes } from "./notes.js";
-import { ADD, back, by, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { useLines, lacks, listed, nameOf, organizationOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
+import { ADD, back, byStaged, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
+import { closed, useLines, lacks, listed, nameOf, organizationOf, originOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot } from "./words.js";
+
+/** What an author does with a package that holds the version that is installed. */
+export const RAISE = "To install a change, give it a higher version.";
 
 /**
+ * - `from` is the folder or the registry that an owner chose, and undefined for the update that Kiroshi found.
  * - `installed` gives the plugin as the Controller last said, and `absent` what the page shows without one.
  * - `placesOf` says where an owner runs a plugin: `everywhere` or the places chosen.
  * - The rest is what `createPluginPages` has for each of its pages.
  */
-export function createUpdatePage({ installed, absent, placesOf, configuration, request, errorOf, readInstalled, isLost, unreachable, refresh, fill, navigate }, pluginId) {
+export function createUpdatePage({ installed, absent, placesOf, configuration, request, errorOf, readInstalled, isLost, unreachable, refresh, fill, navigate }, pluginId, from) {
   /** What the Controller found in the new version's package, and the form that shows it. The form stays as it is while the page draws itself again. */
   let staged = null;
   let form = null;
@@ -32,8 +36,8 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
 
   /** Why the Controller did not take the new version. The installed one runs in each case. */
   function refused({ reason, names = [], message }) {
-    const { version, source: from } = installed(pluginId);
-    const source = sourceOf(from) ?? "npm";
+    const { version, source: origin } = installed(pluginId);
+    const source = sourceOf(origin) ?? "npm";
     const works = `${version} keeps working. Nothing was changed.`;
     const others = names.filter((name) => name !== pluginId && !name.startsWith(`${pluginId}@`));
     const known = {
@@ -41,9 +45,11 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       source_unreachable: () => box("warning", `${siteOf(source)} is not available right now`, works, retry()),
       source_refused: () => box("warning", `GitHub needs another token for ${organizationOf(source)}`, `Enter it under Add a plugin, beside the organization's name. ${works}`, h("a", { class: "btn", href: ADD }, "Add a plugin")),
       unknown_version: () => box("warning", `This version is no longer on ${siteOf(source)}`, works, retry()),
-      invalid_package: () => box("error", "This version cannot be installed", `Its package is damaged, or its code does not start. ${works}`),
+      invalid_package: () => box("error", "This version cannot be installed", `${staged ? "Its code does not start. The Controller's log says why." : "Its package is damaged, or its code does not start."} ${works}`),
       incompatible_upgrade: () => box("error", "This version does not fit here", `${others.length > 0 ? `It does not suit ${listed(others)}, which it needs or which needs it.` : "It needs another version of Kiroshi."} ${works}`),
     };
+    // Only the person who chose a folder or a registry can put right what is wrong there, so they read what it is.
+    if (from && !staged && reason !== "unreachable") return box("error", "This version cannot be installed", `${closed(message)} ${works}`, retry());
     return (known[reason] ?? (() => box("error", "The update was not installed", message ?? works)))();
   }
 
@@ -54,16 +60,29 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     if (corrections?.rows.size === 0) corrections = null;
   }
 
+  /** Why the package that an owner chose is no newer version of this plugin, or undefined when it is one. */
+  function misfit({ plugin: brought, installed: same, offer }) {
+    const { version } = installed(pluginId);
+    const other = h("a", { class: "btn", href: `${pluginAddress(pluginId)}/versions` }, "Back to Versions");
+    if (brought.pluginId !== pluginId) return box("warning", "This package holds another plugin", `It is ${nameOf(brought)} (${brought.pluginId}). Nothing was changed.`, other);
+    if (!same) return box("warning", "This package comes from somewhere else", `The installed plugin is ${originOf(installed(pluginId))}, and takes versions only from there. Nothing was changed.`, other);
+    return offer ? undefined : box("warning", `${brought.version} is not newer`, `Version ${version} is installed. ${RAISE}`, other);
+  }
+
   async function stage(version) {
-    const answer = await request("plugins/stage", { method: "POST", body: { pluginId, version } });
+    const answer = await request("plugins/stage", { method: "POST", body: from ?? { pluginId, version } });
     staged = answer.ok ? answer.body : null;
     form = null;
     if (staged === null) {
       const error = errorOf(answer);
       await readInstalled();
       // Somebody else updated or removed it meanwhile, which the page shows by itself.
-      if (installed(pluginId)?.update?.version === version) notice = refused(error);
+      if (installed(pluginId) && (from || installed(pluginId).update?.version === version)) notice = refused(error);
       return;
+    }
+    if (from && installed(pluginId)) {
+      const why = misfit(staged);
+      if (why) return void ([staged, notice] = [null, why]);
     }
     correct();
   }
@@ -80,9 +99,9 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       if (staged.baseRevision === revision) correct();
       else if (staged.baseRevision < revision) staged = form = null;
     }
-    if (isLost() || !plugin?.update || staged || notice) return;
+    if (isLost() || !plugin || !(from || plugin.update) || staged || notice) return;
     // One request at a time: another one would fetch the package again and replace the form.
-    await (staging ??= stage(plugin.update.version).finally(() => (staging = null)));
+    await (staging ??= stage(plugin.update?.version).finally(() => (staging = null)));
   }
 
   /** The places that the new version leaves, why, and what an owner can do about each. */
@@ -112,8 +131,8 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     ]);
   }
 
-  function newsPanel({ source: from, packageName, repository, version }) {
-    const organization = organizationOf(from);
+  function newsPanel({ source: listedIn, packageName, repository, version }) {
+    const organization = listedIn && organizationOf(listedIn);
     const page = organization === undefined ? `https://www.npmjs.com/package/${packageName}/v/${version}` : `https://github.com/orgs/${organization}/packages/npm/package/${packageName.split("/")[1]}`;
     const source = repository ?? page;
     const several = staged.notes.length > 1;
@@ -123,7 +142,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       h("h2", {}, "What's new"),
       staged.notes.length > 0
         ? staged.notes.map((news) => [several && h("h3", {}, news.version), notes(news.text, several ? "h4" : "h3")])
-        : h("p", {}, "Its author wrote no notes for this version. ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, repository ? "Look at its source" : `Look at it on ${siteOf(from)}`), "."),
+        : h("p", {}, "Its author wrote no notes for this version. ", listedIn && [h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, repository ? "Look at its source" : `Look at it on ${siteOf(listedIn)}`), "."]),
     );
   }
 
@@ -208,7 +227,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       if (!isOutdated) return void (notice = error.reason === "unreachable" ? box("error", "Kiroshi does not answer", "Press the button again. The update is not installed twice.") : refused(error));
       // Something else changed since this page was read, or the Controller started again and dropped the package.
       await readInstalled();
-      if (!installed(pluginId)?.update) return;
+      if (!installed(pluginId) || !(from || installed(pluginId).update)) return;
       await stage(version);
       notice ??= box("warning", "Look at this once more", "Something changed since you opened this page. What it shows is up to date now, and nothing was changed yet.");
     }
@@ -231,12 +250,12 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     if (!plugin) return fill("Update", back(HOME, "Plugins"), heading(pluginId), absent(hasRead));
     const name = nameOf(plugin);
     const link = back(pluginAddress(pluginId), name);
-    if (!plugin.update) return fill(`Update ${name}`, link, heading(`Update ${name}`), isLost() ? unreachable() : box("success", `${name} has no update`, `You have ${plugin.version}, and Kiroshi knows no newer version.`));
-    const version = staged?.plugin.version ?? plugin.update.version;
+    if (!from && !plugin.update) return fill(`Update ${name}`, link, heading(`Update ${name}`), isLost() ? unreachable() : box("success", `${name} has no update`, `You have ${plugin.version}, and Kiroshi knows no newer version.`));
+    const version = staged?.plugin.version ?? (from ? undefined : plugin.update.version);
     fill(
       `Update ${name}`,
       link,
-      h("div", { class: "page-head plugin-head" }, mark(staged?.plugin ?? plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, `Update ${name} to ${version}`), h("p", {}, `You have ${plugin.version}.`), staged && by(staged.plugin))),
+      h("div", { class: "page-head plugin-head" }, mark(staged?.plugin ?? plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, `Update ${name}${version ? ` to ${version}` : ""}`), h("p", {}, `You have ${plugin.version}.`), staged && byStaged(staged))),
       h("div", { class: "stack narrow" }, staged ? (form ??= makeForm(plugin)) : (notice ?? h("p", { class: "muted", role: "status" }, "Fetching the new version and checking it…"))),
     );
   }

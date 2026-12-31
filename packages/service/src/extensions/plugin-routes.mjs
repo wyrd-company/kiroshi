@@ -347,8 +347,7 @@ export function createPluginRoutes({
         }
         if (Object.hasOwn(body, "source")) return catalog.stage(request, user, body);
         if (Object.hasOwn(body, "pluginId")) return catalog.stageUpdate(request, user, body);
-        const report = await plugins.stagePackage(user, body, { controllerModel: agents.getControllerModel(user.userId) });
-        return [201, { ...report, ...adding.review(user, report.stagedId) }];
+        return catalog.stageUnlisted(user, body, agents.getControllerModel(user.userId));
       },
     ],
     [

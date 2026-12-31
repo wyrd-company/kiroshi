@@ -1,7 +1,7 @@
 // The pages about plugins: the installed ones, the list of published ones, adding one, and a page for each.
 // Every page reads what it shows from the Controller and draws it again when that changed.
 import { ask, box, choice, h, heading, icon, readable, tone } from "./dom.js";
-import { ADD, back, by, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
+import { ADD, back, by, byStaged, codeWords, HOME, listedAddress, mark, newId, pluginAddress, pluginHeading } from "./pieces.js";
 import { packageActions } from "./packages.js";
 import { sharedRules } from "./placement.js";
 import { teamMenu } from "./team-settings.js";
@@ -9,8 +9,9 @@ import { createChecks } from "./plugin-checks.js";
 import { createPeople, USES, useChoices } from "./plugin-people.js";
 import { createSettings } from "./plugin-settings.js";
 import { createSources } from "./plugin-sources.js";
-import { createUpdatePage } from "./update-page.js";
+import { createUpdatePage, RAISE } from "./update-page.js";
 import {
+  closed,
   codeCanRead,
   counted,
   descriptionOf,
@@ -18,6 +19,7 @@ import {
   listed,
   nameOf,
   organizationOf,
+  originOf,
   placeKind,
   placeName,
   placeState,
@@ -141,7 +143,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     }
   }
 
-  const packages = packageActions({ request, installed: () => installed, navigate, refresh, usesPanel });
+  const packages = packageActions({ request, installed: () => installed, navigate, refresh });
   const change = (body) => request("v1/changes", { method: "POST", body });
   const errorOf = (answer) => answer.body?.error ?? { reason: "unreachable" };
   const isOwner = () => configuration().user.owner;
@@ -373,9 +375,10 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
   // ---- Adding one ----
 
-  function addPage(source, packageName) {
-    const site = siteOf(source);
-    const organization = organizationOf(source);
+  /** Adds a listed package, or the one that `from` names in a folder or another registry. */
+  function addPage(source, packageName, from) {
+    const site = from ? undefined : siteOf(source);
+    const organization = from ? undefined : organizationOf(source);
     /** The listed plugin, what the Controller found in its package, and what the owner chose. */
     let plugin = null;
     let staged = null;
@@ -403,23 +406,30 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         return box("error", "This plugin does not fit here", others.length > 0 ? `It needs ${listed(others)} in a version that suits it. Add that first.` : "It needs another version of Kiroshi, or your team settings do not suit it. Nothing was added.");
       },
     };
-    const refused = (error) => (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
+    /** Only the person who chose a folder or a registry can put right what is wrong there, so they read what it is. */
+    const refusedUnread = (error) => (error.reason === "unreachable" ? unreachable(again) : box("error", "This plugin cannot be added", `${closed(error.message)} Nothing was added.`, retry()));
+    const refused = (error) => from && plugin === null ? refusedUnread(error) : (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
 
     const calls = (one) => `${nameOf(one)} ${one.version} (${one.pluginId})`;
 
     async function stage() {
       const shown = plugin;
-      const answer = await request("plugins/stage", { method: "POST", body: { source, packageName, version: shown.version } });
+      const answer = await request("plugins/stage", { method: "POST", body: from ?? { source, packageName, version: shown.version } });
       staged = answer.ok ? answer.body : null;
       form = null;
       if (staged === null) return void (notice = refused(errorOf(answer)));
       // From here on the page says what the checked package says, which is what gets installed.
       plugin = staged.plugin;
-      if (calls(plugin) !== calls(shown)) notice = box("warning", "Look at this once more", `The list showed ${calls(shown)} here. The package now holds ${calls(plugin)}, and so does this page. Nothing was added yet.`);
+      if (shown && calls(plugin) !== calls(shown)) notice = box("warning", "Look at this once more", `${from ? "This page" : "The list"} showed ${calls(shown)} here. The package now holds ${calls(plugin)}, and so does this page. Nothing was added yet.`);
     }
 
     async function readOnce() {
       if (staged !== null || notice !== null) return;
+      if (from) {
+        await readInstalled();
+        if (lost) return void (notice = unreachable(again));
+        return stage();
+      }
       if (plugin === null) {
         const [answer] = await Promise.all([request(`plugin-catalog?${new URLSearchParams({ query: packageName, source })}`), readInstalled()]);
         if (lost || !answer.ok) return void (notice = unreachable(again));
@@ -471,7 +481,11 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           await stage();
           notice ??= box("warning", "Look at this once more", "Something changed since you opened this page. What it shows is up to date now, and nothing was added yet.");
         } else {
-          notice = error.reason === "unreachable" ? box("error", "Kiroshi does not answer", "Press the button again. The plugin is not added twice.") : refused(error);
+          const known = {
+            unreachable: () => box("error", "Kiroshi does not answer", "Press the button again. The plugin is not added twice."),
+            invalid_package: () => box("error", "This plugin cannot be added", "Its code does not start. The Controller's log says why. Nothing was added."),
+          };
+          notice = (known[error.reason] ?? (() => refused(error)))();
           form = null;
         }
         draw();
@@ -485,7 +499,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         usesPanel(plugin),
         h("section", { class: "panel" }, users),
         h("section", { class: "panel" }, places.element),
-        h("p", { class: "muted" }, `${staged.controllerReach?.kind === "account" ? "Its code runs with Kiroshi's own rights. " : ""}Add it only if you trust ${publisherOf(plugin)}.`),
+        h("p", { class: "muted" }, `${staged.controllerReach?.kind === "account" ? "Its code runs with Kiroshi's own rights. " : ""}Add it only if you trust ${publisherOf(plugin) ?? "its author"}.`),
         problem,
         h("div", { class: "actions" }, h("a", { class: "btn", href: ADD }, "Cancel"), button),
       );
@@ -495,13 +509,19 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const same = existing();
       const installedHere = () => {
         const open = h("a", { class: "btn", href: pluginAddress(plugin.pluginId) }, "Open it");
-        if (isListedAs(same, { source, packageName })) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, open);
-        return box("warning", `Another package is installed as ${plugin.pluginId}`, `${same.packageName} from ${sourceName(same.source)} has the same ID, so this one cannot be added beside it.`, open);
+        if (from && staged.installed) {
+          const { version } = plugin;
+          const update = () => navigate(updateAddress(plugin.pluginId), { state: { from } });
+          if (staged.offer) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed, and this package holds ${version}.`, h("button", { type: "button", id: "open-update", class: "btn", onclick: update }, `Update to ${version}`));
+          return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed. ${RAISE}`, open);
+        }
+        if (!from && isListedAs(same, { source, packageName })) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, open);
+        return box("warning", `Another package is installed as ${plugin.pluginId}`, `${originOf(same)} has the same ID, so this one cannot be added beside it.`, open);
       };
       fill(
         plugin ? nameOf(plugin) : "Add a plugin",
         back(ADD, "Add a plugin"),
-        plugin ? pluginHeading(plugin, by(plugin)) : heading(packageName),
+        plugin ? pluginHeading(plugin, staged ? byStaged(staged) : by(plugin)) : heading(from?.directory ?? packageName),
         h("div", { class: "stack" }, plugin && same ? installedHere() : staged ? (form ??= makeForm()) : (notice ?? h("p", { class: "muted", role: "status" }, "Fetching the package and checking it…"))),
       );
     }
@@ -806,10 +826,11 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   }
 
   const updatePage = (pluginId) =>
-    createUpdatePage({ installed: installedPlugin, absent, placesOf, configuration, request, errorOf, readInstalled, isLost: () => lost, unreachable, refresh, fill, navigate }, pluginId);
+    createUpdatePage({ installed: installedPlugin, absent, placesOf, configuration, request, errorOf, readInstalled, isLost: () => lost, unreachable, refresh, fill, navigate }, pluginId, history.state?.from);
 
   const PAGES = [
     [/^\/controller\/plugins\/add$/u, listPage],
+    [/^\/controller\/plugins\/add\/package$/u, () => (history.state?.from ? addPage(undefined, history.state.from.packageName, history.state.from) : listPage())],
     [/^\/controller\/plugins\/add\/(npm|github:[a-z0-9-]+)\/(.+)$/u, addPage],
     [/^\/controller\/plugins\/([^/]+)$/u, overviewPage],
     [/^\/controller\/plugins\/([^/]+)\/people$/u, peoplePage],

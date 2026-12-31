@@ -1,11 +1,12 @@
-// A package the owner supplies directly, or a newer release still on disk.
+// Where a package comes from that no source lists, and a newer release still on disk.
 import { ask, h } from "./dom.js";
-import { applyChange, exposureList } from "./placement.js";
-import { pluginAddress } from "./pieces.js";
+import { applyChange } from "./placement.js";
+import { ADD_PACKAGE, pluginAddress } from "./pieces.js";
 import { listed, nameOf } from "./words.js";
 
-export function packageActions({ request, installed, navigate, refresh, usesPanel }) {
+export function packageActions({ request, installed, navigate, refresh }) {
   const input = (id, placeholder, type = "text") => h("input", { id, type, placeholder });
+  /** Asks where the package is. The page that adds a listed plugin, or updates `plugin`, does the rest. */
   function open(plugin) {
     const folder = input("package-folder", "/srv/plugins/example");
     const name = input("package-name", "@example/links");
@@ -25,31 +26,12 @@ export function packageActions({ request, installed, navigate, refresh, usesPane
       title: plugin ? `Install a version of ${nameOf(plugin)}` : "Add from a package",
       content: [h("label", { for: kind.id }, "Where it comes from"), kind, local, remote],
       label: "Review package",
-      async act() {
+      act() {
         const body = kind.value === "registry"
           ? { kind: "public-registry", packageName: name.value.trim(), version: version.value.trim(), registryUrl: registry.value.trim() }
           : { kind: "local", directory: folder.value.trim() };
         if (Object.values(body).some((value) => !value)) return "Fill in every field to review the package.";
-        const answer = await request("plugins/stage", { method: "POST", body });
-        if (!answer.ok) return answer.body?.error?.message ?? "Could not fetch the package. Check the source and try again.";
-        const { manifest, targetExposure, stagedId, trustChange } = answer.body;
-        const { pluginId, version: next } = manifest;
-        if (plugin && pluginId !== plugin.pluginId) return `This package is for ${pluginId}. Choose a package for ${nameOf(plugin)}.`;
-        const current = installed().plugins.find((item) => item.pluginId === pluginId);
-        if (!plugin && current) return ["Already installed. ", h("a", { href: `${pluginAddress(pluginId)}/versions` }, "Open Versions")];
-        ask({
-          title: `${nameOf(manifest)} ${next}`,
-          content: [h("p", {}, manifest.packageName), usesPanel(manifest),
-            ...(manifest.backend?.runtime === "javascript" ? [h("p", {}, "Kiroshi checks this code by running it with the Controller’s own rights.")] : []),
-            ...(trustChange.runtimeChanged ? [h("p", {}, `The runtime changes from ${trustChange.previousRuntime ?? "none"} to ${trustChange.nextRuntime ?? "none"}.`)] : []),
-            targetExposure.length ? exposureList(targetExposure, installed()) : h("p", {}, current ? "No new places will run this version." : "Choose where it runs after adding it.")],
-          label: current ? `Install ${next}` : "Add plugin",
-          async act() {
-            const saved = await request("plugins/trust", { method: "POST", body: { stagedId, confirm: targetExposure, confirmRuntimeChange: trustChange.runtimeChanged } });
-            if (!saved.ok) return refusal(saved);
-            navigate(pluginAddress(pluginId));
-          },
-        });
+        navigate(plugin ? `${pluginAddress(plugin.pluginId)}/update` : ADD_PACKAGE, { state: { from: body } });
       },
     });
   }

@@ -18,7 +18,7 @@ export function menu(id, label, items) {
   return details;
 }
 
-export function exposureList(exposure, installed) {
+function exposureList(exposure, installed) {
   return h("ul", { class: "plain exposure-list" }, exposure.map(({ pluginId, version, target, reach }) => {
     const plugin = installed.plugins.find((item) => item.pluginId === pluginId);
     const label = installed.servers?.find(({ agentId }) => agentId === target.agentId)?.name;
