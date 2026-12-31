@@ -26,7 +26,7 @@ const cases = [
   { name: "another Desktop release in dark theme", version: nightlyVersion, keyboard: true, colorScheme: "dark", platform: "MacIntel" },
   { name: "a different release with a matching version prefix", version: nearVersion },
   { name: "a distant Desktop release", version: otherVersion },
-  { name: "Desktop entry and logo interrupted until reload", version, rejectEntry: true, platform: "Linux x86_64" },
+  { name: "Desktop entry, styles and logo interrupted until reload", version, rejectEntry: true, platform: "Linux x86_64" },
   { name: "Desktop bootstrap rejected until reload", version, rejectBootstrap: true, platform: "Linux x86_64" },
   { name: "browser bootstrap rejected until reload", noBridge: true, rejectBootstrap: true },
   { name: "Desktop with no version" },
@@ -69,11 +69,17 @@ async function assertRenderedInter(page) {
 
 async function assertReloadsStartup(page, recovery, desktop) {
   await recovery.getByRole("heading", { name: "Kiroshi failed to start" }).waitFor({ timeout: 8_000 });
+  const heading = recovery.getByRole("heading");
+  assert.ok(await heading.evaluate((element) => document.activeElement === element));
+  assert.equal(await heading.evaluate((element) => getComputedStyle(element).outlineStyle), "none");
   await assertRecoveryFits(page);
   assert.equal(await recovery.locator("[data-reason]").textContent(), "Kiroshi couldn’t load its startup files. Reload to try again.");
   assert.equal(await recovery.locator("[data-desktop-version]").count(), 0, "A bootstrap failure must not show a version mismatch");
   assert.equal(await recovery.locator("[data-native-recovery]").isVisible(), desktop);
-  if (desktop) assert.ok(await recovery.locator("[data-menu-shortcut]").isVisible());
+  if (desktop) {
+    assert.match(await recovery.locator("[data-native-recovery]").innerText(), /^If it keeps failing,/u);
+    assert.ok(await recovery.locator("[data-menu-shortcut]").isVisible());
+  }
   const before = await page.evaluate(() => performance.timeOrigin);
   const reload = recovery.getByRole("button", { name: "Reload" });
   await page.keyboard.press("Tab");
@@ -99,7 +105,7 @@ try {
         if (url.origin !== origin) return route.abort();
         const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
         requested.add(file);
-        if (!retryStartup && fixture.rejectEntry && file === "apple-touch-icon.png") return route.abort();
+        if (!retryStartup && fixture.rejectEntry && (file === "apple-touch-icon.png" || file.endsWith(".css"))) return route.abort();
         if (!retryStartup && ((fixture.rejectEntry && file === entry) || (fixture.rejectBootstrap && file === stock))) {
           refusedStartup += 1;
           return route.abort();

@@ -45,7 +45,7 @@ function showRecovery(failure: StartupFailure): void {
       <button type="button"></button>
     </div>
     <p data-restore-status role="status"></p>
-    <p data-native-recovery hidden><span data-menu-shortcut hidden>Press <kbd>Alt</kbd> to show the menu bar. </span>Choose <strong>View → Restore Bundled Frontend</strong> in the Desktop menu.</p>
+    <p data-native-recovery hidden>${failure.kind === "bootstrap" ? "If it keeps failing, choose" : "Choose"} <strong>View → Restore Bundled Frontend</strong> in the Desktop menu.<span data-menu-shortcut hidden> Press <kbd>Alt</kbd> to show the menu bar.</span></p>
   `;
   page.querySelector<HTMLElement>("[data-menu-shortcut]")!.hidden = !/^(linux|win|x11)/iu.test(navigator.platform);
 
