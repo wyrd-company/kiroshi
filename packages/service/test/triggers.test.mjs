@@ -10,6 +10,7 @@ import { createTriggerRunner, TRIGGER_WAIT_MS, TRIGGERS_FILE } from "../src/exte
 import { signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
+import { stopWritesAfter } from "./support/stopped-writes.mjs";
 
 const PLUGIN = "example.counter";
 const SERVER = "http://127.0.0.1:45951";
@@ -107,6 +108,26 @@ test("a report that comes after a restart of the Controller does not run the tri
   world.servers.emit(SERVER, created("thread-control"));
   await waitFor(() => world.reports("thread-control") === 2, { label: "both reports of another thread" });
   assert.equal(await world.runs("thread-control"), 1);
+});
+
+test("a trigger whose start cannot be saved is not sent, and a later report runs it once", async (t) => {
+  const world = await twoPeople(t);
+  const writes = stopWritesAfter(Number.POSITIVE_INFINITY, { before: TRIGGERS_FILE, once: true });
+  try {
+    world.servers.emit(SERVER, created("thread-unsaved"), { only: 0 });
+    await waitFor(() => world.controller.events.some(({ event, threadId }) => event === "trigger-failed" && threadId === "thread-unsaved"), { label: "the line in the log" });
+  } finally {
+    writes.restore();
+  }
+  assert.equal(writes.stopped(), TRIGGERS_FILE);
+  assert.deepEqual([world.dispatches("thread-unsaved"), await world.runs("thread-unsaved")], [0, null]);
+
+  const start = await world.stopController();
+  await start();
+  await waitFor(world.isRunning, { label: "the Agent to be back" });
+  world.servers.emit(SERVER, created("thread-unsaved"), { only: 1 });
+  await waitFor(() => world.reports("thread-unsaved") === 1, { label: "the second report" });
+  assert.deepEqual([await world.runs("thread-unsaved"), world.dispatches("thread-unsaved")], [1, 1]);
 });
 
 test("a thread that is created while the Agent is away from the Controller, or not ready yet, gets its trigger once", async (t) => {

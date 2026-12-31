@@ -542,7 +542,10 @@ export function createJobScheduler({
         signal: ac.signal,
         onInvocationStarted: (invocationId) => {
           stored.invocationToRecord[invocationId] = rec.recordId;
-          save();
+          // The record was saved as `dispatching` already, so without this the job still runs once at most.
+          try {
+            save();
+          } catch {}
         },
         onAccepted: () => {
           updateIfOpen((current) => (current.state === "dispatching" ? transitionRecord(current, { kind: "accepted" }) : current));

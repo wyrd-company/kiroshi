@@ -457,9 +457,8 @@ export function createOperationDispatcher({
       }
 
       const invocationId = `inv-${randomUUID()}`;
-      try {
-        onInvocationStarted?.(invocationId, invocationCaller(callerModel, verifiedThread), verifiedThread);
-      } catch {}
+      // A caller that records the start here keeps the call from being sent when that fails.
+      onInvocationStarted?.(invocationId, invocationCaller(callerModel, verifiedThread), verifiedThread);
       const invocationVersion = plugin.version;
       const abortController = new AbortController();
       let settled = false;

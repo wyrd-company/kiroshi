@@ -14,7 +14,7 @@
 // - It runs once for a thread. Everyone who paired the server observes the same event, so a trigger that
 //   started for `(pluginId, triggerName, environmentId, threadId)` is recorded before anything is sent, and
 //   the record outlives a restart. Once it may have started it never starts again, also when it was
-//   interrupted: missing one is better than running twice.
+//   interrupted: missing one is better than running twice. One whose start cannot be recorded is not sent.
 // - One that ran nowhere, because the Agent is away for a moment, waits in memory for a bounded time.
 // - Never blocks the Agent or pairing event stream.
 import { join } from "node:path";
@@ -65,8 +65,9 @@ export function createTriggerRunner({
 
   const recordStarted = (key) => {
     const recent = Object.entries(started).filter(([, at]) => clock() - at < STARTED_MS);
-    started = Object.fromEntries([...recent, [key, clock()]]);
-    writeRecord(file, started);
+    const next = Object.fromEntries([...recent, [key, clock()]]);
+    writeRecord(file, next);
+    started = next;
   };
   const forgetStarted = (key) => {
     const { [key]: _at, ...others } = started;
