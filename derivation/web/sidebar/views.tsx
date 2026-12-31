@@ -1,5 +1,6 @@
 import { pageFailed } from "./page-health.ts";
 import { useViewParts } from "../host/view-parts.tsx";
+import { useWebLinks } from "../host/web-links.ts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLocation, useRouter } from "@tanstack/react-router";
@@ -75,7 +76,8 @@ function MountedView({ contribution, scope, host, focusOnOpen, restoreFocus }: {
   readonly focusOnOpen?: boolean;
   readonly restoreFocus: () => void;
 }) {
-  const { createParts, overlay } = useViewParts();
+  const links = useWebLinks();
+  const { createParts, overlay } = useViewParts(links);
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
   const instance = useRef<HostedView<"sidebar-page"> | null>(null);
@@ -97,7 +99,7 @@ function MountedView({ contribution, scope, host, focusOnOpen, restoreFocus }: {
       // A mounted plugin can call the current navigation handlers after a router or registry update.
       host: new Proxy(latest.current.host, {
         get(_target, key) {
-          return Reflect.get(latest.current.host, key);
+          return key === "openLink" ? links.open : Reflect.get(latest.current.host, key);
         },
       }),
       onStateChange: (next) => {

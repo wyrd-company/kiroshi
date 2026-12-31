@@ -2,7 +2,7 @@ import { beforeEach, afterEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import { setKiroshiDefinitions } from "./registry-store.ts";
-import { budget, center, choose, details } from "./details.fixture.tsx";
+import { budget, center, choose, details, type DrawWidget } from "./details.fixture.tsx";
 
 beforeEach(async () => { await page.viewport(1024, 720); });
 afterEach(() => setKiroshiDefinitions([]));
@@ -182,4 +182,27 @@ it("aligns an icon button appended to a static row with the branch arrow", async
   });
   const retry = screen.getByRole("button", { name: "Retry" }).element();
   expect(center(retry)).toBe(center(screen.getByTestId("branch").element().querySelector("[data-slot=select-icon] svg")!));
+});
+
+it("opens a link row and openLink through T3 Code itself, and shows its menu for links", async () => {
+  const address = "https://example.com/checkout";
+  // T3 Code opens an empty tab and follows a link there. This one only notes the address.
+  const opened: string[] = [];
+  const open = vi.spyOn(window, "open").mockImplementation(() => {
+    const tab = document.implementation.createHTMLDocument();
+    tab.addEventListener("click", (event) => { event.preventDefault(); opened.push((event.target as HTMLAnchorElement).href); });
+    return { document: tab } as unknown as Window;
+  });
+  let host!: Parameters<DrawWidget>[0]["host"];
+  await using screen = await details((context) => {
+    host = context.host;
+    context.element.append(host.parts!.row({ label: "Checkout plan", href: address }));
+  });
+  host.openLink!(address);
+  await vi.waitFor(() => expect(opened).toEqual([address]));
+  await userEvent.click(screen.getByRole("link", { name: "Checkout plan" }), { button: "right" });
+  await expect.element(page.getByText("Copy Link")).toBeVisible();
+  await userEvent.click(page.getByText("Open in system browser"));
+  await vi.waitFor(() => expect(opened).toEqual([address, address]));
+  open.mockRestore();
 });

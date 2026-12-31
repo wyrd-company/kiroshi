@@ -1,4 +1,6 @@
 import { useState, type ReactElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_ICON_ACTION_CLASS,
@@ -12,11 +14,14 @@ import { Popover, PopoverPopup } from "../../components/ui/popover";
 import { cn } from "../../lib/utils";
 import { composerControlClassName } from "../../components/chat/ComposerControl";
 import { buttonVariants } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { Label } from "../../components/ui/label";
 import { toggleVariants } from "../../components/ui/toggle";
-import type { MenuAction, MenuItem as Entry, RowOptions, ViewParts, ViewPointId } from "../frontend-extensions/index.ts";
+import type { MenuAction, MenuItem as Entry, ButtonOptions, RowOptions, TextField, TextFieldOptions, ViewParts, ViewPointId } from "../frontend-extensions/index.ts";
 import { iconMask } from "./composer-buttons.ts";
+import { isWebUrl, type WebLinks } from "./web-links.ts";
 
-const control = "flex shrink-0 cursor-pointer items-center border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
+const control = "flex shrink-0 cursor-pointer items-center border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64";
 const down = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
 
 function glyph(doc: Document, svg: string, classes: string) {
@@ -27,10 +32,11 @@ function glyph(doc: Document, svg: string, classes: string) {
   return icon;
 }
 
-function text(doc: Document, value: string, classes: string) {
+function text(doc: Document, value: string, classes: string, title = value) {
   const span = doc.createElement("span");
   span.className = classes;
-  span.textContent = span.title = value;
+  span.textContent = value;
+  span.title = title;
   return span;
 }
 
@@ -41,7 +47,67 @@ function button(doc: Document, activate: () => void, signal: AbortSignal) {
   return node;
 }
 
-function makeRow(doc: Document, signal: AbortSignal, options: RowOptions) {
+const buttonVariant = { main: "default", normal: "outline", quiet: "ghost" } as const;
+
+function makeButton(doc: Document, signal: AbortSignal, { label, activate, weight = "normal" }: ButtonOptions) {
+  const node = button(doc, activate ?? (() => {}), signal);
+  if (!activate) node.type = "submit";
+  node.dataset.slot = "button";
+  node.className = cn(buttonVariants({ variant: buttonVariant[weight], size: "sm" }));
+  node.textContent = label;
+  return node;
+}
+
+// A plugin gets its nodes at once, and React draws nothing at once while it mounts a view. So T3 Code's
+// own components draw their nodes here, before any view exists, and each field takes copies.
+const drawnField = document.createElement("div");
+flushSync(() => createRoot(drawnField).render(<><Label /><Input nativeInput size="sm" type="text" /></>));
+let fields = 0;
+
+function makeTextField(doc: Document, { label, hint, value = "" }: TextFieldOptions): TextField {
+  const element = doc.createElement("div");
+  element.className = "grid min-w-0 gap-1.5";
+  element.append(...[...drawnField.children].map((node) => doc.importNode(node, true)));
+  const input = element.querySelector("input")!;
+  const id = input.id = `kiroshi-field-${++fields}`;
+  const name = element.querySelector("label")!;
+  name.htmlFor = id;
+  name.textContent = label;
+  input.value = value;
+  const note = (role: "hint" | "error", content: string) => {
+    const node = doc.createElement("p");
+    node.id = `${id}-${role}`;
+    node.className = role === "error" ? "text-xs text-destructive" : "text-xs text-muted-foreground";
+    node.textContent = content;
+    return node;
+  };
+  const about = hint ? note("hint", hint) : undefined;
+  if (about) element.append(about);
+  let error: HTMLElement | undefined;
+  const describe = () => {
+    const ids = [error, about].flatMap((node) => node ? [node.id] : []);
+    if (ids.length) input.setAttribute("aria-describedby", ids.join(" "));
+    else input.removeAttribute("aria-describedby");
+  };
+  describe();
+  return {
+    element,
+    input,
+    setError(message) {
+      if (error?.textContent === message) return;
+      error?.remove();
+      error = message ? note("error", message) : undefined;
+      if (error) {
+        error.role = "alert";
+        input.parentElement!.after(error);
+      }
+      input.ariaInvalid = error ? "true" : null;
+      describe();
+    },
+  };
+}
+
+function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: RowOptions) {
   const { action, details, expanded, menu, icon, label, value, tone } = options;
   const color = tone === "warning" ? "text-warning-foreground" : tone === "error" ? "text-destructive-foreground" : undefined;
   const arrow = menu || details !== undefined || expanded !== undefined;
@@ -50,17 +116,19 @@ function makeRow(doc: Document, signal: AbortSignal, options: RowOptions) {
     body.hidden = !body.hidden;
     row.ariaExpanded = String(!body.hidden);
   } : options.activate;
-  const row = activate ? button(doc, activate, signal) : doc.createElement("div");
+  const href = options.href !== undefined && isWebUrl(options.href) ? options.href : undefined;
+  const row = href !== undefined ? links.anchor(doc, href, signal) : activate ? button(doc, activate, signal) : doc.createElement("div");
+  const pressable = activate !== undefined || href !== undefined;
   row.className = cn(
-    activate ? [control, THREAD_DETAILS_PANEL_ROW_CLASS] : ["flex items-center", THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS],
+    pressable ? [control, THREAD_DETAILS_PANEL_ROW_CLASS] : ["flex items-center", THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS],
     "group/row",
     !action && "empty:hidden",
     arrow && "pe-0",
     action && !arrow && "pe-8",
-    !activate && "[&>button:last-child]:-me-[calc(--spacing(1.5)+1px)]",
+    !pressable && "[&>button:last-child]:-me-[calc(--spacing(1.5)+1px)]",
   );
   if (icon) row.append(glyph(doc, icon, cn(THREAD_DETAILS_PANEL_ICON_CLASS, color)));
-  if (label !== undefined) row.append(text(doc, label, cn("min-w-0 flex-1 truncate", value === undefined && color)));
+  if (label !== undefined) row.append(text(doc, label, cn("min-w-0 flex-1 truncate", value === undefined && color), href === undefined ? label : `${label}\n${href}`));
   if (value !== undefined) row.append(text(doc, value, cn("ms-auto max-w-1/2 truncate text-xs font-normal text-muted-foreground", color)));
   if (arrow) {
     if (menu) row.ariaHasPopup = "menu";
@@ -135,7 +203,7 @@ function anchorName(anchor: HTMLElement) {
 }
 
 /** Keep the stock portal in the view's React tree, including in pop-out windows and nested popovers. */
-export function useViewParts(point?: ViewPointId) {
+export function useViewParts(links: WebLinks, point?: ViewPointId) {
   const [overlay, setOverlay] = useState<ReactElement | null>(null);
 
   function createParts(doc: Document, signal: AbortSignal): ViewParts {
@@ -171,7 +239,9 @@ export function useViewParts(point?: ViewPointId) {
     }
 
     return {
-      row: (options = {}) => makeRow(doc, signal, options),
+      row: (options = {}) => makeRow(doc, signal, links, options),
+      button: (options) => makeButton(doc, signal, options),
+      textField: (options) => makeTextField(doc, options),
       iconButton(title, icon, activate) {
         const action = button(doc, activate, signal);
         if (point === "message-action" || point === "thread-header" || point === "composer-below") {
@@ -214,10 +284,10 @@ export function useViewParts(point?: ViewPointId) {
               anchor={anchor}
               finalFocus={() => anchor}
               padding="compact"
-              className="max-w-[calc(100vw-2rem)] text-sm has-[input:focus-visible]:border-ring"
+              className="max-w-[calc(100vw-2rem)] text-sm has-[input:not([data-slot]):focus-visible]:border-ring"
             >
               <div
-                className="[&_input:is(:not([type]),[type=text],[type=search])]:h-6.5 [&_input:is(:not([type]),[type=text],[type=search])]:border-0 [&_input:is(:not([type]),[type=text],[type=search])]:bg-transparent [&_input:is(:not([type]),[type=text],[type=search])]:outline-none"
+                className="[&_input:not([data-slot]):is(:not([type]),[type=text],[type=search])]:h-6.5 [&_input:not([data-slot]):is(:not([type]),[type=text],[type=search])]:border-0 [&_input:not([data-slot]):is(:not([type]),[type=text],[type=search])]:bg-transparent [&_input:not([data-slot]):is(:not([type]),[type=text],[type=search])]:outline-none"
                 ref={(node) => { node?.append(content); }}
               />
             </PopoverPopup>

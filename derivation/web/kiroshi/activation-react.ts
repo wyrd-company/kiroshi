@@ -81,7 +81,7 @@ export function setContributionVisible({ qualifiedId }: Place, visible: boolean)
   else controller.hideContribution(qualifiedId);
 }
 
-const stockThreadRef = (thread: ThreadRef) =>
+export const stockThreadRef = (thread: ThreadRef) =>
   scopeThreadRef(EnvironmentId.make(thread.environmentId), ThreadId.make(thread.threadId));
 
 const stockProjectRef = (project: ProjectRef) =>

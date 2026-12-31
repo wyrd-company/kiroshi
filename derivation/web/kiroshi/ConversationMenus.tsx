@@ -3,12 +3,13 @@ import { useRouter } from "@tanstack/react-router";
 import { useLayoutEffect, useState } from "react";
 import { MenuSeparator } from "../../components/ui/menu";
 import { readThreadShells } from "../../state/entities";
-import { createComposerButtonScope, createThreadRef, type ContributionHost, type MenuAction, type MenuItem as Entry, type MenuPoint, type RegisteredMenu, type ScopeByPoint } from "../frontend-extensions/index.ts";
+import { createComposerButtonScope, createThreadRef, type ContributionHost, type MenuAction, type MenuItem as Entry, type MenuPoint, type RegisteredMenu, type ScopeByPoint, type ThreadRef } from "../frontend-extensions/index.ts";
 import { useContributionHostFactory, useVisibleContributions } from "./activation-react.ts";
 import { MenuEntries } from "./view-parts.tsx";
 import { getKiroshiRegistry } from "./registry-store.ts";
 import { getKiroshiActivation } from "./activation.ts";
 import { viewNavigation } from "./ThreadContributions.tsx";
+import { useWebLinks } from "./web-links.ts";
 
 // Capture both the subject and the actions at opening. Closing abandons unchosen entries.
 // A chosen action keeps its signal until its work finishes.
@@ -54,10 +55,12 @@ function entriesFor<P extends MenuPoint>(menu: RegisteredMenu<P>, scope: ScopeBy
 function useMenuHost() {
   const bridge = useContributionHostFactory();
   const router = useRouter();
-  return (pluginId: string): ContributionHost => {
+  const links = useWebLinks();
+  return (pluginId: string, thread?: ThreadRef): ContributionHost => {
     const host = bridge(pluginId);
     return {
       ...host, ...viewNavigation(router, pluginId),
+      openLink: (url) => links.open(url, thread),
       reportError: (title) => host.notify({ title, type: "error" }),
     };
   };
@@ -77,7 +80,7 @@ export function useThreadMenu() {
     if (!menus.length) return menu.show(stock, position, source, options);
     const { environmentId, id: threadId, projectId } = thread;
     const scope = createComposerButtonScope({ thread: { environmentId, threadId }, project: { environmentId, projectId }, isServerThread: true });
-    const opened = menus.map((item) => entriesFor(item, scope, host(item.pluginId)));
+    const opened = menus.map((item) => entriesFor(item, scope, host(item.pluginId, scope.thread)));
     const actions = new Map<string, MenuAction>();
     let next = 0;
     function native(item: Entry): ContextMenuItem {

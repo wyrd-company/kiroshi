@@ -1,4 +1,5 @@
 import { useViewParts } from "./view-parts.tsx";
+import { useWebLinks } from "./web-links.ts";
 import { useRouter } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
 import {
@@ -100,7 +101,8 @@ export function ContributionView<P extends Point>({
   quiet?: boolean;
 }) {
   const view = useRef<HostedView<P> | null>(null);
-  const { createParts, overlay } = useViewParts(contribution.point);
+  const links = useWebLinks("thread" in scope ? scope.thread : undefined);
+  const { createParts, overlay } = useViewParts(links, contribution.point);
   const container = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
   const pendingFailureFocus = useRef<ContributionState | null>(null);
@@ -118,6 +120,7 @@ export function ContributionView<P extends Point>({
       host: {
         ...navigation,
         ...hostBridge,
+        openLink: links.open,
         reportError() {},
         ...(onClose === undefined ? {} : { close: onClose }),
         ...settingsCalls,
