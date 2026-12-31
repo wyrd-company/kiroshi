@@ -114,6 +114,56 @@ describe("the schemas", () => {
     }
   });
 
+  it("preserves opaque T3 Code IDs in requests, dispatches and events from 1.6 only", () => {
+    // v0.1.18 apps/server/src/mcp/threadAccess.ts and toolkits/thread/handlers.ts.
+    const command = "mcp:ccaf6865-ec91-4a1a-9b87-5e74071d4e97";
+    const delegated = `thread:delegated-task:${encodeURIComponent(`command:${command}:delegate-task:bookmarks`)}`;
+    const future = " 途中/🧵?group=a,b#one%2F%ZZ ";
+    const check = (environmentId: string, threadId: string, expected: boolean) => {
+      const thread = { environmentId, threadId };
+      const event = { topic: "thread", ...thread, kind: "thread.created", data: {} };
+      const call = { callId: "call-1", operation: "wyrd.git-identity/v1/get-thread-identity", target: { kind: "server", environmentId }, thread, input: {} };
+      const perform = { type: "thread_perform", requestId: "r", pairingId: "p", operation: "thread.read", threadId };
+      const upstream = { type: "event", pairingId: "p", event };
+      const downstream = { type: "event", subscriptionId: "s", seq: 1, event };
+      const tool = { type: "tool_call", requestId: "r", thread, plugin: { pluginId: "wyrd.bookmarks", version: "1.0.0" }, tool: "add", input: {} };
+      const dispatch = {
+        type: "dispatch", invocationId: "i", agentId: "agent-a", environmentId, revision: 1, thread,
+        plugin: tool.plugin, tool: tool.tool, input: {}, caller: { owner: "thread", origin: "agent" }, deadlineAt: "2026-12-16T12:00:00Z",
+      };
+      (expected ? valid : rejects)("T3CodeThreadRef", thread);
+      for (const [name, value] of [["ToolCall", tool], ["ToolDispatch", dispatch]] as const) {
+        assert.equal(ajv.getSchema(`${agent.$id}#/$defs/${name}`)!(value), expected, name);
+        assert.equal(isAgentValue(name, value, "1.6"), expected, name);
+      }
+      assert.equal(isApiValue("CallRequest", call, "1.6"), expected);
+      assert.equal(isApiValue("ServerMessage", downstream, "1.6"), expected);
+      assert.equal(isAgentValue("AgentMessage", upstream, "1.6"), expected);
+      if (environmentId === "env") assert.equal(isAgentValue("ControllerMessage", perform, "1.6"), expected);
+      assert.equal(isApiValue("CallRequest", { ...call, callId: future }, "1.6"), false);
+      assert.equal(isAgentValue("ToolCall", { ...tool, requestId: future }, "1.6"), false);
+      if (environmentId === future || threadId === future) {
+        for (const version of ["1.4", "1.5"]) {
+          assert.equal(isApiValue("CallRequest", call, version), false);
+          assert.equal(isApiValue("ServerMessage", downstream, version), false);
+          assert.equal(isAgentValue("AgentMessage", upstream, version), false);
+          if (threadId === future) assert.equal(isAgentValue("ControllerMessage", perform, version), false);
+        }
+      }
+    };
+    const record = { recordId: "rec-1", instanceId: "job-1", dueAt: "2026-12-16T12:00:00Z", targetKey: "a".repeat(129), revision: 8, state: "pending" };
+    assert.equal(isApiValue("JobRecord", record, "1.5"), false);
+    assert.equal(isApiValue("JobRecord", record, "1.6"), true);
+    for (const id of [command, `${command}:fork`, delegated, future, "🧵".repeat(4096)]) {
+      check("env", id, true);
+      check(id, "thread", true);
+    }
+    for (const id of ["", "a\0b", "a\nb", "a\u007f", "a\u0085", "a\u009f", "🧵".repeat(4097)]) {
+      check("env", id, false);
+      check(id, "thread", false);
+    }
+  });
+
   it("never take a member named like an inherited property for a defined one", () => {
     const request = { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} };
     valid("CallRequest", request);

@@ -2,7 +2,7 @@
 // observed it, for that server and, when the subscription names one, that thread. Each
 // subscription numbers its events from 1 without gaps, and ends with an error when its access
 // or its source is lost, so a subscriber never mistakes silence for an idle thread.
-import type { ApiError, EventMessage, Identifier, InterruptionReason, NamedTarget, PluginsEvent, SubscriptionEnded, ThreadEvent, ThreadId } from "./schema.generated.ts";
+import type { ApiError, EventMessage, EnvironmentId, Identifier, InterruptionReason, NamedTarget, PluginsEvent, SubscriptionEnded, ThreadEvent, ThreadId } from "./schema.generated.ts";
 import type { ControllerModel, PairingModel } from "./model.ts";
 import { availability } from "./assignment.ts";
 
@@ -10,7 +10,7 @@ import { availability } from "./assignment.ts";
 export interface ThreadSubscription {
   readonly subscriptionId: Identifier;
   readonly userId: Identifier;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly threadId?: ThreadId;
   /** The last sequence number sent. */
   readonly seq: number;
@@ -43,7 +43,7 @@ export type SourceLoss =
   /** The user's pairing with the server ended, or their access was revoked. */
   | { readonly kind: "pairing_ended"; readonly pairingId: Identifier }
   /** The pairing's holder lost its Controller connection, or its server stopped or changed identity. */
-  | { readonly kind: "holder_lost"; readonly environmentId: Identifier; readonly reason: Extract<InterruptionReason, "connection_lost" | "server_lost" | "agent_revoked"> };
+  | { readonly kind: "holder_lost"; readonly environmentId: EnvironmentId; readonly reason: Extract<InterruptionReason, "connection_lost" | "server_lost" | "agent_revoked"> };
 
 /** Ends every subscription that depends on a lost source, with the error that says why. */
 export function endSubscriptions(subscriptions: readonly ThreadSubscription[], pairings: readonly PairingModel[], loss: SourceLoss): { readonly ended: readonly SubscriptionEnded[]; readonly subscriptions: readonly ThreadSubscription[] } {

@@ -57,12 +57,19 @@
       "type": "string",
       "minLength": 1
     },
+    "T3CodeId": {
+      "description": "Opaque T3 Code ID. Preserve the exact string. Compare for equality and encode at a path, URL or composite key boundary.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+    },
     "ThreadRef": {
       "description": "A thread is identified by its environment and its ID together.",
       "type": "object",
       "properties": {
-        "environmentId": { "$ref": "#/$defs/Identifier" },
-        "threadId": { "$ref": "#/$defs/Identifier" }
+        "environmentId": { "$ref": "#/$defs/T3CodeId" },
+        "threadId": { "$ref": "#/$defs/T3CodeId" }
       },
       "required": ["environmentId", "threadId"],
       "additionalProperties": false
@@ -70,8 +77,8 @@
     "ProjectRef": {
       "type": "object",
       "properties": {
-        "environmentId": { "$ref": "#/$defs/Identifier" },
-        "projectId": { "$ref": "#/$defs/Identifier" }
+        "environmentId": { "$ref": "#/$defs/T3CodeId" },
+        "projectId": { "$ref": "#/$defs/T3CodeId" }
       },
       "required": ["environmentId", "projectId"],
       "additionalProperties": false
@@ -115,7 +122,7 @@
         "message": {
           "type": "object",
           "properties": {
-            "messageId": { "$ref": "#/$defs/Identifier" },
+            "messageId": { "$ref": "#/$defs/T3CodeId" },
             "role": { "enum": ["user", "assistant"] },
             "text": { "type": "string" }
           },
@@ -129,7 +136,7 @@
     "GroupMenuScope": {
       "type": "object",
       "properties": {
-        "groupId": { "$ref": "#/$defs/Identifier" },
+        "groupId": { "$ref": "#/$defs/T3CodeId" },
         "threads": { "type": "array", "items": { "$ref": "#/$defs/ThreadRef" } }
       },
       "required": ["groupId", "threads"],
@@ -160,7 +167,7 @@
       "properties": {
         "messageId": {
           "description": "The ID the message has in its thread once it is sent.",
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/T3CodeId"
         },
         "thread": {
           "description": "The thread the message goes to. A new thread already has the ID it keeps.",
@@ -171,7 +178,7 @@
           "description": "False when the message begins its thread.",
           "type": "boolean"
         },
-        "providerInstanceId": { "$ref": "#/$defs/Identifier" },
+        "providerInstanceId": { "$ref": "#/$defs/T3CodeId" },
         "model": { "$ref": "#/$defs/Identifier" },
         "delivery": { "$ref": "#/$defs/MessageDelivery" }
       },
@@ -242,7 +249,7 @@
           "properties": {
             "kind": { "const": "agent" },
             "agentId": { "$ref": "#/$defs/Identifier" },
-            "environmentId": { "$ref": "#/$defs/Identifier" },
+            "environmentId": { "$ref": "#/$defs/T3CodeId" },
             "label": {
               "description": "Human-readable name for the Agent or paired server.",
               "type": "string",

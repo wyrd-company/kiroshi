@@ -18,6 +18,7 @@ import type {
   BackendOutcome,
   CallLedger,
   CancelResult,
+  EnvironmentId,
   Identifier,
   OperationDescriptor,
   PairingModel,
@@ -112,7 +113,7 @@ export interface DecisionRules {
   submitCall(ledger: CallLedger, key: string, callId: Identifier, now: number): Submission;
   cancelCall(ledger: CallLedger, key: string, callId: Identifier, now: number): { readonly outcome: CancelResult["outcome"]; readonly ledger: CallLedger };
   finishCall(ledger: CallLedger, key: string, callId: Identifier, now: number): CallLedger;
-  markSessionRevoked(sessions: readonly RecordedSession[], owners: readonly Identifier[], actor: { readonly userId: Identifier; readonly kind: CallerModel["kind"] }, request: { readonly environmentId: Identifier; readonly sessionId: Identifier }): SessionMarking;
+  markSessionRevoked(sessions: readonly RecordedSession[], owners: readonly Identifier[], actor: { readonly userId: Identifier; readonly kind: CallerModel["kind"] }, request: { readonly environmentId: EnvironmentId; readonly sessionId: Identifier }): SessionMarking;
   recordSession(current: RecordedSession["state"] | undefined, event: SessionEvent): RecordedSession["state"];
   releaseOutcome(call: { readonly callId: Identifier; readonly operation: OperationDescriptor; readonly target: ResolvedTarget }, outcome: BackendOutcome, validateResult: (operation: OperationDescriptor, result: unknown) => boolean): Release;
 }

@@ -16,7 +16,7 @@ import type {
   StateReadResult,
   StateWrite,
   StateWriteResult,
-  ThreadRef,
+  T3CodeThreadRef,
   VersionRange,
 } from "./schema.generated.ts";
 
@@ -55,7 +55,7 @@ export interface ToolHost {
 
 export interface PluginTool extends ExportedTool {
   run(input: Readonly<Record<string, JsonValue>>, context: {
-    readonly thread: ThreadRef;
+    readonly thread: T3CodeThreadRef;
     readonly server: AgentTarget;
     readonly kiroshi: ToolHost;
   }): Awaitable<JsonValue>;

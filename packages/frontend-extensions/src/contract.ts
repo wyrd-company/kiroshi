@@ -17,6 +17,7 @@ import type {
   FieldEntry,
   GroupMenuScope,
   Identifier,
+  T3CodeId,
   MenuDeclaration,
   MenuItemLabel,
   MenuPoint,
@@ -84,7 +85,7 @@ export interface ScopeByPoint {
 /** Target for a live plugin operation call: the Controller or a paired T3 Code server. */
 export type OperationTarget =
   | { readonly kind: "controller" }
-  | { readonly kind: "server"; readonly environmentId: Identifier };
+  | { readonly kind: "server"; readonly environmentId: T3CodeId };
 
 export interface OperationCallOptions {
   readonly target: OperationTarget;
@@ -261,13 +262,13 @@ export interface ShowChoicesOptions {
 
 /** A model of any provider instance on the thread's T3 Code server. */
 export interface ModelChoice {
-  readonly providerInstanceId: Identifier;
+  readonly providerInstanceId: T3CodeId;
   readonly model: Identifier;
 }
 
 export interface SendMessageOptions {
   /** The message the user chose for. The host refuses when the composer no longer keeps that one. */
-  readonly messageId: Identifier;
+  readonly messageId: T3CodeId;
   /** The model to send it with instead. The choice the user presses names it, as `modelName` gives it. */
   readonly model?: ModelChoice;
 }

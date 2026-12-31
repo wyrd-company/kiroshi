@@ -71,12 +71,24 @@ const API_ID = (API_SCHEMA as Schema).$id as string;
 const AGENT_ID = (AGENT_SCHEMA as Schema).$id as string;
 const patterns = new Map<string, RegExp>();
 
-function resolve(ref: string, base: string, extendedThreadIds: boolean): { readonly schema: Schema; readonly base: string } {
+// The published roots still describe 1.5. Select the same ID rules for every nested reference,
+// including references from the Agent protocol into the API schema.
+type IdRules = "legacy" | "delegated" | "opaque";
+
+function idRules(version: string): IdRules {
+  if (acceptsVersion(version, "1.6")) return "opaque";
+  return acceptsVersion(version, "1.5") ? "delegated" : "legacy";
+}
+
+function resolve(ref: string, base: string, ids: IdRules): { readonly schema: Schema; readonly base: string } {
   const [id, pointer] = ref.split("#");
   const document = id === "" || id === undefined ? base : id;
   const root = documents.get(document);
   let name = /^\/\$defs\/([A-Za-z][A-Za-z0-9]*)$/.exec(pointer ?? "")?.[1];
-  if (document === API_ID && name === "ThreadId" && !extendedThreadIds) name = "Identifier";
+  if (document === API_ID) {
+    if (ids === "opaque" && (name === "ThreadId" || name === "EnvironmentId" || name === "JobTargetKey")) name = "T3CodeId";
+    else if (ids === "legacy" && name === "ThreadId") name = "Identifier";
+  }
   const definitions = root?.$defs as Record<string, Schema> | undefined;
   const schema = name === undefined || definitions === undefined || !own(definitions, name) ? undefined : definitions[name];
   if (schema === undefined) throw new Error(`unresolvable $ref ${ref}`);
@@ -115,13 +127,13 @@ function typeMatches(type: string, value: unknown): boolean {
 }
 
 /** Whether a value is valid against a schema, read from the document `base`. */
-function valid(schema: unknown, value: unknown, base: string, extendedThreadIds: boolean): boolean {
+function valid(schema: unknown, value: unknown, base: string, ids: IdRules): boolean {
   if (schema === true) return true;
   if (schema === false) return false;
   const rules = schema as Schema;
   if (rules.$ref !== undefined) {
-    const target = resolve(rules.$ref as string, base, extendedThreadIds);
-    if (!valid(target.schema, value, target.base, extendedThreadIds)) return false;
+    const target = resolve(rules.$ref as string, base, ids);
+    if (!valid(target.schema, value, target.base, ids)) return false;
   }
   if (rules.type !== undefined) {
     const types = Array.isArray(rules.type) ? (rules.type as string[]) : [rules.type as string];
@@ -145,32 +157,32 @@ function valid(schema: unknown, value: unknown, base: string, extendedThreadIds:
   }
   if (Array.isArray(value)) {
     if (typeof rules.minItems === "number" && value.length < rules.minItems) return false;
-    if (rules.items !== undefined && !value.every((item) => valid(rules.items, item, base, extendedThreadIds))) return false;
+    if (rules.items !== undefined && !value.every((item) => valid(rules.items, item, base, ids))) return false;
     if (rules.uniqueItems === true && value.some((item, index) => value.slice(index + 1).some((other) => equal(item, other)))) return false;
   }
   if (isObject(value)) {
     if (typeof rules.minProperties === "number" && Object.keys(value).length < rules.minProperties) return false;
     const properties = (rules.properties ?? {}) as Record<string, unknown>;
     for (const name of (rules.required ?? []) as string[]) if (!own(value, name)) return false;
-    for (const [name, dependent] of Object.entries((rules.dependentSchemas ?? {}) as Record<string, unknown>)) if (own(value, name) && !valid(dependent, value, base, extendedThreadIds)) return false;
-    if (rules.propertyNames !== undefined && !Object.keys(value).every((name) => valid(rules.propertyNames, name, base, extendedThreadIds))) return false;
+    for (const [name, dependent] of Object.entries((rules.dependentSchemas ?? {}) as Record<string, unknown>)) if (own(value, name) && !valid(dependent, value, base, ids)) return false;
+    if (rules.propertyNames !== undefined && !Object.keys(value).every((name) => valid(rules.propertyNames, name, base, ids))) return false;
     for (const [name, member] of Object.entries(value)) {
       if (own(properties, name)) {
-        if (!valid(properties[name], member, base, extendedThreadIds)) return false;
-      } else if (rules.additionalProperties !== undefined && !valid(rules.additionalProperties, member, base, extendedThreadIds)) return false;
+        if (!valid(properties[name], member, base, ids)) return false;
+      } else if (rules.additionalProperties !== undefined && !valid(rules.additionalProperties, member, base, ids)) return false;
     }
   }
-  if (rules.oneOf !== undefined && (rules.oneOf as unknown[]).filter((option) => valid(option, value, base, extendedThreadIds)).length !== 1) return false;
-  if (rules.anyOf !== undefined && !(rules.anyOf as unknown[]).some((option) => valid(option, value, base, extendedThreadIds))) return false;
+  if (rules.oneOf !== undefined && (rules.oneOf as unknown[]).filter((option) => valid(option, value, base, ids)).length !== 1) return false;
+  if (rules.anyOf !== undefined && !(rules.anyOf as unknown[]).some((option) => valid(option, value, base, ids))) return false;
   return true;
 }
 
 /** Whether a value is valid against a definition of the published API schema, version 1. */
 export function isApiValue(definition: string, value: unknown, version = API_VERSION): boolean {
-  return valid({ $ref: `#/$defs/${definition}` }, value, API_ID, acceptsVersion(version, "1.5"));
+  return valid({ $ref: `#/$defs/${definition}` }, value, API_ID, idRules(version));
 }
 
 /** Whether a value is valid against a definition of the published Agent protocol schema, version 1. */
 export function isAgentValue(definition: string, value: unknown, version = AGENT_PROTOCOL_VERSION): boolean {
-  return valid({ $ref: `#/$defs/${definition}` }, value, AGENT_ID, acceptsVersion(version, "1.5"));
+  return valid({ $ref: `#/$defs/${definition}` }, value, AGENT_ID, idRules(version));
 }

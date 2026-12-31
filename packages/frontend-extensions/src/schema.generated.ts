@@ -36,15 +36,18 @@ export type Order = number;
 
 export type Identifier = string;
 
+/** Opaque T3 Code ID. Preserve the exact string. Compare for equality and encode at a path, URL or composite key boundary. */
+export type T3CodeId = string;
+
 /** A thread is identified by its environment and its ID together. */
 export interface ThreadRef {
-  readonly environmentId: Identifier;
-  readonly threadId: Identifier;
+  readonly environmentId: T3CodeId;
+  readonly threadId: T3CodeId;
 }
 
 export interface ProjectRef {
-  readonly environmentId: Identifier;
-  readonly projectId: Identifier;
+  readonly environmentId: T3CodeId;
+  readonly projectId: T3CodeId;
 }
 
 export interface PageLocation {
@@ -65,14 +68,14 @@ export interface SidebarPageScope {
 export interface MessageActionScope {
   readonly thread: ThreadRef;
   readonly message: {
-    readonly messageId: Identifier;
+    readonly messageId: T3CodeId;
     readonly role: "user" | "assistant";
     readonly text: string;
   };
 }
 
 export interface GroupMenuScope {
-  readonly groupId: Identifier;
+  readonly groupId: T3CodeId;
   readonly threads: readonly ThreadRef[];
 }
 
@@ -93,13 +96,13 @@ export type MessageDelivery = "new-turn" | "queue" | "running-turn";
 /** A message a person sends from the composer. It says where the message goes and nothing of what it says. */
 export interface CheckedMessage {
   /** The ID the message has in its thread once it is sent. */
-  readonly messageId: Identifier;
+  readonly messageId: T3CodeId;
   /** The thread the message goes to. A new thread already has the ID it keeps. */
   readonly thread: ThreadRef;
   readonly project: ProjectRef;
   /** False when the message begins its thread. */
   readonly isServerThread: boolean;
-  readonly providerInstanceId: Identifier;
+  readonly providerInstanceId: T3CodeId;
   readonly model: Identifier;
   readonly delivery: MessageDelivery;
 }
@@ -136,7 +139,7 @@ export type ActiveTarget = {
 } | {
   readonly kind: "agent";
   readonly agentId: Identifier;
-  readonly environmentId: Identifier;
+  readonly environmentId: T3CodeId;
   /** Human-readable name for the Agent or paired server. */
   readonly label?: string;
 };
@@ -420,6 +423,10 @@ export interface IntegrationDeclaration {
   readonly contractVersion: ContractVersion;
 }
 
+/** Characters allowed in an opaque T3 Code ID. */
+export const T3_CODE_ID_PATTERN = new RegExp("^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "u");
+/** The longest T3 Code ID, in Unicode code points. */
+export const T3_CODE_ID_MAX_LENGTH = 4096;
 /** `MAJOR.MINOR`. */
 export const CONTRACT_VERSION_PATTERN = new RegExp("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "u");
 /** The plugin ID form. */

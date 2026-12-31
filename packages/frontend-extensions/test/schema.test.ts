@@ -120,6 +120,22 @@ describe("contract schema", () => {
     }
   });
 
+  it("preserves opaque T3 Code IDs and rejects controls or oversized values", () => {
+    const id = " new/🧵?group=a,b#one%2F%ZZ ";
+    const thread = { environmentId: id, threadId: id };
+    const project = { environmentId: id, projectId: id };
+    const message = { messageId: id, thread, project, isServerThread: true, providerInstanceId: id, model: "model", delivery: "queue" };
+    const scope = { thread, project, isServerThread: true, limitReached: false, message };
+    assert.deepEqual(createScope("message-check", scope).message, message);
+    assert.ok(validator("CheckedMessage")(message));
+    assert.ok(validator("GroupMenuScope")({ groupId: id, threads: [thread] }));
+    for (const invalid of ["", "bad\n", "x\u0085", "🧵".repeat(4097)]) {
+      assert.equal(validator("GroupMenuScope")({ groupId: invalid, threads: [] }), false);
+      assert.equal(validator("CheckedMessage")({ ...message, providerInstanceId: invalid }), false);
+      assert.throws(() => createScope("message-check", { ...scope, message: { ...message, messageId: invalid } }), TypeError);
+    }
+  });
+
   it("can keep a sign-in context across message checks", () => {
     const session = new AbortController();
     const check = new AbortController();

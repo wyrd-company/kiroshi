@@ -83,6 +83,16 @@ async function openWindow(t, { here, controller }, session, { servers = ["a", "b
   return window;
 }
 
+test("a comma in a T3 Code environment ID does not join two servers into one", async (t) => {
+  const here = await team(t, { agents: [] });
+  const window = await openWindow(t, here, here.ben, { servers: ["a,env-b"] });
+  const requested = () => window.requests.filter(({ url }) => url.includes("/frontend/activation")).map(({ url }) => new URL(url).searchParams.getAll("server"));
+  assert.deepEqual(requested().at(-1), ["env-a,env-b"]);
+  window.has(["a", "b"]);
+  await waitFor(() => requested().at(-1)?.length === 2, { label: "the new server list refreshes activation" });
+  assert.deepEqual(requested().at(-1), ["env-a", "env-b"]);
+});
+
 test("turning a plugin on connects the server it runs on, and nothing else", async (t) => {
   const here = await team(t);
   await here.install("example.probe", { places: ["a"] });

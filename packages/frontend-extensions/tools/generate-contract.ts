@@ -59,6 +59,8 @@ const MEMBER_CONSTANTS: Readonly<Record<string, string>> = {
 
 /** Limits and patterns the runtime enforces, by JSON pointer into the schema. */
 const LIMIT_CONSTANTS: readonly (readonly [name: string, pointer: string, description: string])[] = [
+  ["T3_CODE_ID_PATTERN", "/$defs/T3CodeId/pattern", "Characters allowed in an opaque T3 Code ID."],
+  ["T3_CODE_ID_MAX_LENGTH", "/$defs/T3CodeId/maxLength", "The longest T3 Code ID, in Unicode code points."],
   ["CONTRACT_VERSION_PATTERN", "/$defs/ContractVersion/pattern", "`MAJOR.MINOR`."],
   ["PLUGIN_ID_PATTERN", "/$defs/PluginId/pattern", "The plugin ID form."],
   ["PLUGIN_ID_MAX_LENGTH", "/$defs/PluginId/maxLength", "The longest plugin ID."],

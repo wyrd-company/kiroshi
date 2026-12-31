@@ -23,10 +23,16 @@ export type VersionRange = string;
 /** A policy name, Agent tag or Agent ID: a lowercase letter, then lowercase letters and digits in runs joined by single `-`, at most 48 characters. */
 export type Name = string;
 
-/** An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, user, session, call, invocation and record IDs take this form. */
+/** An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Kiroshi user, session, call, invocation and record IDs take this form. */
 export type Identifier = string;
 
-/** An opaque T3 Code thread ID. Before API and Agent protocol 1.5, thread IDs follow Identifier. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes. */
+/** Opaque T3 Code ID. Preserve the exact string. Compare for equality and encode at a path, URL or composite key boundary. */
+export type T3CodeId = string;
+
+/** Identifier through API and Agent protocol 1.5. T3CodeId from 1.6. */
+export type EnvironmentId = Identifier;
+
+/** T3CodeId from API and Agent protocol 1.6. Before 1.5 use Identifier. The 1.5 rule below also accepts percent-encoded delegated task IDs. */
 export type ThreadId = Identifier | string;
 
 /** An RFC 3339 time in UTC. */
@@ -55,7 +61,7 @@ export interface ControllerTarget {
 /** Addresses the Kiroshi Agent approved for the T3 Code server with this environment ID. */
 export interface ServerTarget {
   readonly kind: "server";
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
 }
 
 /** Addresses the Kiroshi Agent of the server in the call's verified thread context. */
@@ -73,14 +79,14 @@ export type NamedTarget = ControllerTarget | ServerTarget;
 export interface AgentTarget {
   readonly kind: "agent";
   readonly agentId: Name;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
 }
 
 /** One Kiroshi Agent and the server it runs alongside, annotated with its human-readable display label for UI and availability views. */
 export interface LabeledAgentTarget {
   readonly kind: "agent";
   readonly agentId: Name;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   /** Human-readable name for the Agent or paired server. */
   readonly label?: string;
 }
@@ -91,9 +97,15 @@ export type ResolvedTarget = ControllerTarget | AgentTarget;
 /** A resolved target annotated with an optional display label for user-facing assignment and availability views. */
 export type LabeledTarget = ControllerTarget | LabeledAgentTarget;
 
+/** The 1.6 form of ThreadRef, including on a tool call. */
+export interface T3CodeThreadRef {
+  readonly environmentId: T3CodeId;
+  readonly threadId: T3CodeId;
+}
+
 /** A thread on one T3 Code server. */
 export interface ThreadRef {
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }
 
@@ -300,7 +312,7 @@ export interface SubscribeThread {
   readonly type: "subscribe";
   readonly subscriptionId: Identifier;
   readonly topic: "thread";
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly threadId?: ThreadId;
 }
 
@@ -352,7 +364,7 @@ export interface Subscribed {
 /** A thread event the pairing's holder observed, passed on unchanged in `data`. */
 export interface ThreadEvent {
   readonly topic: "thread";
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly kind: string;
   readonly data: JsonValue;
@@ -490,7 +502,7 @@ export interface Requirement {
 
 /** A T3 Code server as its public descriptor and server configuration name it. */
 export interface ServerIdentity {
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly platform: string;
 }
@@ -632,7 +644,7 @@ export interface AgentRevoke {
 export interface AgentIdentity {
   readonly kind: "agent.identity";
   readonly agentId: Name;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
 }
 
 /** Confirms the role stores a target's operating system account can now read. */
@@ -703,7 +715,7 @@ export type SessionState = (typeof SESSION_STATES)[number];
 
 export interface RecordedSession {
   readonly userId: Identifier;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly sessionId: Identifier;
   readonly state: SessionState;
   /** The last known access token expiry. Not the server's deadline for the session. */
@@ -712,7 +724,7 @@ export interface RecordedSession {
 
 /** `POST /v1/sessions/mark-revoked`: records that the server's owner revoked a session or found it gone from the stock session list, which Kiroshi cannot verify. A service owner, or the user whose session it was, records it, and the answer is the recorded session. */
 export interface SessionMark {
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly sessionId: Identifier;
 }
 
@@ -756,13 +768,16 @@ export interface TerminationReport {
   readonly progress: "in_worker" | "waiting_host_operation" | "result_unreported";
 }
 
+/** Through 1.5 a string of at most 128 characters. From 1.6 a T3CodeId for a server job or the literal controller for a Controller job. */
+export type JobTargetKey = string;
+
 /** One target of one occurrence of a job instance. */
 export interface JobRecord {
   readonly recordId: Identifier;
   readonly instanceId: Identifier;
   readonly dueAt: Timestamp;
   /** `controller`, or the server's environment ID, which stays the same when its Agent is replaced. */
-  readonly targetKey: string;
+  readonly targetKey: JobTargetKey;
   readonly revision: Revision;
   readonly state: JobRecordState;
   /** Why the record ended `failed`, `denied`, `interrupted` or `unavailable`. */
@@ -1387,7 +1402,7 @@ export type ToolSettings = Readonly<Record<string, JsonValue>>;
 export interface ToolCall {
   readonly type: "tool_call";
   readonly requestId: Identifier;
-  readonly thread: ThreadRef;
+  readonly thread: T3CodeThreadRef;
   readonly plugin: PluginVersion;
   readonly tool: OperationName;
   readonly input: Readonly<Record<string, JsonValue>>;
@@ -1398,7 +1413,7 @@ export interface ToolDispatch {
   readonly type: "dispatch";
   readonly invocationId: Identifier;
   readonly agentId: Name;
-  readonly environmentId: Identifier;
+  readonly environmentId: T3CodeId;
   readonly revision: Revision;
   readonly plugin: PluginVersion;
   readonly tool: OperationName;
@@ -1407,7 +1422,7 @@ export interface ToolDispatch {
     readonly owner: "thread";
     readonly origin: "agent";
   };
-  readonly thread: ThreadRef;
+  readonly thread: T3CodeThreadRef;
   readonly deadlineAt: Timestamp;
 }
 
@@ -1460,7 +1475,7 @@ export type ServerState = (typeof SERVER_STATES)[number];
 export interface ServerObservation {
   readonly state: ServerState;
   /** The identity the authenticated connection reported, with `confirmed` and `changed`. */
-  readonly environmentId?: Identifier;
+  readonly environmentId?: EnvironmentId;
 }
 
 /** One step of ending a pairing at its holder, in the only order allowed. */
@@ -1578,7 +1593,7 @@ export interface Reconcile {
   readonly type: "reconcile";
   readonly revision: Revision;
   readonly agentId: Name;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly assignment: readonly AssignedPlugin[];
   readonly pairings: readonly PairingGrant[];
   readonly endPairings: readonly Identifier[];
@@ -1645,7 +1660,7 @@ export interface Dispatch {
   readonly type: "dispatch";
   readonly invocationId: Identifier;
   readonly agentId: Name;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly revision: Revision;
   readonly plugin: PluginVersion;
   readonly operation: QualifiedOperationName;
@@ -1749,7 +1764,7 @@ export interface Check {
   /** Names this check alone, also in the Agent's journal. */
   readonly invocationId: Identifier;
   readonly agentId: Name;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly revision: Revision;
   readonly plugin: PluginVersion;
   readonly operation: QualifiedOperationName;
@@ -1790,7 +1805,7 @@ export interface Pair {
 export interface Paired {
   readonly type: "paired";
   readonly pairingId: Identifier;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   readonly sessionId: Identifier;
   readonly tokenExpiry?: Timestamp;
 }

@@ -34,7 +34,7 @@
       "properties": {
         "type": { "const": "tool_call" },
         "requestId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
-        "thread": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef" },
+        "thread": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/T3CodeThreadRef" },
         "plugin": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" },
         "tool": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/OperationName" },
         "input": { "type": "object", "additionalProperties": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" } }
@@ -49,7 +49,7 @@
         "type": { "const": "dispatch" },
         "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
-        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/T3CodeId" },
         "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
         "plugin": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" },
         "tool": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/OperationName" },
@@ -60,7 +60,7 @@
           "required": ["owner", "origin"],
           "additionalProperties": false
         },
-        "thread": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef" },
+        "thread": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/T3CodeThreadRef" },
         "deadlineAt": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp" }
       },
       "required": ["type", "invocationId", "agentId", "environmentId", "revision", "plugin", "tool", "input", "caller", "thread", "deadlineAt"],
@@ -155,7 +155,7 @@
       "type": "object",
       "properties": {
         "state": { "$ref": "#/$defs/ServerState" },
-        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier", "description": "The identity the authenticated connection reported, with `confirmed` and `changed`." }
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId", "description": "The identity the authenticated connection reported, with `confirmed` and `changed`." }
       },
       "required": ["state"],
       "additionalProperties": false
@@ -321,7 +321,7 @@
         "type": { "const": "reconcile" },
         "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
         "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
-        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId" },
         "assignment": { "type": "array", "items": { "$ref": "#/$defs/AssignedPlugin" } },
         "pairings": { "type": "array", "items": { "$ref": "#/$defs/PairingGrant" } },
         "endPairings": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
@@ -415,7 +415,7 @@
         "type": { "const": "dispatch" },
         "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
-        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId" },
         "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
         "plugin": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" },
         "operation": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/QualifiedOperationName" },
@@ -570,7 +570,7 @@
         "type": { "const": "check" },
         "invocationId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier", "description": "Names this check alone, also in the Agent's journal." },
         "agentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name" },
-        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId" },
         "revision": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision" },
         "plugin": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" },
         "operation": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/QualifiedOperationName" },
@@ -630,7 +630,7 @@
       "properties": {
         "type": { "const": "paired" },
         "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
-        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
+        "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId" },
         "sessionId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "tokenExpiry": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp" }
       },

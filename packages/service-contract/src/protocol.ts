@@ -5,7 +5,7 @@
 // checks them the same way.
 import { acceptsVersion, negotiateVersion } from "./versions.ts";
 import { completeDeletion } from "./sessions.ts";
-import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, Check, ControllerMessage, Dispatch, HostOperationName, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
+import type { AgentMessage, ApiVersion, AssignedPlugin, CallerKind, Check, ControllerMessage, Dispatch, HostOperationName, EnvironmentId, Identifier, PluginVersion, ServerObservation } from "./schema.generated.ts";
 
 export type Frame = { readonly from: "agent"; readonly message: AgentMessage } | { readonly from: "controller"; readonly message: ControllerMessage };
 
@@ -92,7 +92,7 @@ export type TranscriptRule = (typeof TRANSCRIPT_RULES)[number];
 type Invocation = {
   agentId: Identifier;
   plugin: PluginVersion;
-  environmentId: Identifier;
+  environmentId: EnvironmentId;
   answered: "none" | "accepted" | "refused";
   /** Host requests by ID: requested, authorized for the Agent, performed by it, or resumed. */
   requests: Map<string, "requested" | "authorized" | "performed" | "resumed">;
@@ -123,7 +123,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
   let phase: "start" | "versioned" | "welcomed" | "enrolling" | "authenticating" | "authenticated" | "reported" | "reconciling" | "reconciled" | "closed" = "start";
   let closedBy = "";
   let agentId: Identifier | undefined;
-  let environmentId: Identifier | undefined;
+  let environmentId: EnvironmentId | undefined;
   // The latest assignment the Controller sent, and the latest one the Agent acknowledged with what it reported active.
   let revision = -1;
   let assignment: readonly AssignedPlugin[] = [];

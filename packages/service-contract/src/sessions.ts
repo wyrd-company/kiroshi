@@ -2,7 +2,7 @@
 // connection, what its server's state is, how it ends a pairing, and the state the Controller
 // records for an ended pairing's stock session.
 import { DELETION_STEPS } from "./schema.generated.ts";
-import type { ApiError, CallerKind, DeletionAck, Identifier, RecordedSession, ServerObservation, SessionMark, SessionState } from "./schema.generated.ts";
+import type { ApiError, CallerKind, DeletionAck, EnvironmentId, Identifier, RecordedSession, ServerObservation, SessionMark, SessionState } from "./schema.generated.ts";
 
 /** What happened to a request or connection the holder made with a pairing's session. */
 export type ServerFailure =
@@ -40,7 +40,7 @@ export function classifyServerFailure(failure: ServerFailure): ServerFailureEffe
 export interface HeldSession {
   readonly sessionId: Identifier;
   /** Whether an authenticated connection with this session is open, and the identity it reported. */
-  readonly connection: { readonly open: false } | { readonly open: true; readonly environmentId: Identifier };
+  readonly connection: { readonly open: false } | { readonly open: true; readonly environmentId: EnvironmentId };
 }
 
 /**

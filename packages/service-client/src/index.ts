@@ -16,6 +16,7 @@ import type {
   ChangeResult,
   ClientMessage,
   Event,
+  EnvironmentId,
   Identifier,
   JobHistory,
   OperationList,
@@ -114,7 +115,7 @@ export interface Subscription {
   unsubscribe(): void;
 }
 
-export type SubscriptionRequest = { readonly topic: "thread"; readonly environmentId: Identifier; readonly threadId?: ThreadId } | { readonly topic: "availability" } | { readonly topic: "configuration" } | { readonly topic: "plugins" };
+export type SubscriptionRequest = { readonly topic: "thread"; readonly environmentId: EnvironmentId; readonly threadId?: ThreadId } | { readonly topic: "availability" } | { readonly topic: "configuration" } | { readonly topic: "plugins" };
 
 export interface KiroshiClient {
   /** Calls an operation by its published name on the target the options name. */

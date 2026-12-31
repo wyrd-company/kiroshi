@@ -8,6 +8,7 @@ import type {
   BackendRuntime,
   Binding,
   CallerKind,
+  EnvironmentId,
   Identifier,
   Name,
   OperationDescriptor,
@@ -99,7 +100,7 @@ export interface ControllerModel {
 export interface PairingModel {
   readonly pairingId: Identifier;
   readonly userId: Identifier;
-  readonly environmentId: Identifier;
+  readonly environmentId: EnvironmentId;
   /** The stock client session's ID, which the holder read at pairing. */
   readonly sessionId: Identifier;
   /** `controller`, or the ID of the Agent that holds the pairing's session. */

@@ -181,13 +181,24 @@ export const API_SCHEMA: unknown = {
       "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
     },
     "Identifier": {
-      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, user, session, call, invocation and record IDs take this form.",
+      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Kiroshi user, session, call, invocation and record IDs take this form.",
       "type": "string",
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
     },
+    "T3CodeId": {
+      "description": "Opaque T3 Code ID. Preserve the exact string. Compare for equality and encode at a path, URL or composite key boundary.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+    },
+    "EnvironmentId": {
+      "description": "Identifier through API and Agent protocol 1.5. T3CodeId from 1.6.",
+      "$ref": "#/$defs/Identifier"
+    },
     "ThreadId": {
-      "description": "An opaque T3 Code thread ID. Before API and Agent protocol 1.5, thread IDs follow Identifier. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes.",
+      "description": "T3CodeId from API and Agent protocol 1.6. Before 1.5 use Identifier. The 1.5 rule below also accepts percent-encoded delegated task IDs.",
       "anyOf": [
         {
           "$ref": "#/$defs/Identifier"
@@ -248,7 +259,7 @@ export const API_SCHEMA: unknown = {
           "const": "server"
         },
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         }
       },
       "required": [
@@ -306,7 +317,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Name"
         },
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         }
       },
       "required": [
@@ -327,7 +338,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Name"
         },
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         },
         "label": {
           "description": "Human-readable name for the Agent or paired server.",
@@ -365,12 +376,29 @@ export const API_SCHEMA: unknown = {
         }
       ]
     },
+    "T3CodeThreadRef": {
+      "description": "The 1.6 form of ThreadRef, including on a tool call.",
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "$ref": "#/$defs/T3CodeId"
+        },
+        "threadId": {
+          "$ref": "#/$defs/T3CodeId"
+        }
+      },
+      "required": [
+        "environmentId",
+        "threadId"
+      ],
+      "additionalProperties": false
+    },
     "ThreadRef": {
       "description": "A thread on one T3 Code server.",
       "type": "object",
       "properties": {
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         },
         "threadId": {
           "$ref": "#/$defs/ThreadId"
@@ -1078,7 +1106,7 @@ export const API_SCHEMA: unknown = {
           "const": "thread"
         },
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         },
         "threadId": {
           "$ref": "#/$defs/ThreadId"
@@ -1251,7 +1279,7 @@ export const API_SCHEMA: unknown = {
           "const": "thread"
         },
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         },
         "threadId": {
           "$ref": "#/$defs/ThreadId"
@@ -1723,7 +1751,7 @@ export const API_SCHEMA: unknown = {
       "type": "object",
       "properties": {
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         },
         "label": {
           "type": "string",
@@ -2208,7 +2236,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Name"
         },
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         }
       },
       "required": [
@@ -2499,7 +2527,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         },
         "sessionId": {
           "$ref": "#/$defs/Identifier"
@@ -2525,7 +2553,7 @@ export const API_SCHEMA: unknown = {
       "type": "object",
       "properties": {
         "environmentId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/EnvironmentId"
         },
         "sessionId": {
           "$ref": "#/$defs/Identifier"
@@ -2671,6 +2699,11 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "JobTargetKey": {
+      "description": "Through 1.5 a string of at most 128 characters. From 1.6 a T3CodeId for a server job or the literal controller for a Controller job.",
+      "type": "string",
+      "maxLength": 128
+    },
     "JobRecord": {
       "description": "One target of one occurrence of a job instance.",
       "type": "object",
@@ -2685,8 +2718,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Timestamp"
         },
         "targetKey": {
-          "type": "string",
-          "maxLength": 128,
+          "$ref": "#/$defs/JobTargetKey",
           "description": "`controller`, or the server's environment ID, which stays the same when its Agent is replaced."
         },
         "revision": {
@@ -4904,7 +4936,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
         },
         "thread": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/T3CodeThreadRef"
         },
         "plugin": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion"
@@ -4943,7 +4975,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name"
         },
         "environmentId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/T3CodeId"
         },
         "revision": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision"
@@ -4977,7 +5009,7 @@ export const AGENT_SCHEMA: unknown = {
           "additionalProperties": false
         },
         "thread": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/T3CodeThreadRef"
         },
         "deadlineAt": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp"
@@ -5181,7 +5213,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "#/$defs/ServerState"
         },
         "environmentId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier",
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId",
           "description": "The identity the authenticated connection reported, with `confirmed` and `changed`."
         }
       },
@@ -5580,7 +5612,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name"
         },
         "environmentId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId"
         },
         "assignment": {
           "type": "array",
@@ -5827,7 +5859,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name"
         },
         "environmentId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId"
         },
         "revision": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision"
@@ -6174,7 +6206,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name"
         },
         "environmentId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId"
         },
         "revision": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision"
@@ -6308,7 +6340,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
         },
         "environmentId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId"
         },
         "sessionId": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"

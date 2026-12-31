@@ -23,6 +23,7 @@ import type {
   MessageActionScope,
   ViewPointId,
 } from "./contract.ts";
+import { T3_CODE_ID_MAX_LENGTH, T3_CODE_ID_PATTERN } from "./schema.generated.ts";
 import { setOwn } from "./internal.ts";
 
 function record(value: unknown, what: string): Record<string, unknown> {
@@ -35,6 +36,12 @@ function text(value: unknown, what: string): string {
   return value;
 }
 
+function t3CodeId(value: unknown, what: string): string {
+  const id = text(value, what);
+  if ([...id].length > T3_CODE_ID_MAX_LENGTH || !T3_CODE_ID_PATTERN.test(id)) throw new TypeError(`${what} must be a T3 Code ID`);
+  return id;
+}
+
 function flag(value: unknown, what: string): boolean {
   if (typeof value !== "boolean") throw new TypeError(`${what} must be a boolean`);
   return value;
@@ -43,16 +50,16 @@ function flag(value: unknown, what: string): boolean {
 export function createThreadRef(input: unknown): ThreadRef {
   const source = record(input, "thread");
   return Object.freeze({
-    environmentId: text(source.environmentId, "thread.environmentId"),
-    threadId: text(source.threadId, "thread.threadId"),
+    environmentId: t3CodeId(source.environmentId, "thread.environmentId"),
+    threadId: t3CodeId(source.threadId, "thread.threadId"),
   });
 }
 
 export function createProjectRef(input: unknown): ProjectRef {
   const source = record(input, "project");
   return Object.freeze({
-    environmentId: text(source.environmentId, "project.environmentId"),
-    projectId: text(source.projectId, "project.projectId"),
+    environmentId: t3CodeId(source.environmentId, "project.environmentId"),
+    projectId: t3CodeId(source.projectId, "project.projectId"),
   });
 }
 
@@ -119,11 +126,11 @@ export function createCheckedMessage(input: unknown): CheckedMessage {
   const delivery = text(source.delivery, "message.delivery");
   if (delivery !== "new-turn" && delivery !== "queue" && delivery !== "running-turn") throw new TypeError("message.delivery must be new-turn, queue or running-turn");
   return Object.freeze({
-    messageId: text(source.messageId, "message.messageId"),
+    messageId: t3CodeId(source.messageId, "message.messageId"),
     thread: createThreadRef(source.thread),
     project: createProjectRef(source.project),
     isServerThread: flag(source.isServerThread, "message.isServerThread"),
-    providerInstanceId: text(source.providerInstanceId, "message.providerInstanceId"),
+    providerInstanceId: t3CodeId(source.providerInstanceId, "message.providerInstanceId"),
     model: text(source.model, "message.model"),
     delivery: delivery satisfies MessageDelivery,
   });
@@ -137,7 +144,7 @@ export function createMessageActionScope(input: unknown): MessageActionScope {
   if (typeof body !== "string") throw new TypeError("scope.message.text must be a string");
   return Object.freeze({
     thread: createThreadRef(source.thread),
-    message: Object.freeze({ messageId: text(message.messageId, "scope.message.messageId"), role, text: body }),
+    message: Object.freeze({ messageId: t3CodeId(message.messageId, "scope.message.messageId"), role, text: body }),
   });
 }
 
@@ -199,7 +206,7 @@ function activeTarget(input: unknown, what: string): ActiveTarget {
   return Object.freeze({
     kind: "agent",
     agentId: text(source.agentId, `${what}.agentId`),
-    environmentId: text(source.environmentId, `${what}.environmentId`),
+    environmentId: t3CodeId(source.environmentId, `${what}.environmentId`),
     ...(source.label === undefined ? {} : { label: text(source.label, `${what}.label`) }),
   });
 }

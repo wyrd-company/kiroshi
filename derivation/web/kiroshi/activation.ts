@@ -1435,7 +1435,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     readConfiguration,
 
     setServers(servers, linkMaker) {
-      const ids = (list: readonly WindowServer[]) => list.map(({ environmentId }) => environmentId).join();
+      const ids = (list: readonly WindowServer[]) => JSON.stringify(list.map(({ environmentId }) => environmentId));
       const named = ids(windowServers);
       windowServers = servers;
       makeLink = linkMaker;
