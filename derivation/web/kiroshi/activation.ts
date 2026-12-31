@@ -29,15 +29,13 @@ export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
 /** What the names of the window's servers may take of one request, below what the Controller reads. */
 const NAMED_SERVERS_BYTES = 48 * 1024;
 
-/** The servers' IDs, without those for which there is no room. A server that is left out waits, and holds up neither the others nor the plugins. */
+/** The servers' IDs, without the longest when there is no room for all. A server that is left out waits, and holds up neither the others nor the plugins. */
 function namesThatFit(servers: readonly WindowServer[]): readonly string[] {
+  const sizeOf = (id: string): number => new TextEncoder().encode(JSON.stringify(id)).length + 1;
+  const ids = servers.map(({ environmentId }) => environmentId);
   let room = NAMED_SERVERS_BYTES;
-  return servers.map(({ environmentId }) => environmentId).filter((id) => {
-    const size = new TextEncoder().encode(JSON.stringify(id)).length + 1;
-    if (size > room) return false;
-    room -= size;
-    return true;
-  });
+  const fitting = new Set([...ids].sort((a, b) => sizeOf(a) - sizeOf(b)).filter((id) => (room -= sizeOf(id)) >= 0));
+  return ids.filter((id) => fitting.has(id));
 }
 
 /** Where the window keeps its session, its last account and its pending sign-in with one Controller. */

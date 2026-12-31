@@ -96,9 +96,9 @@ test("a comma in a T3 Code environment ID does not join two servers into one", a
 test("a server whose ID leaves no room for more in a request holds up neither the plugins nor the other servers", async (t) => {
   const here = await team(t);
   await here.install("example.probe", { use: "on" });
-  // The longest IDs that T3 Code may give, more than one request takes.
+  // The longest IDs that T3 Code may give, more than one request takes. Taken in their order, three of them and the filler leave no room for "a".
   const long = ["1", "2", "3", "4"].map((end) => "🧵".repeat(4_091) + end);
-  const window = await openWindow(t, here, here.ben, { servers: [...long, "a", "b"] });
+  const window = await openWindow(t, here, here.ben, { servers: [...long, "x".repeat(25), "a", "b"] });
   await waitFor(async () => (await here.paired(here.ben)).length === 2, { label: "both ordinary servers are connected" });
   const { status, lastError } = window.activation.getState();
   assert.deepEqual([status, lastError], ["signed-in", null]);
