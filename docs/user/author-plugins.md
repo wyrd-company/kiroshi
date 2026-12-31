@@ -212,12 +212,12 @@ The call stays the one that began: the same thread, and the same person or none.
 
 ## Say where it runs
 
-Kiroshi works out from the manifest where your plugin is meant to run:
+Kiroshi works out from the manifest where your plugin is meant to run. The first line that fits counts:
 
 | Your plugin | Where |
 | --- | --- |
-| Has operations and tools, or a job or trigger for a server | On the Controller and beside T3 Code servers |
-| Has tools and no operations, or `"requires": ["server-host"]` in its `backend` | Beside T3 Code servers |
+| Has tools and no operations, or `"requires": ["server-host"]` in its `backend` | Beside T3 Code servers only |
+| Otherwise has tools, or a job or trigger for a server | On the Controller and beside T3 Code servers |
 | Any other | On the Controller |
 
 A plugin that reads files or runs programs belongs beside a server, and its frontend calls it there with `target: { kind: "server", environmentId }`. When the table does not fit, say `"places": ["controller"]`, `["server"]` or both. The backend runs as the account that runs Kiroshi in that place.
@@ -300,7 +300,7 @@ export default { pluginId: "acme.releases", contractVersion: "1.4", contribution
 npx tsc --noEmit --strict false --allowJs --checkJs --skipLibCheck --allowImportingTsExtensions --module nodenext --target esnext --lib esnext,dom frontend.mjs
 ```
 
-With `--strict false`, the checker finds wrong names and wrong kinds of values, and leaves the rest of your JavaScript alone. In TypeScript with strict checks, write `host.parts!`: the types mark most members of `host` as optional, because older versions lacked them. With `contractVersion: "1.4"` they are always there. **Import only types,** so that your published plugin does not depend on the package.
+With `--strict false`, the checker finds wrong names and wrong kinds of values, and leaves the rest of your JavaScript alone. It cannot know what your operation answers, so name that where you call it, as in `/** @type {{ result: { count: number } }} */` above `const { result } = await host.callOperation(…)`. An answer with `ok` is told apart with `answer.ok === false`. In TypeScript with strict checks, write `host.parts!`: the types mark most members of `host` as optional, because older versions lacked them. With `contractVersion: "1.4"` they are always there. **Import only types,** so that your published plugin does not depend on the package.
 
 Kiroshi checks the manifest when an owner reviews your package, and names each mistake. The [JSON Schemas](contracts-and-schemas.md) check it in your editor.
 

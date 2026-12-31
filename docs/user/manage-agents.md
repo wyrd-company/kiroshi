@@ -73,7 +73,7 @@ npm install --global --omit=dev --ignore-scripts @wyrd-company/kiroshi@0.7.0
 
 ### In a container
 
-For an Agent that you started as in [Separate Agent container](deploy-container.md#separate-agent-container):
+For an Agent that you started as in [Separate Agent container](deploy-container.md#separate-agent-container). The command removes the container and starts a new one. **If you started yours with other settings, keep your own `docker run` command** and change only the version at its end.
 
 ```sh
 docker pull ghcr.io/wyrd-company/kiroshi:0.7.0 &&
@@ -89,8 +89,6 @@ docker run -d --name kiroshi-agent \
   -e KIROSHI_AGENT_CA_CERT=/tls/ca.pem \
   ghcr.io/wyrd-company/kiroshi:0.7.0
 ```
-
-If you started yours with other settings, use your own command and change only the version at its end.
 
 ### In a Dev Container
 

@@ -197,6 +197,7 @@ export default {
             const buttons = [];
             for (const { target, status } of targets) {
               if (target.kind !== "agent" || status !== "active") continue;
+              /** @type {{ result: { calendars: string[] } }} */
               const { result } = await host.callOperation("example.releases/v1/calendars", { target: { kind: "server", environmentId: target.environmentId }, input: {}, signal });
               for (const calendar of result.calendars) {
                 const button = host.parts.button({ label: calendar, activate: () => void choose(calendar) });
@@ -212,7 +213,7 @@ export default {
         }
         async function choose(calendar) {
           const saved = await host.updateSettings({ calendar });
-          if (!saved.ok) host.notify({ type: "error", title: "The calendar was not saved.", description: saved.message });
+          if (saved.ok === false) host.notify({ type: "error", title: "The calendar was not saved.", description: saved.message });
         }
         void draw(scope);
         return { update: (next) => void draw(next) };

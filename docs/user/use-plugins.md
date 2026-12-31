@@ -79,7 +79,7 @@ When a plugin gives agents tools, every coding agent in a thread of that server 
 
 A plugin's page has an icon at the bottom of the sidebar, after T3 Code's own. A blue dot on it means that something there needs you. Press the icon again to return to your last thread.
 
-![Blue dots on T3 Code's gift and the Releases rocket beside it](assets/sidebar-dot.png)
+![The icons at the bottom of the sidebar. The last one, the rocket of Releases, has a blue dot](assets/sidebar-dot.png)
 
 A plugin can also know something about each thread, such as its release. The filter button beside the thread search then has a section for it, such as **All releases**: untick what you do not want to see, or group by it under **Not grouped**. **Show the release on each thread** puts it on the row, which has room for one such value.
 

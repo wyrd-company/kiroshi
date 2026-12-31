@@ -57,6 +57,7 @@ Most places have a `mount` that fills an element:
   id: "budget",
   title: "Budget",
   async mount({ element, scope, signal, host }) {
+    /** @type {{ result: { budget?: { name: string, used: string } } }} */
     const { result } = await host.callOperation("example.budget/v1/read", { target: { kind: "controller" }, thread: scope.thread, input: {}, signal });
     if (result.budget) element.append(host.parts.row({ icon, label: result.budget.name, value: result.budget.used }));
   },
@@ -168,6 +169,7 @@ A `row` has the margins and the text size of T3 Code's lists. Give anything else
 ```js
 observeDot({ setDot, callOperation, onDataChange, signal }) {
   const read = async () => {
+    /** @type {{ result: { count: number } }} */
     const { result } = await callOperation("example.releases/v1/waiting", { target: { kind: "controller" }, input: {}, signal });
     setDot(result.count > 0, `${result.count} releases wait for you`);
   };
@@ -178,7 +180,7 @@ observeDot({ setDot, callOperation, onDataChange, signal }) {
 
 The words join the title in the tooltip. Take the dot away with `setDot(false)` as soon as the work is done. Opening the page does not.
 
-![Blue dots on T3 Code's gift and on a plugin's icon beside it](assets/sidebar-dot.png)
+![A blue dot on a plugin's icon, the last in the row after T3 Code's own](assets/sidebar-dot.png)
 
 ## A value for each thread
 
@@ -197,6 +199,7 @@ A `thread-field` lets people filter and group the thread list, and can show its 
   capabilities: ["display", "group", "filter"],
   observe({ threads, sink, signal, callOperation }) {
     const show = async (listed) => {
+      /** @type {{ result: { releases: { value: string, label: string }[], byThread: Record<string, string> } }} */
       const { result } = await callOperation("example.releases/v1/plan", { target: { kind: "controller" }, input: {}, signal });
       sink.setChoices([...result.releases, { value: "none", label: "Unplanned" }]);
       sink.set(listed.map((thread) => ({ thread, value: result.byThread[thread.threadId] ?? "none" })));
