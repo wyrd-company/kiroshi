@@ -172,7 +172,7 @@ test("Finding 3 (P1) & Finding 4 (P1): default-startup Controller runs jobs auto
   }
 });
 
-test("Findings 1 (P0), 5, 6, 7, 15, 16: a shared job belongs to the team, reserved server ID rejection, disable/re-enable accounting, remote recordId correlation, invalid startAt, and single instance per scope", async () => {
+test("Findings 1 (P0), 6, 7, 15, 16: a shared job belongs to the team, disable/re-enable accounting, remote recordId correlation, invalid startAt, and single instance per scope", async () => {
   const scratch = makeScratch();
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -234,14 +234,6 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: a shared job belongs to the team, reserv
       await setPersonalPluginEnabled(controller, session, { "example.r1jobs": true });
       assert.equal((await controller.api("plugins/example.r1jobs/grants", { method: "POST", session, body: { access: ["state.read", "state.write"] } })).status, 200);
     }
-
-    // Finding 5: `environmentId: "controller"` on a `server` job is rejected (never runs locally!).
-    const badServerId = await controller.api("jobs", {
-      method: "POST",
-      session: anaSession,
-      body: { pluginId: "example.r1jobs", job: "shared-server", environmentId: "controller", startAt: nowMs + 1_000 },
-    });
-    assert.equal(badServerId.status, 400);
 
     // Finding 15: out-of-range `startAt` is rejected BEFORE saving, leaving the store clean and restartable!
     const badStartPast = await controller.api("jobs", {

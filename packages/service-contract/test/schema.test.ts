@@ -86,7 +86,7 @@ describe("the schemas", () => {
         ["ThreadEvent", { ...event, threadId }],
       ] as const) {
         (expected ? valid : rejects)(definition, value);
-        assert.equal(isApiValue(definition, value), expected, definition);
+        assert.equal(isApiValue(definition, value, "1.5"), expected, definition);
         assert.equal(isApiValue(definition, value, "1.4"), threadId === ordinary, definition);
       }
       const controllerMessage = ajv.getSchema(`${agent.$id}#/$defs/ControllerMessage`)!;
@@ -110,7 +110,7 @@ describe("the schemas", () => {
       { ...call, thread: { environmentId: delegated, threadId: ordinary } },
     ]) {
       rejects("CallRequest", request);
-      assert.equal(isApiValue("CallRequest", request), false);
+      assert.equal(isApiValue("CallRequest", request, "1.5"), false);
     }
   });
 

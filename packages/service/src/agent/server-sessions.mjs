@@ -58,6 +58,9 @@ function holderStore(file, committed) {
   };
 }
 
+/** The most of an environment ID that fits where a server's label goes. The ID itself is never cut. */
+export const labelFromId = (environmentId) => [...environmentId].slice(0, 200).join("");
+
 /**
  * Formats the stock public descriptor (`/.well-known/t3/environment`) as a contract `ServerIdentity`.
  */
@@ -70,7 +73,7 @@ export function descriptorToServerIdentity(descriptor) {
         : "unknown";
   return {
     environmentId: String(descriptor.environmentId),
-    label: typeof descriptor.label === "string" && descriptor.label.length > 0 ? descriptor.label : String(descriptor.environmentId),
+    label: typeof descriptor.label === "string" && descriptor.label.length > 0 ? descriptor.label : labelFromId(String(descriptor.environmentId)),
     platform,
   };
 }

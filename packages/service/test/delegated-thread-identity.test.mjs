@@ -175,7 +175,7 @@ async function exerciseIdentity(protocolVersion) {
       assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { threadId, identity: IDENTITY });
     }
     assert.equal(readdirSync(records).length, ids.length);
-    assert.deepEqual(versionsSent, ids.flatMap((threadId) => Array(3).fill(threadId === ORDINARY_ID ? "1.3" : "1.5")));
+    assert.deepEqual([...new Set(versionsSent)], [API_VERSION], "the version does not follow from the form of an ID");
   } finally {
     activation?.close();
     for (const { socket } of eventSockets) socket.close();

@@ -5,7 +5,7 @@
 export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.5",
+  "title": "Kiroshi service API 1.6",
   "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins with their sources, adding one and updating it, the connections of a plugin, the signed calls that outside services receive and the key they check them with, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {

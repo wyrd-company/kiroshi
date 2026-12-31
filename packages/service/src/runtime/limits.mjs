@@ -74,7 +74,7 @@ export class SlotError extends Error {
 }
 
 /** Whose share of the workers a call takes: that of the person who began it, or else its thread's, or else the team's. */
-export const shareOf = ({ userId, thread }) => userId ?? (thread ? `${thread.environmentId} ${thread.threadId}` : "team");
+export const shareOf = ({ userId, thread }) => userId ?? (thread ? JSON.stringify([thread.environmentId, thread.threadId]) : "team");
 
 /**
  * Fair concurrency limiter enforcing total, per-share and per-plugin ceilings.

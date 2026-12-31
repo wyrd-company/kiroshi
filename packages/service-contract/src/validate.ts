@@ -78,7 +78,7 @@ function resolve(ref: string, base: string, version: string): { readonly schema:
   const document = id === "" || id === undefined ? base : id;
   const root = documents.get(document);
   let name = /^\/\$defs\/([A-Za-z][A-Za-z0-9]*)$/.exec(pointer ?? "")?.[1];
-  // The published roots still give T3 Code's IDs the form of 1.5. The same rules hold for every nested
+  // The published roots give T3 Code's IDs the form of 1.5. The same rules hold for every nested
   // reference, also from the Agent protocol into the API schema.
   if (document === API_ID && T3_CODE_IDS.has(name ?? "") && acceptsVersion(version, "1.6")) name = "T3CodeId";
   else if (document === API_ID && name === "ThreadId" && !acceptsVersion(version, "1.5")) name = "Identifier";

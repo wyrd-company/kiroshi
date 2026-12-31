@@ -27,6 +27,7 @@ import {
   assignedPlugins,
   decideCall,
   hasHostOperationAccess,
+  isApiValue,
   isOpen,
   mayReadJob,
   recoverRecord,
@@ -40,7 +41,6 @@ export const JOBS_FILE = "jobs.json";
 export const DEFAULT_TICK_INTERVAL_MS = 1_000;
 const MIN_SCHEDULE_MS = 0; // 1970-01-01T00:00:00.000Z
 const MAX_SCHEDULE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
-const RESERVED_SERVER_ENV_ID = "controller";
 
 export class JobError extends Error {
   constructor(status, code, message, details = {}) {
@@ -103,15 +103,12 @@ const personOf = ({ scope }, userId) => (scope === "shared" ? undefined : userId
  */
 function snapshotAssignment(model, at) {
   const controllerPlugins = [...assignedPlugins(model, undefined).keys()].sort();
-  const byEnvironment = {};
-  for (const agent of model.agents ?? []) {
-    if (agent.state !== "approved") continue;
-    const pluginIds = [...assignedPlugins(model, agent).keys()].sort();
-    byEnvironment[agent.server.environmentId] = {
-      agentId: agent.agentId,
-      pluginIds,
-    };
-  }
+  // An environment ID can be any text, also the name of a member that every object inherits.
+  const byEnvironment = Object.fromEntries(
+    (model.agents ?? [])
+      .filter(({ state }) => state === "approved")
+      .map((agent) => [agent.server.environmentId, { agentId: agent.agentId, pluginIds: [...assignedPlugins(model, agent).keys()].sort() }]),
+  );
   return { at, revision: model.revision, controllerPlugins, byEnvironment };
 }
 
@@ -701,13 +698,10 @@ export function createJobScheduler({
 
       let envId = null;
       if (decl.target === "server") {
-        if (typeof environmentId !== "string" || environmentId.trim().length === 0) {
+        if (!isApiValue("T3CodeId", environmentId)) {
           throw new JobError(400, "invalid_input", "A `server` job requires an `environmentId`.", { reason: "missing_target" });
         }
-        envId = environmentId.trim();
-        if (envId === RESERVED_SERVER_ENV_ID) {
-          throw new JobError(400, "invalid_input", "A `server` job cannot target reserved environmentId `controller`.", { reason: "malformed_request" });
-        }
+        envId = environmentId;
       }
 
       const effectiveInterval = intervalMs !== undefined ? Number(intervalMs) : decl.schedule.intervalMs;

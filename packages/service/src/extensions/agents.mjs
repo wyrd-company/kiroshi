@@ -59,6 +59,7 @@ import {
   signChallenge,
   verifyChallenge,
 } from "../agent/crypto.mjs";
+import { labelFromId } from "../agent/server-sessions.mjs";
 import { cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
 import { PairingError } from "./pairings.mjs";
 import { readRecord, writeRecord } from "./store.mjs";
@@ -516,7 +517,7 @@ export function createAgents({
       if (observation.state === "changed" && observation.environmentId) {
         rt.observedServer = {
           environmentId: observation.environmentId,
-          label: observation.environmentId,
+          label: labelFromId(observation.environmentId),
           platform: agent.server.platform,
         };
       } else {

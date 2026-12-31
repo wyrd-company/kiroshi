@@ -13,13 +13,12 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { classifyServerFailure, endPairing, markSessionRevoked, recordSession } from "@wyrd-company/kiroshi-service-contract";
+import { classifyServerFailure, endPairing, isApiValue, markSessionRevoked, recordSession } from "@wyrd-company/kiroshi-service-contract";
 import { createDpopProof, fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
 
 import { deleteRecord, privateDirectory, readRecord, writeRecord } from "./store.mjs";
 import { createSafeFetch, createSafeWebSocket, DestinationError, readSafe401Classification } from "./transport.mjs";
 
-const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const PROBE_MS = 5_000;
 const REFUSAL_MAX_BYTES = 16 * 1024;
 export const CLIENT_LABEL = "Kiroshi";
@@ -790,7 +789,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     /** Pairs the user with the server of a stock pairing link, through its approved Agent when one exists or directly otherwise. */
     async pair(user, { link, environmentId }) {
       const { serverUrl, token } = parsePairingLink(link);
-      if (typeof environmentId !== "string" || !IDENTIFIER.test(environmentId)) {
+      if (!isApiValue("T3CodeId", environmentId)) {
         throw new PairingError(400, "invalid_input", "Name the environment ID of the server you mean to pair.", { reason: "malformed_request" });
       }
       const key = `${user.userId}\n${environmentId}`;

@@ -136,6 +136,15 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     requireVersion(request, "1.2");
   };
 
+  /** The environment ID in a path. What T3 Code calls a server can hold any character. */
+  const environmentIn = (encoded) => {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      throw malformed("The environment ID in the path is not encoded as part of an address.");
+    }
+  };
+
   const routes = [
     // Identify callers strictly by direct peer socket address; never trust forwarded headers.
     ["POST", /^auth\/sign-in$/u, async (request) => {
@@ -183,8 +192,8 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
       if (typeof body !== "object" || body === null) throw malformed("Send { link, environmentId }.");
       return [201, await pairings.pair(user, body)];
     }],
-    ["GET", /^pairings\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/u, async (request, [environmentId]) => [200, await pairings.status(authenticate(request).user, environmentId)]],
-    ["DELETE", /^pairings\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/u, async (request, [environmentId]) => [200, { session: recordedSession(await pairings.unpair(authenticate(request).user, environmentId)) }]],
+    ["GET", /^pairings\/([^/]+)$/u, async (request, [encoded]) => [200, await pairings.status(authenticate(request).user, environmentIn(encoded))]],
+    ["DELETE", /^pairings\/([^/]+)$/u, async (request, [encoded]) => [200, { session: recordedSession(await pairings.unpair(authenticate(request).user, environmentIn(encoded))) }]],
     ...(configuration
       ? [
           ["GET", /^configuration$/u, (request) => {
