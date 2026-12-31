@@ -6611,7 +6611,7 @@ export const AGENT_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "ThreadEventMessage": {
-      "description": "Agent: an event it observed through a pairing it holds.",
+      "description": "The Agent observed an event through a pairing it holds, or since 1.6 through its own authenticated session when pairingId is absent.",
       "type": "object",
       "properties": {
         "type": {
@@ -6626,7 +6626,6 @@ export const AGENT_SCHEMA: unknown = {
       },
       "required": [
         "type",
-        "pairingId",
         "event"
       ],
       "additionalProperties": false

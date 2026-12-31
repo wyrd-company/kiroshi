@@ -429,7 +429,9 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         checks.set(message.invocationId, "answered");
         return;
       case "event":
-        if (!held.has(message.pairingId)) violate(index, "event-pairing", `event through ${message.pairingId}, which the Agent does not hold`);
+        if (message.pairingId === undefined) {
+          if (!protocolDefinesOwnSession(protocol) || !ready() || !server.ownSession || message.event.environmentId !== environmentId) violate(index, "event-pairing", "event without a confirmed Agent session");
+        } else if (!held.has(message.pairingId)) violate(index, "event-pairing", `event through ${message.pairingId}, which the Agent does not hold`);
         else if (message.event.environmentId !== environmentId) violate(index, "event-pairing", "event from another server");
         return;
       case "thread_perform":

@@ -235,6 +235,7 @@ describe("the schemas", () => {
       ["AssignedPlugin", { ...earlier, toolSettings: {} }],
       ["ServerObservation", { state: "confirmed", environmentId: "dev", ownSession: false }],
       ["AgentMessage", { type: "tool_cancel", requestId: "r" }],
+      ["AgentMessage", { type: "event", event: { topic: "thread", ...thread, kind: "thread.created", data: {} } }],
     ] as const) {
       assert.equal(isAgentValue(definition, message, "1.6"), true, definition);
       assert.equal(isAgentValue(definition, message, "1.5"), false, definition);

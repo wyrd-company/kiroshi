@@ -386,7 +386,7 @@ export async function startAgent(
         return false;
       },
       sendEvent(pairingId, event) {
-        const message = { type: "event", pairingId, event };
+        const message = { type: "event", ...(pairingId !== undefined && { pairingId }), event };
         if (isAgentValue("ThreadEventMessage", message, conn.protocol ?? undefined)) conn.sendFrame(message);
       },
       sendHeartbeat(observation) {
@@ -980,7 +980,8 @@ export async function startAgent(
           });
         }
         for (const { pairingId, event, at } of heldCreations.splice(0)) {
-          if (Date.now() - at < TRIGGER_WAIT_MS && grantedIds.has(pairingId) && heldAfterReconcile.has(pairingId) && event.environmentId === message.environmentId) conn.sendEvent(pairingId, event);
+          const held = pairingId === undefined ? serverObs.ownSession : grantedIds.has(pairingId) && heldAfterReconcile.has(pairingId);
+          if (held && Date.now() - at < TRIGGER_WAIT_MS && event.environmentId === message.environmentId) conn.sendEvent(pairingId, event);
         }
         log("agent-reconciled", { agentId: enrollment.agentId, revision: message.revision, serverState: serverObs.state, active: syncResult.active.length });
         return;

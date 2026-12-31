@@ -1887,10 +1887,10 @@ export interface Terminated {
   readonly progress: "in_worker" | "waiting_host_operation" | "result_unreported" | "ended";
 }
 
-/** Agent: an event it observed through a pairing it holds. */
+/** The Agent observed an event through a pairing it holds, or since 1.6 through its own authenticated session when pairingId is absent. */
 export interface ThreadEventMessage {
   readonly type: "event";
-  readonly pairingId: Identifier;
+  readonly pairingId?: Identifier;
   readonly event: ThreadEvent;
 }
 

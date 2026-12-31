@@ -68,7 +68,7 @@ const INVOCATION_MESSAGES = new Set(["dispatch_accepted", "dispatch_refused", "h
 
 /**
  * Whether the Controller accepts a message an Agent sent on a connection. It discards anything
- * else and logs the reason. Events must come through a pairing the sending Agent holds. Once the
+ * else and logs the reason. The session and server are checked by the Controller. Check any pairing named here. Once the
  * Controller has cancelled an invocation, it accepts only that invocation's `terminated`, so a
  * result that crossed the cancel is never released to the caller.
  */
@@ -80,6 +80,6 @@ export function routeFromAgent(router: Router, agentId: Name, connectionId: Iden
     if (invocation.connectionId !== connectionId || invocation.agentId !== agentId) return { accept: false, reason: "other_connection" };
     if (invocation.stopping === true && message.type !== "terminated") return { accept: false, reason: "stopping" };
   }
-  if (message.type === "event" && !pairings.some((pairing) => pairing.pairingId === message.pairingId && pairing.holder === agentId)) return { accept: false, reason: "pairing_not_held" };
+  if (message.type === "event" && message.pairingId !== undefined && !pairings.some((pairing) => pairing.pairingId === message.pairingId && pairing.holder === agentId)) return { accept: false, reason: "pairing_not_held" };
   return { accept: true };
 }

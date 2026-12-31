@@ -91,6 +91,9 @@ function resolve(ref: string, base: string, version: string): { readonly schema:
   const definitions = root?.$defs as Record<string, Schema> | undefined;
   const schema = name === undefined || definitions === undefined || !own(definitions, name) ? undefined : definitions[name];
   if (schema === undefined) throw new Error(`unresolvable $ref ${ref}`);
+  if (name === "ThreadEventMessage" && !acceptsVersion(version, "1.6")) {
+    return { schema: { ...schema, required: ["type", "pairingId", "event"] }, base: document };
+  }
   if ((name === "ServerObservation" || name === "AgentRecord") && !acceptsVersion(version, "1.6")) {
     return { schema: { ...schema, properties: { ...(schema.properties as object), ownSession: false } }, base: document };
   }

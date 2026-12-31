@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, on, once } from "node:events";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { startAgent } from "../src/agent/runtime.mjs";
+import { discoverTools } from "../src/agent/tool-server.mjs";
+import { openEvents } from "./support/extensions.mjs";
 import { checkTranscript } from "@wyrd-company/kiroshi-service-contract";
 import { add, OPERATION, PLUGIN, SERVERS, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, waitFor } from "./support/policy-helpers.mjs";
@@ -143,4 +145,71 @@ test("a network-only Agent keeps its pairing and plugin across an upgrade and re
   assert.equal((await invoke("after")).status, 200);
   assert.equal((await controller.v1("agents", { session: owner, headers: { "Kiroshi-Api-Version": "1.5" } })).body.agents[0].ownSession, undefined);
   assert.equal(upgraded.status().heldPairings.length, 1);
+});
+
+test("one trigger runs on an unpaired server and the Agent still reports just once after somebody pairs", async (t) => {
+  const here = await world(t);
+  const changes = new EventEmitter();
+  here.servers.connector.localSession = async () => ({
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    environmentId: async () => "env-a",
+    async *watchThreads(signal) {
+      yield { ready: true };
+      for await (const [event] of on(changes, "event", { signal })) yield event;
+    },
+    toolEntry: async () => undefined,
+    async close() {},
+  });
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent } = await here.agent(controller, owner, "a");
+  const plugin = await stage(controller, owner, {
+    kind: "local",
+    directory: writePlugin(here.scratch, "1.0.0", {
+      manifest: { access: undefined, uses: [] },
+      backend: {
+        backendContract: "1.6",
+        operations: [{ name: OPERATION, input: { type: "object" }, result: { type: "object" }, access: [], thread: "required" }],
+        triggers: [{ name: "created", event: "thread.created", operation: OPERATION, target: "thread-server" }],
+      },
+    }),
+  });
+  const added = await add(controller, owner, requestFor(plugin, "add-trigger"));
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  const frames = () => agent.transcripts().at(-1).frames.map(({ message }) => message);
+  await waitFor(() => frames().some((m) => m.type === "assignment_ack" && m.active.length > 0));
+  const created = (threadId) => ({ threadId, kind: "thread.created", data: {} });
+  const runs = () => frames().filter((m) => m.type === "dispatch" && m.caller.origin === "trigger").map((m) => m.thread.threadId);
+  changes.emit("event", created("first"));
+  await waitFor(() => runs().length === 1);
+  await controller.extensions.triggers.whenIdle();
+  assert.deepEqual(runs(), ["first"]);
+
+  const paired = await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } });
+  assert.equal(paired.status, 201);
+  const socket = await openEvents(controller);
+  t.after(() => socket.socket.close());
+  socket.send({ type: "hello", apiVersion: "1.6", session: owner });
+  assert.ok(await socket.next((m) => m.type === "welcome"));
+  socket.send({ type: "subscribe", subscriptionId: "threads", topic: "thread", environmentId: "env-a" });
+  assert.ok(await socket.next((m) => m.type === "subscribed"));
+  const second = created("second/with:opaque%id");
+  here.servers.emit(SERVERS.a, second);
+  changes.emit("event", second);
+  assert.ok(await socket.next((m) => m.event?.threadId === second.threadId));
+  await waitFor(() => runs().length === 2);
+  await controller.extensions.triggers.whenIdle();
+  assert.deepEqual(runs(), ["first", second.threadId]);
+  assert.deepEqual(frames().filter((m) => m.type === "event").map((m) => [m.pairingId, m.event.threadId]), [[undefined, "first"], [undefined, second.threadId]]);
+  assert.deepEqual(checkTranscript(agent.transcripts().at(-1).frames, { controllerVersions: ["1.6"] }), []);
+});
+
+test("a shared short name expands to each full plugin ID, and an overlong name is omitted", async () => {
+  const active = ["wyrd.bookmarks", "other.bookmarks", "example.links", "example." + "x".repeat(61)].map((pluginId) => ({ pluginId, version: "1.0.0" }));
+  const packages = { resolveBackend: () => ({ runtime: "javascript", manifest: { backend: { backendContract: "1.6" }, uses: ["agent.tools"] } }) };
+  const worker = { validateBackend: async () => ({ ok: true, details: { tools: [{ name: "add" }] } }) };
+  const logged = [];
+  const tools = await discoverTools(active.map((plugin) => ({ ...plugin, toolSettings: {} })), active, packages, worker, (event) => logged.push(event));
+  assert.deepEqual([...tools.keys()], ["wyrd_bookmarks_add", "other_bookmarks_add", "links_add"]);
+  assert.deepEqual(logged, ["agent-tool-name-too-long"]);
 });

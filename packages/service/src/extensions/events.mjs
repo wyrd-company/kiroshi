@@ -383,21 +383,19 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       return () => threadEventListeners.delete(listener);
     },
 
-    /** Delivers a thread event forwarded by an Agent through a pairing it holds. */
-    deliverAgentThreadEvent(pairingId, threadEvent) {
-      const pairing = pairings.getById?.(pairingId);
-      if (!pairing) return;
+    /** A server event can start a trigger without any pairings. Each subscriber still needs their own live pairing. */
+    deliverAgentThreadEvent(pairingId, threadEvent, agentId) {
+      const { environmentId } = threadEvent;
+      if (pairingId !== undefined && pairings.getById?.(pairingId)?.environmentId !== environmentId) return;
       for (const sub of [...agentSubs]) {
-        if (sub.userId === pairing.userId && sub.environmentId === pairing.environmentId && threadEvent.environmentId === pairing.environmentId) {
-          sub.deliver(threadEvent);
-        }
+        if (sub.environmentId !== environmentId || (pairingId !== undefined && sub.pairingId !== pairingId)) continue;
+        const pairing = pairings.getById?.(sub.pairingId);
+        if (pairing?.holder === agentId && pairing.userId === sub.userId && pairing.environmentId === environmentId) sub.deliver(threadEvent);
       }
-      if (threadEvent.environmentId === pairing.environmentId) {
-        for (const listener of [...threadEventListeners]) {
-          try {
-            listener({ environmentId: pairing.environmentId, pairingId, event: threadEvent });
-          } catch {}
-        }
+      for (const listener of [...threadEventListeners]) {
+        try {
+          listener({ environmentId, pairingId, event: threadEvent });
+        } catch {}
       }
     },
 

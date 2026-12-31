@@ -631,14 +631,14 @@
       "additionalProperties": false
     },
     "ThreadEventMessage": {
-      "description": "Agent: an event it observed through a pairing it holds.",
+      "description": "The Agent observed an event through a pairing it holds, or since 1.6 through its own authenticated session when pairingId is absent.",
       "type": "object",
       "properties": {
         "type": { "const": "event" },
         "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "event": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadEvent" }
       },
-      "required": ["type", "pairingId", "event"],
+      "required": ["type", "event"],
       "additionalProperties": false
     },
     "Pair": {

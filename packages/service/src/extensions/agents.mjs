@@ -1069,7 +1069,12 @@ export function createAgents({
             log("agent-message-discarded", { agentId: agent.agentId, type: "event", reason: "wrong_environment" });
             return;
           }
-          eventsBridge?.deliverAgentThreadEvent(message.pairingId, message.event);
+          const rt = getRuntime(agent.agentId);
+          if (message.pairingId === undefined && (!protocolDefinesOwnSession(conn.protocol) || !rt.ownSession || rt.serverState !== "confirmed" || conn.revoking)) {
+            log("agent-message-discarded", { agentId: agent.agentId, type: "event", reason: "no_agent_session" });
+            return;
+          }
+          eventsBridge?.deliverAgentThreadEvent(message.pairingId, message.event, agent.agentId);
           return;
         }
         default:
