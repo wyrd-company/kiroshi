@@ -7,6 +7,7 @@
 //   4. the operation's published name                          unknown_operation, unsupported_version (operation)
 //   5. the target the call names, and a thread session's tool    invalid_input, unavailable (no_agent, agent_pending, agent_revoked)
 //   6. the caller: enabled, tool, grants, pairing, thread      denied
+//      (for a call without a person only the thread counts)
 //   7. the target: assigned, compatible, reach, ready, active  unavailable
 //   8. the input against the operation's input schema          invalid_input (input_schema)
 //
@@ -80,9 +81,9 @@ const MESSAGES: Readonly<Record<string, string>> = {
 const message = (key: string): string => MESSAGES[key] ?? `Unavailable: ${key.replaceAll("_", " ")}.`;
 const fail = (error: ApiError): CallDecision => ({ outcome: "error", error });
 
-/** The verified thread context of a call: a thread session's own thread, or the thread the frontend names when the caller holds a pairing with its server. */
+/** The verified thread context of a call: the thread that a thread session, an agent or a trigger acts for, or the thread the frontend names when the caller holds a pairing with its server. */
 export function verifiedThread(caller: CallerModel, named: ThreadRef | undefined): { readonly thread?: ThreadRef; readonly conflict: boolean } {
-  if (caller.kind === "thread-session") {
+  if (caller.kind === "thread-session" || caller.userId === undefined) {
     if (caller.thread === undefined) return { conflict: false };
     const conflict = named !== undefined && (named.environmentId !== caller.thread.environmentId || named.threadId !== caller.thread.threadId);
     return { thread: caller.thread, conflict };
@@ -170,7 +171,10 @@ export function decideCall(state: ControllerModel, caller: CallerModel, decoded:
   if (resolution.outcome === "error") return fail(resolution.error);
   const { target, named, agent } = resolution;
 
-  if (!caller.enabled.includes(plugin.pluginId)) return fail({ code: "denied", message: message("plugin_disabled"), reason: "plugin_disabled" });
+  // What a person switched on, allowed or paired decides only that person's calls. A thread and the
+  // team use a plugin wherever an owner placed it, which the next step checks.
+  const isPersons = caller.userId !== undefined;
+  if (isPersons && !caller.enabled.includes(plugin.pluginId)) return fail({ code: "denied", message: message("plugin_disabled"), reason: "plugin_disabled" });
   if (caller.kind === "thread-session") {
     const tool = operation.tool;
     if (tool === undefined || !(caller.tools ?? []).some((grant) => grant.pluginId === plugin.pluginId && grant.tool === tool.name)) {
@@ -178,11 +182,11 @@ export function decideCall(state: ControllerModel, caller: CallerModel, decoded:
     }
   }
   const granted = caller.grants[plugin.pluginId] ?? [];
-  if (!operation.access.every((access) => granted.includes(access))) return fail({ code: "denied", message: message("grant_missing"), reason: "grant_missing" });
-  if (agent !== undefined && pairingThrough(caller.pairings, agent) === undefined) return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
+  if (isPersons && !operation.access.every((access) => granted.includes(access))) return fail({ code: "denied", message: message("grant_missing"), reason: "grant_missing" });
+  if (isPersons && agent !== undefined && pairingThrough(caller.pairings, agent) === undefined) return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
   if (operation.thread === "required") {
     if (thread === undefined) return fail({ code: "denied", message: message("thread_context_required"), reason: "thread_context_required" });
-    if (!caller.pairings.some((pairing) => pairing.environmentId === thread.environmentId)) {
+    if (isPersons && !caller.pairings.some((pairing) => pairing.environmentId === thread.environmentId)) {
       return fail({ code: "denied", message: message("no_pairing"), reason: "no_pairing" });
     }
   }

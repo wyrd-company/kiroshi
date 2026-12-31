@@ -314,7 +314,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     /** One plugin's resolved settings for a user and the values of its owner settings, for `config.read`. */
     effectiveSettings(user, sessionBaseRevision, pluginId) {
       const revision = sessionBaseRevision ?? latestBase().revision;
-      const { effective } = getForSession(user, revision);
+      const { effective } = user ? getForSession(user, revision) : evaluate(null, revision).evaluated;
       const { owner = {} } = baseAt(revision);
       const of = (map) => (Object.hasOwn(map, pluginId) ? map[pluginId] : undefined);
       return { baseRevision: effective.baseRevision, personalRevision: effective.personalRevision, settings: structuredClone(of(effective.plugins)?.settings ?? {}), owner: structuredClone(of(owner) ?? {}) };

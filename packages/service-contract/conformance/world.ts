@@ -6,7 +6,7 @@ import { applyChange, assignedPlugins, BACKEND_CONTRACT_VERSION, failedRequireme
 import type {
   AgentModel,
   AssignmentChange,
-  CallerModel,
+  PersonCallerModel,
   ControllerModel,
   InstalledPlugin,
   OperationDescriptor,
@@ -108,7 +108,7 @@ export const installed: ControllerModel = {
 
 const allGrants = { "example.notes": ["state.read"], "example.probe": ["thread.read"] };
 
-export const ana: CallerModel = {
+export const ana: PersonCallerModel = {
   kind: "user",
   userId: "ana",
   authentication: "ok",
@@ -117,7 +117,7 @@ export const ana: CallerModel = {
   pairings: pairings.filter((pairing) => pairing.userId === "ana"),
 };
 
-export const ben: CallerModel = { ...ana, userId: "ben", pairings: pairings.filter((pairing) => pairing.userId === "ben") };
+export const ben: PersonCallerModel = { ...ana, userId: "ben", pairings: pairings.filter((pairing) => pairing.userId === "ben") };
 
 /**
  * The state once every connected, ready target has installed and reported its assignment: each

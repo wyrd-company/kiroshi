@@ -3,7 +3,8 @@
 // and unified JS/Wasm backend runner.
 export { apiErrorHttpStatus, createOperationDispatcher } from "./dispatcher.mjs";
 export { CONNECTIONS_FILE, createConnections, HostOperationConfigError } from "./connections.mjs";
-export { createHostOperations, PLUGIN_STATE_FILE } from "./host-operations.mjs";
+export { createHostOperations } from "./host-operations.mjs";
+export { PLUGIN_STATE_FILE } from "./state-store.mjs";
 export {
   createAgentPackageStore,
   createPluginManager,

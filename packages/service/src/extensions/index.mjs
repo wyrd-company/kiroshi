@@ -118,7 +118,7 @@ export function createExtensions({
     connections,
     pairingPolicy,
     connectionExecutor,
-    readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(accounts.user(userId), baseRevision, pluginId),
+    readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(userId === undefined ? null : accounts.user(userId), baseRevision, pluginId),
     sharedUserName: accounts.sharedName,
     identity,
     accountOf: accounts.user,
@@ -154,7 +154,6 @@ export function createExtensions({
     agents,
     events,
     plugins,
-    configuration,
     dispatcher,
     log,
   });

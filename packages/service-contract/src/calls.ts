@@ -3,21 +3,42 @@
 // each call for `CALL_RETENTION_MS` after its last change: a running call can be cancelled, a
 // finished one answers `finished`, and a cancel that arrives before its call is kept, so the call
 // is refused as `cancelled` when it arrives and never runs.
-import type { ApiError, CallRequest, CancelResult, Identifier } from "./schema.generated.ts";
+import type { ApiError, Caller, CallRequest, CancelResult, Identifier, InvocationCaller, ThreadRef } from "./schema.generated.ts";
 import type { CallerModel } from "./model.ts";
 import { checkCallRequest } from "./decide.ts";
 import type { CallDecisionOptions } from "./decide.ts";
+import { acceptsVersion } from "./versions.ts";
 
 /** How long the Controller remembers a call ID after the call's last change. */
 export const CALL_RETENTION_MS = 15 * 60 * 1000;
 
-/** The identity a caller's calls are kept under: its user for a Kiroshi session, its own session for a thread session, and its user for a job. */
-export function callerKey(caller: Pick<CallerModel, "kind" | "userId" | "sessionId">): string {
+/**
+ * Who a call is about and what began it, as an Agent of protocol 1.6 receives it. A person who begins
+ * work in a thread stays its initiator, and the thread owns it.
+ */
+export function invocationCaller({ kind, userId }: Pick<CallerModel, "kind" | "userId">, thread: ThreadRef | undefined): InvocationCaller {
+  if (kind === "job") return userId === undefined ? { owner: "team", origin: "job" } : { owner: "person", origin: "job", userId };
+  if (userId === undefined) return { owner: "thread", origin: kind === "trigger" ? "trigger" : "agent" };
+  return { owner: thread === undefined ? "team" : "thread", origin: "person", userId };
+}
+
+/**
+ * The `caller` of a dispatch to an Agent that speaks `protocol`. Before 1.6 every caller was a person,
+ * so such an Agent cannot run a call without one, and the answer is undefined.
+ */
+export function dispatchCaller(caller: InvocationCaller, protocol: string): Caller | InvocationCaller | undefined {
+  if (acceptsVersion(protocol, "1.6")) return caller;
+  return "userId" in caller ? { kind: caller.origin === "job" ? "job" : "user", userId: caller.userId } : undefined;
+}
+
+/** The identity a caller's calls are kept under: its person, its own session for a thread session, and otherwise the thread or the team. */
+export function callerKey(caller: Pick<CallerModel, "kind" | "userId" | "sessionId" | "thread">): string {
   if (caller.kind === "thread-session") {
     if (caller.sessionId === undefined) throw new Error("a thread session has a session ID");
     return `thread-session:${caller.sessionId}`;
   }
-  return `${caller.kind}:${caller.userId}`;
+  if (caller.userId !== undefined) return `${caller.kind}:${caller.userId}`;
+  return caller.thread === undefined ? "team" : `thread:${caller.thread.environmentId}\u0000${caller.thread.threadId}`;
 }
 
 type CallState = "running" | "finished" | "cancel_requested";

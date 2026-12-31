@@ -5,7 +5,9 @@
 //   by an exclusive Controller store lock (`controller.lock`) held from startup through shutdown.
 // - Supports `shared` (one installation instance, owner-only) and `user` (one instance per user)
 //   scopes independently of `controller`, `server` (one named environmentId, never redirected),
-//   and `assigned-agents` (deduplicated union of direct & tag bindings for user-paired Agents) targets.
+//   and `assigned-agents` (deduplicated union of direct & tag bindings, and for a `user` job only the
+//   Agents that user paired) targets. A `shared` job is the team's: it runs without a person, whoever
+//   of the owners enabled it.
 // - Retains timestamped assignment, pairing, and instance history (including acting principal)
 //   back to the earliest uncommitted due time and uses the exact same `computeAsOfTargetSet`
 //   computation for timely ticks, delayed ticks, and crash/restart recovery.
@@ -92,6 +94,9 @@ function makeInstanceId({ scope, userId, pluginId, jobName }) {
   const ownerPart = scope === "shared" ? "shared" : safe(userId);
   return `job-${ownerPart}-${safe(pluginId)}-${safe(jobName)}`.slice(0, 128);
 }
+
+/** Whose job an instance is, as its calls name them: a `user` job's person, and nobody for a `shared` one, which is the team's. */
+const personOf = ({ scope }, userId) => (scope === "shared" ? undefined : userId);
 
 /**
  * Builds a compact assignment snapshot from a `ControllerModel` for as-of target set evaluation.
@@ -244,10 +249,10 @@ export function createJobScheduler({
       if (entry.at <= dueAt) instState = entry;
     }
     if (!instState || !instState.enabled) {
-      return { enabled: false, revision: 0, targetKeys: [], userId: instState?.userId ?? instance.userId, input: instState?.input ?? instance.input, intervalMs: instState?.intervalMs ?? instance.intervalMs };
+      return { enabled: false, revision: 0, targetKeys: [], userId: personOf(instance, instState?.userId ?? instance.userId), input: instState?.input ?? instance.input, intervalMs: instState?.intervalMs ?? instance.intervalMs };
     }
 
-    const effectiveUserId = instState.userId ?? instance.userId;
+    const effectiveUserId = personOf(instance, instState.userId ?? instance.userId);
     let assign = stored.assignmentHistory[0] ?? snapshotAssignment(agents.getControllerModel(null), dueAt);
     for (const entry of stored.assignmentHistory) {
       if (entry.at <= dueAt) assign = entry;
@@ -262,8 +267,8 @@ export function createJobScheduler({
     }
 
     // `assigned-agents`: deduplicated sorted list of server environment IDs where at `dueAt`
-    // the server's approved Agent had `instance.pluginId` assigned AND the job's user held
-    // an active pairing through that Agent.
+    // the server's approved Agent had `instance.pluginId` assigned AND, for a person's job, that
+    // person held an active pairing through that Agent.
     const activePairingsAsOf = new Map();
     for (const ev of stored.pairingHistory) {
       if (ev.at <= dueAt && ev.userId === effectiveUserId) {
@@ -274,7 +279,7 @@ export function createJobScheduler({
     for (const [environmentId, info] of Object.entries(assign.byEnvironment)) {
       if (!info.pluginIds.includes(instance.pluginId)) continue;
       const pairing = activePairingsAsOf.get(environmentId);
-      if (pairing && pairing.active && pairing.holder === info.agentId) {
+      if (effectiveUserId === undefined || (pairing && pairing.active && pairing.holder === info.agentId)) {
         targetKeys.push(environmentId);
       }
     }
@@ -428,25 +433,17 @@ export function createJobScheduler({
   function checkPreDispatch(instance, record) {
     const target = targetForRecord(record, instance);
     const principal = stored.recordPrincipal[record.recordId];
-    const effectiveUserId = principal?.userId ?? instance.userId;
+    const effectiveUserId = personOf(instance, principal?.userId ?? instance.userId);
     const effectiveInput = principal !== undefined ? principal.input : instance.input;
 
-    const user = accounts.user(effectiveUserId);
-    if (!user) {
+    if (effectiveUserId !== undefined && !accounts.user(effectiveUserId)) {
       return { ok: false, event: { kind: "denied", reason: "plugin_disabled" } };
     }
     if (!plugins.isStartupValidated()) {
       return { ok: false, event: { kind: "unavailable", reason: "reconciling", target } };
     }
     const model = agents.getControllerModel(effectiveUserId);
-    const callerModel = {
-      kind: "job",
-      userId: effectiveUserId,
-      authentication: "ok",
-      enabled: dispatcher.getUserEnabled(effectiveUserId),
-      grants: plugins.getUserGrantMap(effectiveUserId),
-      pairings: pairings.contractPairingsForUser(effectiveUserId),
-    };
+    const callerModel = dispatcher.callerModel({ kind: "job", userId: effectiveUserId });
     const decision = decideCall(
       model,
       callerModel,
@@ -477,7 +474,7 @@ export function createJobScheduler({
     }
     const manifest = installed.pinned.manifest;
     const required = [...new Set([...manifest.access.required, ...decision.operation.access])];
-    const granted = plugins.getUserGrants(effectiveUserId, decision.plugin.pluginId).granted;
+    const granted = effectiveUserId === undefined ? required : plugins.getUserGrants(effectiveUserId, decision.plugin.pluginId).granted;
     if (!required.every((req) => hasHostOperationAccess(req, granted))) {
       return { ok: false, event: { kind: "denied", reason: "grant_missing" } };
     }
@@ -737,16 +734,6 @@ export function createJobScheduler({
       });
 
       const existing = stored.instances[instanceId];
-      // Finding 1 (P0): never let a second owner overwrite input/schedule while running under the
-      // first owner's identity. Reject conflicting active enablements under another principal;
-      // once disabled, re-enabling switches the instance cleanly to the acting owner's identity.
-      if (existing && existing.enabled && existing.userId !== actor.userId) {
-        throw new JobError(409, "refused", "This shared job is already enabled under another service owner; disable it first before re-enabling under your account.", {
-          reason: "policy_in_use",
-          names: [instanceId],
-        });
-      }
-
       // Ensure assignment & pairing history have a baseline <= Math.min(now, firstDueAt).
       const historyAt = Math.min(now, firstDueAt);
       if (stored.assignmentHistory.length === 0 || stored.assignmentHistory[0].at > historyAt) {

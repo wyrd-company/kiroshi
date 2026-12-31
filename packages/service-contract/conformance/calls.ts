@@ -1,7 +1,7 @@
 // Access decisions for calls, on the walkthrough's bound state: qualified names and versions,
 // authentication, every target form, every denial and every unavailability the Controller
 // answers before dispatch, and the calls that reach exactly their intended target.
-import type { CallDecision, CallerModel, CallInput, ControllerModel, Target } from "../src/index.ts";
+import type { CallDecision, CallerModel, CallInput, ControllerModel, PersonCallerModel, Target } from "../src/index.ts";
 import { ana, ben, bound, change, withAgent } from "./world.ts";
 
 export interface CallCase {
@@ -33,7 +33,12 @@ const unavailable = (reason: string, environmentId?: string) => ({ outcome: "err
 const denied = (reason: string) => ({ outcome: "error", error: { code: "denied", reason } }) as const;
 const invalid = (reason: string) => ({ outcome: "error", error: { code: "invalid_input", reason } }) as const;
 
-export const threadSession: CallerModel = { ...ana, kind: "thread-session", sessionId: "tsession-1", thread: { environmentId: "env-a", threadId: "thread-1" }, tools: [{ pluginId: "example.probe", tool: "inspect" }] };
+export const threadSession: PersonCallerModel = { ...ana, kind: "thread-session", sessionId: "tsession-1", thread: { environmentId: "env-a", threadId: "thread-1" }, tools: [{ pluginId: "example.probe", tool: "inspect" }] };
+
+/** A coding agent's call from thread-1 on env-a. Nobody enabled, allowed or paired anything for it. */
+export const agentCall: CallerModel = { kind: "agent", thread: { environmentId: "env-a", threadId: "thread-1" }, authentication: "ok", enabled: [], grants: {}, pairings: [] };
+/** A shared job, which the team owns. */
+export const teamJob: CallerModel = { kind: "job", authentication: "ok", enabled: [], grants: {}, pairings: [] };
 
 /** `bound` with `example.probe`'s inspect operation registered as the tool `inspect-tool`, or with no tool at all. */
 const retooled = (tool: { readonly name: string; readonly target: "controller" | "thread-server" } | undefined): ControllerModel => ({
@@ -65,6 +70,15 @@ export const callCases: readonly CallCase[] = [
     request: notes({ kind: "controller" }),
     expect: { outcome: "dispatch", target: { kind: "controller" }, plugin: { pluginId: "example.notes", version: "1.0.0" } },
   },
+
+  // What a thread or the team does by itself. Placement decides, and no person has to have done anything.
+  { name: "an agent's call runs beside its thread's server without a person", state: bound, caller: agentCall, request: bare(probe({ kind: "thread-server" })), expect: probeOn(agentA) },
+  { name: "a trigger's call runs beside its thread's server without a person", state: bound, caller: { ...agentCall, kind: "trigger" }, request: bare(probe({ kind: "thread-server" })), expect: probeOn(agentA) },
+  { name: "an agent cannot name another thread", state: bound, caller: agentCall, request: probe({ kind: "thread-server" }, { thread: { environmentId: "env-a", threadId: "thread-2" } }), expect: invalid("target_conflict") },
+  { name: "an agent cannot address another server", state: bound, caller: agentCall, request: bare(probe({ kind: "server", environmentId: "env-b" })), expect: invalid("target_conflict") },
+  { name: "an agent's call to a plugin that is not placed beside its server is unavailable", state: removedTag, caller: { ...agentCall, thread: { environmentId: "env-b", threadId: "thread-9" } }, request: bare(probe({ kind: "thread-server" })), expect: unavailable("not_assigned", "env-b") },
+  { name: "a shared job runs without a person", state: bound, caller: teamJob, request: notes({ kind: "controller" }), expect: { outcome: "dispatch", target: { kind: "controller" }, plugin: { pluginId: "example.notes", version: "1.0.0" } } },
+  { name: "a shared job has no thread, also when its plugin names one", state: bound, caller: teamJob, request: probe({ kind: "server", environmentId: "env-a" }), expect: denied("thread_context_required") },
 
   // Versions and names, before anything is resolved.
   { name: "an unsupported API version is refused first", state: bound, caller: ana, request: notes({ kind: "controller" }), apiVersion: "2.0", expect: { outcome: "error", error: { code: "unsupported_version", reason: "api", supported: ["1.5"] } } },

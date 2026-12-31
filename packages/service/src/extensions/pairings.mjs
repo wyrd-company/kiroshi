@@ -603,8 +603,16 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       return () => pairingEndedListeners.delete(listener);
     },
 
-    /** Executes `thread.read` or `thread.command` through the pairing's holder (Controller or Agent). */
+    /**
+     * Executes `thread.read` or `thread.command` through the holder of the user's pairing (Controller or
+     * Agent), or without a user through the Agent beside the server, with that Agent's own connection.
+     */
     async performThreadOp(user, environmentId, { operation, threadId, command, args, signal } = {}) {
+      if (user === null) {
+        const agent = agents?.approvedForServer(environmentId);
+        if (!agent) throw new PairingError(503, "unavailable", "Without a person, only the Kiroshi Agent beside a server reaches its threads, and this server has none.", { reason: "no_agent", target: { kind: "server", environmentId } });
+        return agents.performThreadOp(agent.agentId, { environmentId, operation, threadId, command, args, signal });
+      }
       const record = find(user, environmentId);
       if (!record) {
         throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });

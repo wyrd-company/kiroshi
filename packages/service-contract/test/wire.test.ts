@@ -137,22 +137,22 @@ export const compared = { values: 0, variants: 0 };
  * the client and the Controller use at their boundaries, and checks that both give the same
  * answer for every broken or extended copy of it.
  */
-function check(file: typeof api, definition: string, value: unknown): void {
+function check(file: typeof api, definition: string, value: unknown, version?: string): void {
   const validate = ajv.getSchema(`${file.$id}#/$defs/${definition}`);
   assert.ok(validate, `the schema defines ${definition}`);
   const json = JSON.parse(JSON.stringify(value)) as unknown;
   const valid = validate(json);
   assert.ok(valid, `${definition}: ${JSON.stringify(validate.errors)} for ${JSON.stringify(value)}`);
   const own = file === api ? isApiValue : isAgentValue;
-  assert.equal(own(definition, json), true, `the package's checker accepts this ${definition}`);
+  assert.equal(own(definition, json, version), true, `the package's checker accepts this ${definition}`);
   compared.values += 1;
   for (const variant of variants(json)) {
-    assert.equal(own(definition, variant), validate(variant) === true, `${definition}: the package's checker and Ajv disagree on ${JSON.stringify(variant).slice(0, 200)}`);
+    assert.equal(own(definition, variant, version), validate(variant) === true, `${definition}: the package's checker and Ajv disagree on ${JSON.stringify(variant).slice(0, 200)}`);
     compared.variants += 1;
   }
 }
 const apiValue = (definition: string, value: unknown): void => check(api, definition, value);
-const agentValue = (definition: string, value: unknown): void => check(agent, definition, value);
+const agentValue = (definition: string, value: unknown, version?: string): void => check(agent, definition, value, version);
 const withMessage = (error: Readonly<Record<string, unknown>>): ApiError => ({ message: "A caller-safe message.", ...error }) as ApiError;
 
 describe("decision values", () => {
@@ -339,7 +339,9 @@ describe("protocol and lifecycle values", () => {
     let count = 0;
     for (const entry of transcripts) {
       for (const frame of entry.frames) {
-        agentValue(frame.from === "agent" ? "AgentMessage" : "ControllerMessage", frame.message);
+        // The published schema has both forms of a dispatch's caller, and a connection only the one of its version.
+        const isEarlier = frame.message.type === "dispatch" && "kind" in frame.message.caller;
+        agentValue(frame.from === "agent" ? "AgentMessage" : "ControllerMessage", frame.message, ...(isEarlier ? ["1.5"] : []));
         count += 1;
       }
     }

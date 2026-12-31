@@ -22,6 +22,7 @@ import { signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import {
   applyOwnerChange,
+  CONTRACT_HEADERS,
   enrollAndApproveAgent,
   installLocalPlugin,
   setPersonalPluginEnabled,
@@ -45,11 +46,11 @@ function createR1JobPlugin(scratch) {
       kiroshi: {
         pluginId: "example.r1jobs",
         hostApi: "^1.0.0",
-        access: { required: ["state.read", "state.write"], optional: [] },
+        uses: ["state.read", "state.write"],
         backend: {
           runtime: "javascript",
           module: "backend.mjs",
-          backendContract: "1.0",
+          backendContract: "1.6",
           operations: [
             {
               name: "example.r1jobs/v1/write",
@@ -102,7 +103,7 @@ function createR1JobPlugin(scratch) {
       "backend.mjs": `
 export function invoke(msg) {
   const inp = msg.input || {};
-  return [1, { operation: "state.write", input: { key: inp.key || "k", value: inp.value || "ok" } }];
+  return [1, { operation: "state.write", input: { owner: "team", key: inp.key || "k", value: inp.value || "ok" } }];
 }
 export function resume(outcome) {
   if (outcome && outcome.error) return [2, { code: "example.r1jobs/err", message: outcome.error.message || "err" }];
@@ -171,7 +172,7 @@ test("Finding 3 (P1) & Finding 4 (P1): default-startup Controller runs jobs auto
   }
 });
 
-test("Findings 1 (P0), 5, 6, 7, 15, 16: two-owner isolation, reserved server ID rejection, disable/re-enable accounting, remote recordId correlation, invalid startAt, and single instance per scope", async () => {
+test("Findings 1 (P0), 5, 6, 7, 15, 16: a shared job belongs to the team, reserved server ID rejection, disable/re-enable accounting, remote recordId correlation, invalid startAt, and single instance per scope", async () => {
   const scratch = makeScratch();
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -205,7 +206,7 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: two-owner isolation, reserved server ID 
 
     provider.setUser({ sub: "owner-2", name: "Ben CoOwner", email: "ben@example.com" });
     const benSignIn = await signIn(controller, provider);
-    const benSession = benSignIn.done.body.session;
+    let benSession = benSignIn.done.body.session;
     const benUserId = benSignIn.done.body.user.userId;
 
     agentA = await enrollAndApproveAgent({ scratch, controller, ownerSession: anaSession, serverUrl: serverA, connector: fakeServers.connector, name: "agent-a" });
@@ -256,7 +257,7 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: two-owner isolation, reserved server ID 
     });
     assert.equal(badStartFuture.status, 400);
 
-    // Finding 1 (P0): Ana enables `shared-work`; second owner Ben CANNOT hijack Ana's running shared instance!
+    // A shared job is the team's: another owner changes the one instance, and it runs once with their input.
     const anaShared = await controller.api("jobs", {
       method: "POST",
       session: anaSession,
@@ -265,35 +266,26 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: two-owner isolation, reserved server ID 
     assert.equal(anaShared.status, 201);
     assert.equal(anaShared.body.userId, anaUserId);
 
-    const benHijack = await controller.api("jobs", {
-      method: "POST",
-      session: benSession,
-      body: { pluginId: "example.r1jobs", job: "shared-work", intervalMs: 5_000, startAt: nowMs + 5_000, input: { key: "ben-injected", value: "bad" } },
-    });
-    assert.equal(benHijack.status, 409);
-
-    nowMs += 5_000;
-    await controller.extensions.jobs.tick(nowMs);
-    let pState = JSON.parse(readFileSync(join(savedState, "controller", "plugin-state.json"), "utf8"));
-    assert.equal(pState.users[anaUserId]["example.r1jobs"]["ana-key"], "from-ana");
-    assert.equal(pState.users[anaUserId]["example.r1jobs"]["ben-injected"], undefined);
-
-    // Disable first, then Ben re-enables -> switches ownership cleanly to Ben and writes ONLY to Ben's private state!
-    assert.equal((await controller.api(`jobs/${encodeURIComponent(anaShared.body.instanceId)}`, { method: "DELETE", session: anaSession })).status, 200);
-    const benReenable = await controller.api("jobs", {
+    const benChange = await controller.api("jobs", {
       method: "POST",
       session: benSession,
       body: { pluginId: "example.r1jobs", job: "shared-work", intervalMs: 5_000, startAt: nowMs + 5_000, input: { key: "ben-key", value: "from-ben" } },
     });
-    assert.equal(benReenable.status, 201);
-    assert.equal(benReenable.body.instanceId, anaShared.body.instanceId);
-    assert.equal(benReenable.body.userId, benUserId);
+    assert.equal(benChange.status, 201);
+    assert.equal(benChange.body.instanceId, anaShared.body.instanceId);
 
     nowMs += 5_000;
     await controller.extensions.jobs.tick(nowMs);
-    pState = JSON.parse(readFileSync(join(savedState, "controller", "plugin-state.json"), "utf8"));
-    assert.equal(pState.users[anaUserId]["example.r1jobs"]["ben-key"], undefined, "Ben's shared job must NEVER write to Ana's private state");
-    assert.equal(pState.users[benUserId]["example.r1jobs"]["ben-key"], "from-ben");
+    const readState = () => JSON.parse(readFileSync(join(savedState, "controller", "plugin-state.json"), "utf8"));
+    assert.deepEqual(readState(), { team: { "example.r1jobs": { "ben-key": "from-ben" } } });
+    assert.equal((await controller.v1(`jobs/${encodeURIComponent(anaShared.body.instanceId)}/records`, { session: anaSession })).body.records.length, 1);
+
+    // It is still the team's when the owner who changed it is signed out everywhere.
+    assert.equal((await controller.api(`people/${benUserId}/sign-out`, { method: "POST", session: anaSession, body: {}, headers: CONTRACT_HEADERS })).status, 200);
+    benSession = (await signIn(controller, provider)).done.body.session;
+    nowMs += 5_000;
+    await controller.extensions.jobs.tick(nowMs);
+    assert.deepEqual((await controller.v1(`jobs/${encodeURIComponent(anaShared.body.instanceId)}/records`, { session: anaSession })).body.records.map(({ state }) => state), ["completed", "completed"]);
 
     // Finding 16 & Finding 7: ONE instance per shared server job AND ONE per user for user server job;
     // changing server keeps one instance with history, and remote Agent `dispatch` carries `recordId`!
@@ -414,7 +406,7 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: two-owner isolation, reserved server ID 
 
     // Round 2 Finding 2 (P1): advance past due time -> reschedule (commits `pending` record) ->
     // disable (`DELETE`) -> `tick()` MUST NOT dispatch the pending record and MUST produce zero side effects!
-    // `shared-work` was enabled under Ben earlier; disable it first so Ana can enable a clean schedule.
+    // `shared-work` runs since earlier; disable it first for a clean schedule.
     assert.equal((await controller.api(`jobs/${encodeURIComponent(anaShared.body.instanceId)}`, { method: "DELETE", session: anaSession })).status, 200);
     const r2DueAt = nowMs + 5_000;
     const r2Enabled = await controller.api("jobs", {
@@ -462,8 +454,7 @@ test("Findings 1 (P0), 5, 6, 7, 15, 16: two-owner isolation, reserved server ID 
     await controller.extensions.jobs.tick(nowMs);
     const afterTick = (await controller.v1(`jobs/${encodeURIComponent(r2Id)}/records`, { session: anaSession })).body.records;
     assert.equal(afterTick.find((r) => r.recordId === pendingRec.recordId).state, "denied");
-    const stateAfterR2Disable = JSON.parse(readFileSync(join(savedState, "controller", "plugin-state.json"), "utf8"));
-    assert.equal(stateAfterR2Disable.users?.[anaUserId]?.["example.r1jobs"]?.["r2-never-run"], undefined, "disabled pending record must produce zero worker side effects");
+    assert.equal(Object.hasOwn(readState().team["example.r1jobs"], "r2-never-run"), false, "disabled pending record must produce zero worker side effects");
   } finally {
     await agentA?.agent?.stop().catch(() => {});
     await agentB?.agent?.stop().catch(() => {});

@@ -2,7 +2,7 @@
 // violations; each invalid one breaks exactly the rules it lists. An implementation replays the
 // valid ones: fed one side's frames, it must produce the other side's.
 import { AGENT_PROTOCOL_VERSION, DELETION_STEPS } from "../src/index.ts";
-import type { AgentMessage, AssignedPlugin, ControllerMessage, DeletionAck, Frame, TranscriptRule } from "../src/index.ts";
+import type { Dispatch, AgentMessage, AssignedPlugin, ControllerMessage, DeletionAck, Frame, TranscriptRule } from "../src/index.ts";
 import { runtime } from "./world.ts";
 
 export interface TranscriptCase {
@@ -69,7 +69,7 @@ const reconciled: readonly Frame[] = [
   c({ type: "heartbeat", seq: 1 }),
 ];
 
-const dispatch = (invocationId: string, plugin = { pluginId: "example.probe", version: "1.0.0" }, environmentId = "env-a", revision = 8, agentId = "agent-a"): Frame =>
+const dispatch = (invocationId: string, plugin = { pluginId: "example.probe", version: "1.0.0" }, environmentId = "env-a", revision = 8, agentId = "agent-a", caller: Dispatch["caller"] = { owner: "thread", origin: "person", userId: "ana" }): Frame =>
   c({
     type: "dispatch",
     invocationId,
@@ -79,10 +79,28 @@ const dispatch = (invocationId: string, plugin = { pluginId: "example.probe", ve
     plugin,
     operation: plugin.pluginId === "example.probe" ? "example.probe/v1/inspect" : "example.notes/v1/summarize",
     input: {},
-    caller: { kind: "user", userId: "ana" },
+    caller,
     thread: { environmentId: "env-a", threadId: "thread-1" },
     deadlineAt: "2026-12-16T12:00:30Z",
   });
+
+const ownedWithoutThread: Frame = c({
+  type: "dispatch",
+  invocationId: "inv-1",
+  agentId: "agent-a",
+  environmentId: "env-a",
+  revision: 8,
+  plugin: { pluginId: "example.probe", version: "1.0.0" },
+  operation: "example.probe/v1/inspect",
+  input: {},
+  caller: { owner: "thread", origin: "trigger" },
+  deadlineAt: "2026-12-16T12:00:30Z",
+});
+
+/** A dispatch with another caller. */
+const dispatchBy = (caller: Dispatch["caller"], invocationId: string): Frame => dispatch(invocationId, undefined, undefined, undefined, undefined, caller);
+/** The only caller that a protocol before 1.6 knows: a person. */
+const earlierPerson = { kind: "user", userId: "ana" } as const;
 
 /** A running invocation waiting on a host operation it requested as `req-<n>` for `inv-<n>`. */
 const hostWaiting = (invocationId: string): readonly Frame[] => [
@@ -243,6 +261,36 @@ export const transcripts: readonly TranscriptCase[] = [
   { name: "reconnection reports, reconciles and ends removed pairings before work", frames: reconciled, violates: [] },
   { name: "a dispatch with a host operation the Agent performs, one the Controller performs, an event and a result", frames: ran, violates: [] },
   { name: "cancellation terminates the worker", frames: cancelled, complete: true, violates: [] },
+  {
+    name: "a thread's own call names no person, and the Agent works in it without anyone's pairing",
+    frames: [
+      ...reconciled,
+      dispatchBy({ owner: "thread", origin: "agent" }, "inv-1"),
+      a({ type: "dispatch_accepted", invocationId: "inv-1" }),
+      a({ type: "result", invocationId: "inv-1", outcome: { result: { files: 3 } } }),
+      c({ type: "thread_perform", requestId: "op-1", operation: "thread.read", threadId: "thread-1" }),
+      a({ type: "thread_outcome", requestId: "op-1", outcome: { result: { files: 3 } } }),
+    ],
+    violates: [],
+  },
+  {
+    name: "a dispatch that a thread owns carries the thread",
+    frames: [...reconciled, ownedWithoutThread],
+    violates: ["dispatch-ready"],
+  },
+  {
+    name: "protocol 1.5 knows only callers who are people, and only their pairings",
+    frames: [
+      ...hello("1.5"),
+      ...reconciled.slice(2),
+      dispatchBy(earlierPerson, "inv-1"),
+      a({ type: "dispatch_accepted", invocationId: "inv-1" }),
+      dispatchBy({ owner: "thread", origin: "agent" }, "inv-2"),
+      a({ type: "dispatch_accepted", invocationId: "inv-2" }),
+      c({ type: "thread_perform", requestId: "op-1", operation: "thread.read", threadId: "thread-1" }),
+    ],
+    violates: ["version-defines", "host-sequence"],
+  },
   {
     name: "an added plugin runs once the Agent reports it active",
     frames: [...reconciled, c({ type: "assignment", revision: 9, assignment: [probe, notes] }), a({ type: "assignment_ack", revision: 9, active: [{ pluginId: "example.probe", version: "1.0.0" }, { pluginId: "example.notes", version: "1.0.0" }] }), dispatch("inv-3", { pluginId: "example.notes", version: "1.0.0" }, "env-a", 9), a({ type: "dispatch_accepted", invocationId: "inv-3" })],
@@ -691,7 +739,7 @@ export const transcripts: readonly TranscriptCase[] = [
       frames: [
         ...hello(protocol),
         ...reconciled.slice(2),
-        dispatch("inv-61"),
+        dispatchBy(earlierPerson, "inv-61"),
         a({ type: "dispatch_accepted", invocationId: "inv-61" }),
         a({ type: "host_request", invocationId: "inv-61", requestId: "req-61", operation, input: {} }),
       ],
@@ -717,7 +765,7 @@ export const transcripts: readonly TranscriptCase[] = [
   { name: "a check gets no host operation", frames: [...reconciled, check("check-9"), a({ type: "host_request", invocationId: "check-9", requestId: "req-9", operation: "state.read", input: { key: "last" } })], violates: ["invocation-open"] },
   {
     name: "an Agent of protocol 1.3 meets a Controller of 1.4, which speaks 1.3 with it and goes on dispatching",
-    frames: [...earlierAgent, dispatch("inv-63"), a({ type: "dispatch_accepted", invocationId: "inv-63" }), a({ type: "result", invocationId: "inv-63", outcome: { result: { files: 3 } } })],
+    frames: [...earlierAgent, dispatchBy(earlierPerson, "inv-63"), a({ type: "dispatch_accepted", invocationId: "inv-63" }), a({ type: "result", invocationId: "inv-63", outcome: { result: { files: 3 } } })],
     complete: true,
     violates: [],
   },

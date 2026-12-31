@@ -4876,7 +4876,7 @@ export const API_SCHEMA: unknown = {
 export const AGENT_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.5",
+  "title": "Kiroshi Agent protocol 1.6",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [
     {
@@ -5171,6 +5171,17 @@ export const AGENT_SCHEMA: unknown = {
         "userId"
       ],
       "additionalProperties": false
+    },
+    "DispatchCaller": {
+      "description": "Who a dispatched call is about and what began it: `InvocationCaller` from protocol 1.6, and `Caller`, always a person, before it.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Caller"
+        },
+        {
+          "$ref": "#/$defs/InvocationCaller"
+        }
+      ]
     },
     "Outcome": {
       "description": "A result or an error, as the input to `resume` and in a result.",
@@ -5878,7 +5889,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue"
         },
         "caller": {
-          "$ref": "#/$defs/Caller"
+          "$ref": "#/$defs/DispatchCaller"
         },
         "thread": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef"
@@ -6058,7 +6069,7 @@ export const AGENT_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "ThreadPerform": {
-      "description": "Controller: authorizes the Agent holding a pairing to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent.",
+      "description": "Controller: authorizes the Agent to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent, through the pairing it holds for the person who began the call. From protocol 1.6 a request without `pairingId` is for a call without a person, and the Agent uses its own connection to its server.",
       "type": "object",
       "properties": {
         "type": {
@@ -6091,7 +6102,6 @@ export const AGENT_SCHEMA: unknown = {
       "required": [
         "type",
         "requestId",
-        "pairingId",
         "operation",
         "threadId"
       ],

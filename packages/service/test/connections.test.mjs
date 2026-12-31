@@ -85,7 +85,7 @@ test("a call that no person began any more once its credential is read is refuse
   installed["example.tracker"] = { connections: [{ ...manifest.connections[0], personOnly: true }] };
   await enter(connections, "first");
   let origin = "person";
-  const begun = { origin: () => origin, place: "controller" };
+  const begun = { origin: () => origin, place: "controller", hasPerson: true };
   const ask = () => connections.authorize("example.tracker", { connection: NAME, action: "list" }, begun);
   assert.equal((await ask()).authorization.bearerToken, "first");
   bao.onRequest = async () => void (origin = null);
@@ -98,7 +98,7 @@ test("a call that the connection does not serve is denied whether or not its cre
   const { bao, installed, connections } = await open(t);
   installed["example.tracker"] = { connections: [{ ...manifest.connections[0], personOnly: true }] };
   await enter(connections, "first");
-  const ask = (origin) => connections.authorize("example.tracker", { connection: NAME, action: "list" }, { origin: () => origin, place: "controller" });
+  const ask = (origin) => connections.authorize("example.tracker", { connection: NAME, action: "list" }, { origin: () => origin, place: "controller", hasPerson: true });
   const asked = bao.requests.length;
   const denied = await ask("agent");
   assert.match(denied.outcome.error.message, /only calls that a person began/u);
@@ -111,7 +111,7 @@ test("a call that the connection does not serve is denied whether or not its cre
 test("a call follows the connection as it is once its credential is read", async (t) => {
   const { bao, installed, connections } = await open(t);
   bao.write("kv/team/tracker", { token: "saved by hand" });
-  const begun = { origin: () => "agent", place: "server" };
+  const begun = { origin: () => "agent", place: "server", hasPerson: true };
   /** What a call gets when `change` happens while OpenBao is asked for the credential. */
   const callDuring = async (name, change) => {
     let isChanged = false;
@@ -155,7 +155,7 @@ test("a plugin's connection has a credential only while the pinned version decla
   await enter(connections, "old");
   const kept = saved().credential;
   const declare = (rules) => (installed["example.tracker"] = { connections: [{ ...manifest.connections[0], ...rules }] });
-  const ask = () => connections.authorize("example.tracker", { connection: NAME, action: "list" }, { origin: () => "person", place: "controller" });
+  const ask = () => connections.authorize("example.tracker", { connection: NAME, action: "list" }, { origin: () => "person", place: "controller", hasPerson: true });
   /** What a call takes along, and whether OpenBao was asked for it. */
   const taken = async () => {
     const asked = bao.requests.length;

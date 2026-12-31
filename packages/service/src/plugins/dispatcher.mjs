@@ -4,7 +4,8 @@
 // deadline, cancellation, and revocation pipeline:
 // - Frontend widgets and independent clients (`POST /api/v1/calls`, `POST /api/v1/calls/:id/cancel`)
 // - Approved MCP thread sessions (`kind: "thread-session"`)
-// - User-scoped background jobs (`invokeJob`, `kind: "job"`)
+// - Background jobs of the team or of a person (`invokeJob`, `kind: "job"`)
+// - What a coding agent or a trigger does for a thread, without a person (`invokeForThread`)
 // - Nested `plugin.invoke` delegations (`invokeNested`, sharing original caller & remaining deadline)
 //
 // Enforces identical access decisions whether a call resolves to the Controller or to a Kiroshi
@@ -23,6 +24,7 @@ import {
   emptyLedger,
   finishCall,
   hasHostOperationAccess,
+  invocationCaller,
   pairingThrough,
   parseOperationName,
   reachConfirmed,
@@ -40,7 +42,7 @@ const MAX_DEADLINE_MS = 3_600_000;
  * What began a call of each kind of caller, as the contract's `CallOrigin`. A `user` is not here: the
  * route says whether the person called with their own session, or an agent did through the MCP endpoint.
  */
-const ORIGINS = { "thread-session": "agent", job: "job", trigger: "trigger" };
+const ORIGINS = { "thread-session": "agent", agent: "agent", job: "job", trigger: "trigger" };
 
 function validateSchema(schema, value) {
   if (!schema || typeof schema !== "object") return true;
@@ -118,6 +120,10 @@ export function createOperationDispatcher({
 
   const buildCallerModel = (caller) => {
     const userId = caller.userId;
+    // A thread and the team act without a person, so nothing that a person enabled, allowed or paired counts.
+    if (userId === undefined) {
+      return { kind: caller.kind, authentication: "ok", enabled: [], grants: {}, pairings: [], ...(caller.thread ? { thread: caller.thread } : {}) };
+    }
     const enabled = caller.enabled ?? getUserEnabled(userId, caller.baseRevision);
     const grants = pluginManager.getUserGrantMap(userId);
     const userPairings = pairings.contractPairingsForUser(userId);
@@ -401,6 +407,10 @@ export function createOperationDispatcher({
       }
 
       const manifest = installed.pinned.manifest;
+      const isPersons = callerModel.userId !== undefined;
+      const declaredAccess = [...manifest.access.required, ...manifest.access.optional];
+      /** What the plugin may do in this call: what it declares, and of that what the person allowed when there is one. */
+      const allowedAccess = () => (isPersons ? pluginManager.getUserGrants(callerModel.userId, plugin.pluginId).granted : declaredAccess);
       if (!manifest.backend) {
         return {
           outcome: "error",
@@ -412,8 +422,8 @@ export function createOperationDispatcher({
 
       // Enforce package-level `kiroshi.access.required` alongside operation-level `access`.
       const requiredAccess = [...new Set([...manifest.access.required, ...operation.access])];
-      const initialGrants = pluginManager.getUserGrants(callerModel.userId, plugin.pluginId).granted;
-      if (!requiredAccess.every((req) => hasHostOperationAccess(req, initialGrants))) {
+      const initialAccess = allowedAccess();
+      if (!requiredAccess.every((req) => hasHostOperationAccess(req, initialAccess))) {
         return {
           outcome: "error",
           error: { code: "denied", reason: "grant_missing", message: "Your grants do not cover this plugin's required access." },
@@ -422,12 +432,12 @@ export function createOperationDispatcher({
         };
       }
 
-      const declaredAccess = [...manifest.access.required, ...manifest.access.optional];
       // Who began this call and where it runs, for the outside services it calls. A nested call keeps both
       // from the call it is nested in. Its caller's kind says neither: an agent's nested call is a `user`'s.
       const begun = {
         origin: parentBegun?.origin ?? (() => ORIGINS[callerModel.kind] ?? caller.origin ?? null),
         place: target.kind === "agent" || parentBegun?.place === "server" ? "server" : "controller",
+        hasPerson: isPersons,
       };
       /**
        * The same for a call that this plugin makes to another. A person began it only when this plugin asked
@@ -436,8 +446,7 @@ export function createOperationDispatcher({
        */
       const begunBefore = (nestedOperation) => {
         const access = `plugin.invoke:${parseOperationName(nestedOperation)?.pluginId}`;
-        const { granted } = pluginManager.getUserGrants(callerModel.userId, plugin.pluginId);
-        const step = { access, isNamed: declaredAccess.includes(access) && granted.includes(access) };
+        const step = { access, isNamed: declaredAccess.includes(access) && allowedAccess().includes(access) };
         entry.nestedSteps.push(step);
         return { origin: () => (begun.origin() !== "person" || step.isNamed ? begun.origin() : null), place: begun.place };
       };
@@ -515,11 +524,10 @@ export function createOperationDispatcher({
         if (!ownRelease || ownRelease.release.trust.revokedAt !== null) {
           return { ok: false, reason: "access_revoked" };
         }
-        const currentEnabled = getUserEnabled(callerModel.userId, caller.baseRevision);
-        if (!currentEnabled.includes(plugin.pluginId)) {
+        if (isPersons && !getUserEnabled(callerModel.userId, caller.baseRevision).includes(plugin.pluginId)) {
           return { ok: false, reason: "access_revoked" };
         }
-        const currentGrants = pluginManager.getUserGrants(callerModel.userId, plugin.pluginId).granted;
+        const currentGrants = allowedAccess();
         if (!requiredAccess.every((req) => hasHostOperationAccess(req, currentGrants))) {
           return { ok: false, reason: "access_revoked" };
         }
@@ -532,8 +540,7 @@ export function createOperationDispatcher({
           if (targetAgent.serverState !== "confirmed" || targetAgent.server.environmentId !== target.environmentId) {
             return { ok: false, reason: "server_lost" };
           }
-          const latestPairings = pairings.contractPairingsForUser(callerModel.userId);
-          if (!pairingThrough(latestPairings, targetAgent)) {
+          if (isPersons && !pairingThrough(pairings.contractPairingsForUser(callerModel.userId), targetAgent)) {
             return { ok: false, reason: "access_revoked" };
           }
         }
@@ -552,7 +559,7 @@ export function createOperationDispatcher({
         if (!baseCheck.ok) return baseCheck;
         const { currentGrants } = baseCheck;
         if (stage === "host_operation") {
-          const reqCheck = validateHostOperationRequest(details.operation, details.input);
+          const reqCheck = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
           if (!reqCheck.ok) {
             entry.inFlightHostAccess = null;
             return { ok: true };
@@ -596,6 +603,7 @@ export function createOperationDispatcher({
             caller: {
               kind: callerContext?.nestedFromApprovedTool ? "user" : callerContext?.kind ?? "user",
               userId: parentUserId,
+              ...(parentUserId === undefined && pThread ? { thread: pThread } : {}),
               ...(callerContext?.sessionId ? { sessionId: callerContext.sessionId } : {}),
               baseRevision: callerContext?.baseRevision,
             },
@@ -622,7 +630,7 @@ export function createOperationDispatcher({
       });
 
       const handleHostOpOnController = async ({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) => {
-        const reqCheck = validateHostOperationRequest(hostOpName, hostInput);
+        const reqCheck = validateHostOperationRequest(hostOpName, hostInput, manifest.backend.backendContract);
         if (!reqCheck.ok) {
           return { error: { code: "invalid_input", reason: "malformed_request", message: reqCheck.message } };
         }
@@ -692,7 +700,7 @@ export function createOperationDispatcher({
           plugin,
           operation,
           input: request.input,
-          caller: { kind: callerModel.kind, userId: callerModel.userId },
+          caller: invocationCaller(callerModel, verifiedThread),
           thread: verifiedThread,
           deadlineAt,
           recheckAccess,
@@ -749,7 +757,7 @@ export function createOperationDispatcher({
       return outcome;
     },
 
-    /** Dispatches a user-scoped background job invocation through the exact same authorization path. */
+    /** Dispatches a background job through the exact same authorization path: a person's with their `userId`, and the team's without one. */
     async invokeJob({
       userId,
       operation,
@@ -763,8 +771,7 @@ export function createOperationDispatcher({
       onAccepted = null,
       onInvocationStarted = null,
     }) {
-      const user = accounts.user(userId);
-      if (!user) {
+      if (userId !== undefined && !accounts.user(userId)) {
         return {
           outcome: "error",
           error: { code: "unauthenticated", reason: "invalid", message: "Job user account does not exist." },
@@ -791,40 +798,26 @@ export function createOperationDispatcher({
       });
     },
 
-    /** Dispatches a user-scoped server-side event trigger through the exact same authorization path. */
-    async invokeTrigger({
-      userId,
-      operation,
-      target,
-      thread,
-      input,
-      deadlineMs,
-      signal = null,
-      callId = `trigger-${randomUUID()}`,
-    }) {
-      const user = accounts.user(userId);
-      if (!user) {
-        return {
-          outcome: "error",
-          error: { code: "unauthenticated", reason: "invalid", message: "Trigger user account does not exist." },
-          effects: [],
-          progress: "not_started",
-        };
-      }
-      return executeAuthorized({
-        caller: { kind: "trigger", userId, baseRevision: configuration.latestBaseRevision() },
-        rawRequest: {
-          callId,
-          operation,
-          target,
-          input,
-          ...(thread ? { thread } : {}),
-          ...(deadlineMs !== undefined ? { deadlineMs } : {}),
-        },
-        apiVersion: API_VERSION,
-        admitInLedger: true,
+    /**
+     * Runs a plugin's operation for a thread, without a person. `origin` is `agent` for a tool call of the
+     * coding agent that works in the thread, and `trigger` for an event of it. Whoever calls this vouches for
+     * the thread: it comes from the server that runs it, never from what an agent or a plugin says.
+     */
+    async invokeForThread({ origin, thread, operation, target = { kind: "thread-server" }, input, deadlineMs, signal = null, callId = `${origin}-${randomUUID()}` }) {
+      const outcome = await executeAuthorized({
+        caller: { kind: origin, thread, baseRevision: configuration.latestBaseRevision() },
+        rawRequest: { callId, operation, target, input, ...(deadlineMs !== undefined ? { deadlineMs } : {}) },
         signal,
       });
+      log("operation-dispatched", {
+        owner: "thread",
+        origin,
+        ...thread,
+        operation,
+        outcome: outcome.outcome,
+        ...(outcome.outcome === "error" ? { code: outcome.error?.code, reason: outcome.error?.reason } : {}),
+      });
+      return outcome;
     },
 
     /** Cancels a caller's own call (`POST /api/v1/calls/:callId/cancel`). */
@@ -847,6 +840,9 @@ export function createOperationDispatcher({
 
     /** Computes the list of enabled plugin IDs for a caller at their pinned base revision. */
     getUserEnabled,
+
+    /** What the contract's rules know of a caller now: of a person what they enabled, allowed and paired, and of a thread or the team nothing of the kind. */
+    callerModel: buildCallerModel,
 
     /** Closes all subscriptions and interrupts any remaining active invocations. */
     close() {

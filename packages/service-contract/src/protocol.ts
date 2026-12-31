@@ -46,6 +46,11 @@ export function protocolDefinesCheck(protocol: string): boolean {
   return acceptsVersion(protocol, "1.4");
 }
 
+/** Whether the Agent protocol version a connection settled on lets the Agent work at its server without a person's pairing. */
+export function protocolDefinesOwnSession(protocol: string): boolean {
+  return acceptsVersion(protocol, "1.6");
+}
+
 export interface Violation {
   readonly index: number;
   readonly rule: string;
@@ -343,9 +348,10 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         if (message.last) packages.delete(message.integrity);
         return;
       case "dispatch": {
-        if (protocol && !protocolDefinesCallerKind(protocol, message.caller.kind)) {
-          violate(index, "version-defines", `Agent protocol ${protocol} does not define caller kind ${message.caller.kind}`);
-        }
+        const { caller } = message;
+        const isDefined = protocol === undefined || ("kind" in caller ? !acceptsVersion(protocol, "1.6") && protocolDefinesCallerKind(protocol, caller.kind) : acceptsVersion(protocol, "1.6"));
+        if (!isDefined) violate(index, "version-defines", `Agent protocol ${protocol} does not define the caller ${JSON.stringify(caller)}`);
+        if ("owner" in caller && caller.owner === "thread" && message.thread === undefined) violate(index, "dispatch-ready", "a call that a thread owns names no thread");
         gate(index, message);
         invocations.set(message.invocationId, { agentId: message.agentId, plugin: message.plugin, environmentId: message.environmentId, answered: "none", requests: new Map(), result: false, cancelled: false, terminated: false, withdrawn: false, cancelOwed: false, revoked: false, serverLost: false, terminationOwed: false });
         return;
@@ -412,7 +418,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         return;
       case "thread_perform":
         if (revoked) violate(index, "revoked", "thread_perform after revoke");
-        else if (!held.has(message.pairingId)) violate(index, "host-sequence", `thread_perform through ${message.pairingId}, which the Agent does not hold`);
+        else if (message.pairingId === undefined ? !protocol || !protocolDefinesOwnSession(protocol) : !held.has(message.pairingId)) violate(index, "host-sequence", message.pairingId === undefined ? `thread_perform without a pairing on protocol ${protocol}` : `thread_perform through ${message.pairingId}, which the Agent does not hold`);
         else if (threadOps.has(message.requestId)) violate(index, "host-sequence", `thread_perform ${message.requestId} repeated`);
         threadOps.set(message.requestId, "requested");
         return;

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.5",
+  "title": "Kiroshi Agent protocol 1.6",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [{ "$ref": "#/$defs/AgentMessage" }, { "$ref": "#/$defs/ControllerMessage" }],
   "$defs": {
@@ -129,6 +129,10 @@
       "properties": { "kind": { "$ref": "#/$defs/CallerKind" }, "userId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" } },
       "required": ["kind", "userId"],
       "additionalProperties": false
+    },
+    "DispatchCaller": {
+      "description": "Who a dispatched call is about and what began it: `InvocationCaller` from protocol 1.6, and `Caller`, always a person, before it.",
+      "oneOf": [{ "$ref": "#/$defs/Caller" }, { "$ref": "#/$defs/InvocationCaller" }]
     },
     "Outcome": {
       "description": "A result or an error, as the input to `resume` and in a result.",
@@ -420,7 +424,7 @@
         "plugin": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" },
         "operation": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/QualifiedOperationName" },
         "input": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" },
-        "caller": { "$ref": "#/$defs/Caller" },
+        "caller": { "$ref": "#/$defs/DispatchCaller" },
         "thread": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef" },
         "deadlineAt": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp" },
         "recordId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier", "description": "The job record, for a scheduled invocation." }
@@ -499,7 +503,7 @@
       "additionalProperties": false
     },
     "ThreadPerform": {
-      "description": "Controller: authorizes the Agent holding a pairing to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent.",
+      "description": "Controller: authorizes the Agent to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent, through the pairing it holds for the person who began the call. From protocol 1.6 a request without `pairingId` is for a call without a person, and the Agent uses its own connection to its server.",
       "type": "object",
       "properties": {
         "type": { "const": "thread_perform" },
@@ -510,7 +514,7 @@
         "command": { "type": "string", "minLength": 1, "maxLength": 128 },
         "args": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" }
       },
-      "required": ["type", "requestId", "pairingId", "operation", "threadId"],
+      "required": ["type", "requestId", "operation", "threadId"],
       "additionalProperties": false
     },
     "ThreadOutcome": {

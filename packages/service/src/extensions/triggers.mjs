@@ -1,17 +1,20 @@
 // Controller-side server-side event trigger runner.
 //
-// Listens to verified `thread.created` events observed through each user's pairings (forwarded
-// by Kiroshi Agents or watched on Controller-held direct pairings when a user has an enabled
-// controller-targeted trigger) and dispatches declared `kiroshi.backend.triggers` through the
-// unified authenticated operation dispatcher (`dispatcher.invokeTrigger`).
+// Listens to verified `thread.created` events observed through people's pairings (forwarded by Kiroshi
+// Agents or watched on Controller-held direct pairings when a controller-targeted trigger is placed on
+// the Controller) and dispatches declared `kiroshi.backend.triggers` through the unified
+// authenticated operation dispatcher (`dispatcher.invokeForThread`).
 //
 // Security and authority invariants:
-// - Every trigger runs under the authority of the pairing's own user (`caller.kind === "trigger"`).
-// - Every check of the unified access decision applies: startup validation, plugin enablement,
-//   required grants, verified thread context, target placement, compatibility, exposure
-//   confirmation, and disposable worker limits.
-// - Never blocks the Agent or pairing event stream; deduplicates repeated deliveries of the same
-//   `(userId, pluginId, triggerName, environmentId, threadId)` in a bounded in-memory set.
+// - A trigger is the thread's: it runs without a person, whoever's pairing observed the event, and
+//   needs nothing that a person enabled, allowed or paired.
+// - Every other check of the unified access decision applies: startup validation, declared access,
+//   verified thread context, target placement, compatibility, exposure confirmation, and disposable
+//   worker limits.
+// - It runs once for a thread. Everyone who paired the server observes the same event, so what was
+//   seen before of `(pluginId, triggerName, environmentId, threadId)` is dropped, in a bounded in-memory set.
+// - Never blocks the Agent or pairing event stream.
+import { assignedPlugins } from "@wyrd-company/kiroshi-service-contract";
 
 const MAX_SEEN_KEYS = 10_000;
 const DIRECT_WATCH_RETRY_MS = 2_000;
@@ -22,7 +25,6 @@ export function createTriggerRunner({
   agents,
   events,
   plugins,
-  configuration,
   dispatcher,
   directWatchRetryMs = DIRECT_WATCH_RETRY_MS,
   log = () => {},
@@ -66,23 +68,22 @@ export function createTriggerRunner({
     return matched;
   };
 
-  const handleThreadEvent = ({ userId, environmentId, event }) => {
+  const handleThreadEvent = ({ environmentId, event }) => {
     if (closed || !event || event.kind !== "thread.created") return;
     if (typeof event.threadId !== "string" || event.threadId.length === 0) return;
     const triggers = matchingTriggers("thread.created");
     if (triggers.length === 0) return;
 
     const thread = { environmentId, threadId: event.threadId };
-    // Never forward raw thread shell content through invocation input: thread content is guarded
-    // by the user's `thread.read` grant and must be fetched through the authorized `thread.read`
-    // host operation when a plugin declares and receives that grant.
+    // Never forward raw thread shell content through invocation input: a plugin gets a thread's content
+    // through the `thread.read` host operation, which it has to declare.
     const input = {
       event: "thread.created",
       thread,
     };
 
     for (const { pluginId, trigger } of triggers) {
-      const dedupKey = `${userId}\0${pluginId}\0${trigger.name}\0${environmentId}\0${event.threadId}`;
+      const dedupKey = `${pluginId}\0${trigger.name}\0${environmentId}\0${event.threadId}`;
       if (!rememberSeen(dedupKey)) continue;
 
       const target = trigger.target === "controller" ? { kind: "controller" } : { kind: "thread-server" };
@@ -91,8 +92,8 @@ export function createTriggerRunner({
 
       const work = Promise.resolve()
         .then(() =>
-          dispatcher.invokeTrigger({
-            userId,
+          dispatcher.invokeForThread({
+            origin: "trigger",
             operation: trigger.operation,
             target,
             thread,
@@ -102,7 +103,6 @@ export function createTriggerRunner({
         )
         .then((outcome) => {
           log("trigger-dispatched", {
-            userId,
             pluginId,
             trigger: trigger.name,
             event: trigger.event,
@@ -114,7 +114,6 @@ export function createTriggerRunner({
         })
         .catch((error) => {
           log("trigger-failed", {
-            userId,
             pluginId,
             trigger: trigger.name,
             environmentId,
@@ -152,7 +151,6 @@ export function createTriggerRunner({
           if (closed || entry.abort.signal.aborted) return;
           if (item.ready) continue;
           handleThreadEvent({
-            userId: pairing.userId,
             environmentId: pairing.environmentId,
             event: { topic: "thread", environmentId: pairing.environmentId, threadId: item.threadId, kind: item.kind, data: item.data },
           });
@@ -177,22 +175,18 @@ export function createTriggerRunner({
 
   /**
    * Reconciles background watchers on Controller-held direct pairings: opens a watcher only when
-   * the pairing's user has an enabled installed plugin with a Controller-targeted `thread.created`
-   * trigger, and closes any watcher no longer needed. Agent-held pairings already forward thread
+   * a plugin placed on the Controller has a Controller-targeted `thread.created` trigger, and closes
+   * any watcher no longer needed. Agent-held pairings already forward thread
    * events over the Agent WebSocket and need no extra connection.
    */
   const reconcile = () => {
     if (closed) return;
-    const controllerTriggers = matchingTriggers("thread.created").filter(({ trigger }) => trigger.target === "controller");
+    const placed = assignedPlugins(agents.getControllerModel(null), undefined);
+    const isWatching = matchingTriggers("thread.created").some(({ pluginId, trigger }) => trigger.target === "controller" && placed.has(pluginId));
     const desired = new Map();
-    if (controllerTriggers.length > 0) {
-      const triggerPluginIds = new Set(controllerTriggers.map(({ pluginId }) => pluginId));
+    if (isWatching) {
       for (const pairing of pairings.allContractPairings()) {
-        if (pairing.holder !== "controller") continue;
-        const enabled = dispatcher.getUserEnabled(pairing.userId);
-        if (enabled.some((pluginId) => triggerPluginIds.has(pluginId))) {
-          desired.set(pairing.pairingId, pairing);
-        }
+        if (pairing.holder === "controller") desired.set(pairing.pairingId, pairing);
       }
     }
     for (const pairingId of [...directWatchers.keys()]) {
@@ -208,8 +202,6 @@ export function createTriggerRunner({
   const unsubPairingEnded = pairings.onPairingEnded?.((record) => {
     stopDirectWatcher(record.pairingId);
   });
-  const unsubConfig = configuration.onPersonalChange?.(() => reconcile());
-  const unsubBase = configuration.onBasePublish?.(() => reconcile());
   const unsubAssignment = agents.onAssignmentChanged?.(() => reconcile());
 
   return {
@@ -224,8 +216,6 @@ export function createTriggerRunner({
       unsubEvents?.();
       unsubPairingCreated?.();
       unsubPairingEnded?.();
-      unsubConfig?.();
-      unsubBase?.();
       unsubAssignment?.();
       for (const pairingId of [...directWatchers.keys()]) stopDirectWatcher(pairingId);
       for (const ac of [...activeAborts]) ac.abort();

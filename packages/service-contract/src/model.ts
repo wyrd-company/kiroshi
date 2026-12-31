@@ -116,8 +116,10 @@ export interface ToolGrant {
 
 /** An authenticated (or not) caller, with what the Controller knows of it when it decides a call. */
 export interface CallerModel {
-  readonly kind: CallerKind;
-  readonly userId: Identifier;
+  /** `agent` is a coding agent's call from its thread, which has no person. */
+  readonly kind: CallerKind | "agent";
+  /** The person who began the call, or whose job it is. Absent for what a thread or the team does by itself. */
+  readonly userId?: Identifier;
   /** A thread session's own ID. Calls are keyed by it, so a thread session cannot reach its user's other calls. */
   readonly sessionId?: Identifier;
   /** `ok`, or why the credential was not accepted. */
@@ -127,8 +129,14 @@ export interface CallerModel {
   /** The caller's permission grants, by plugin. */
   readonly grants: Readonly<Record<PluginId, readonly AccessName[]>>;
   readonly pairings: readonly PairingModel[];
-  /** A thread session's approved thread. */
+  /** A thread session's approved thread, or the thread that an agent or a trigger acts for. */
   readonly thread?: ThreadRef;
   /** A thread session's approved tools. */
   readonly tools?: readonly ToolGrant[];
+}
+
+/** A caller that is a person, or acts with a person's session. */
+export interface PersonCallerModel extends CallerModel {
+  readonly kind: CallerKind;
+  readonly userId: Identifier;
 }

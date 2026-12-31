@@ -292,7 +292,7 @@ export function createPluginRunner({
             if (!baseCheck.ok) return baseCheck;
             const { currentGrants } = baseCheck;
             if (stage === "host_operation") {
-              const reqCheck = validateHostOperationRequest(details.operation, details.input);
+              const reqCheck = validateHostOperationRequest(details.operation, details.input, manifest.backend.backendContract);
               if (!reqCheck.ok) {
                 callState.inFlightHostAccess = null;
                 return { ok: true };
@@ -316,7 +316,7 @@ export function createPluginRunner({
             return { ok: true };
           },
           async hostOperation({ requestId, operation: hostOpName, input: hostInput, signal: opSignal, deadlineAt: opDeadline }) {
-            const reqCheck = validateHostOperationRequest(hostOpName, hostInput);
+            const reqCheck = validateHostOperationRequest(hostOpName, hostInput, manifest.backend.backendContract);
             if (!reqCheck.ok) {
               return { error: { code: "invalid_input", reason: "malformed_request", message: reqCheck.message } };
             }

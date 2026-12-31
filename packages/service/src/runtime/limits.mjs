@@ -1,6 +1,7 @@
 // Resource and concurrency limits for disposable worker processes on both Controller and Agent.
 // Enforces per-user, per-plugin and total active ceilings without cross-user or cross-plugin
 // head-of-line blocking, while bounding wait queues and respecting cancellation and deadlines.
+// What a thread or the team does without a person counts as a user of its own.
 
 export const MAX_CONTRACT_DEADLINE_MS = 3_600_000;
 
@@ -72,15 +73,18 @@ export class SlotError extends Error {
   }
 }
 
+/** Whose share of the workers a call takes: that of the person who began it, or else its thread's, or else the team's. */
+export const shareOf = ({ userId, thread }) => userId ?? (thread ? `${thread.environmentId} ${thread.threadId}` : "team");
+
 /**
- * Fair concurrency limiter enforcing total, per-user and per-plugin ceilings.
- * Scans queued waiters so a saturated user or plugin never head-of-line blocks unrelated callers.
+ * Fair concurrency limiter enforcing total, per-share and per-plugin ceilings.
+ * Scans queued waiters so a saturated share or plugin never head-of-line blocks unrelated callers.
  */
 export function createConcurrencyLimiter(limits) {
   let activeTotal = 0;
-  const activeByUser = new Map();
+  const activeByShare = new Map();
   const activeByPlugin = new Map();
-  const queuedByUser = new Map();
+  const queuedByShare = new Map();
   const queuedByPlugin = new Map();
   const queue = [];
 
@@ -91,21 +95,21 @@ export function createConcurrencyLimiter(limits) {
     else map.set(key, next);
   };
 
-  const canAcquire = (userId, pluginId) =>
+  const canAcquire = (share, pluginId) =>
     activeTotal < limits.maxConcurrentTotal &&
-    (activeByUser.get(userId) ?? 0) < limits.maxConcurrentPerUser &&
+    (activeByShare.get(share) ?? 0) < limits.maxConcurrentPerUser &&
     (activeByPlugin.get(pluginId) ?? 0) < limits.maxConcurrentPerPlugin;
 
-  function grant(userId, pluginId) {
+  function grant(share, pluginId) {
     activeTotal += 1;
-    inc(activeByUser, userId);
+    inc(activeByShare, share);
     inc(activeByPlugin, pluginId);
     let released = false;
     return () => {
       if (released) return;
       released = true;
       activeTotal -= 1;
-      dec(activeByUser, userId);
+      dec(activeByShare, share);
       dec(activeByPlugin, pluginId);
       drain();
     };
@@ -115,7 +119,7 @@ export function createConcurrencyLimiter(limits) {
     const index = queue.indexOf(waiter);
     if (index === -1) return false;
     queue.splice(index, 1);
-    dec(queuedByUser, waiter.userId);
+    dec(queuedByShare, waiter.share);
     dec(queuedByPlugin, waiter.pluginId);
     waiter.cleanup();
     return true;
@@ -124,24 +128,24 @@ export function createConcurrencyLimiter(limits) {
   function drain() {
     for (let i = 0; i < queue.length; ) {
       const waiter = queue[i];
-      if (!canAcquire(waiter.userId, waiter.pluginId)) {
+      if (!canAcquire(waiter.share, waiter.pluginId)) {
         i += 1;
         continue;
       }
       queue.splice(i, 1);
-      dec(queuedByUser, waiter.userId);
+      dec(queuedByShare, waiter.share);
       dec(queuedByPlugin, waiter.pluginId);
       waiter.cleanup();
-      waiter.resolve(grant(waiter.userId, waiter.pluginId));
+      waiter.resolve(grant(waiter.share, waiter.pluginId));
     }
   }
 
   return {
     /**
-     * Acquires a concurrency slot for `(userId, pluginId)` or waits until one opens before
+     * Acquires a concurrency slot for `(share, pluginId)` or waits until one opens before
      * `deadlineAt` or `signal` aborts. Returns `{ release }` or rejects with `SlotError`.
      */
-    acquire({ userId, pluginId, deadlineAt, signal, registerWaiter }) {
+    acquire({ share, pluginId, deadlineAt, signal, registerWaiter }) {
       if (signal?.aborted) {
         return Promise.reject(new SlotError("cancelled", "The invocation was cancelled before starting."));
       }
@@ -149,12 +153,12 @@ export function createConcurrencyLimiter(limits) {
       if (remainingMs <= 0) {
         return Promise.reject(new SlotError("timeout", "The invocation deadline passed while waiting for a worker slot."));
       }
-      if (canAcquire(userId, pluginId)) {
-        return Promise.resolve({ release: grant(userId, pluginId) });
+      if (canAcquire(share, pluginId)) {
+        return Promise.resolve({ release: grant(share, pluginId) });
       }
       if (
         queue.length >= limits.maxQueuedTotal ||
-        (queuedByUser.get(userId) ?? 0) >= limits.maxQueuedPerUser ||
+        (queuedByShare.get(share) ?? 0) >= limits.maxQueuedPerUser ||
         (queuedByPlugin.get(pluginId) ?? 0) >= limits.maxQueuedPerPlugin
       ) {
         return Promise.reject(new SlotError("timeout", "Too many concurrent invocations are waiting for this plugin or user."));
@@ -162,7 +166,7 @@ export function createConcurrencyLimiter(limits) {
 
       return new Promise((resolve, reject) => {
         const waiter = {
-          userId,
+          share,
           pluginId,
           resolve: (release) => resolve({ release }),
           reject,
@@ -204,7 +208,7 @@ export function createConcurrencyLimiter(limits) {
         }
 
         queue.push(waiter);
-        inc(queuedByUser, userId);
+        inc(queuedByShare, share);
         inc(queuedByPlugin, pluginId);
         registerWaiter?.(waiter);
       });
@@ -214,7 +218,7 @@ export function createConcurrencyLimiter(limits) {
       return {
         activeTotal,
         queuedTotal: queue.length,
-        activeByUser: Object.fromEntries(activeByUser),
+        activeByShare: Object.fromEntries(activeByShare),
         activeByPlugin: Object.fromEntries(activeByPlugin),
       };
     },

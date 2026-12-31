@@ -31,7 +31,7 @@ import {
 import { createFrameReader, encodeFrame, FrameError, writeFrame } from "./framing.mjs";
 import { createWorkerJournal } from "./journal.mjs";
 import { validateJsonSchema } from "./json-schema.mjs";
-import { createConcurrencyLimiter, resolveLimits, SlotError } from "./limits.mjs";
+import { createConcurrencyLimiter, resolveLimits, shareOf, SlotError } from "./limits.mjs";
 import { isProcessRunning, readProcessRssBytes, terminateMatchingProcess } from "./process-identity.mjs";
 
 const BOOTSTRAP_PATH = fileURLToPath(new URL("./worker-bootstrap.mjs", import.meta.url));
@@ -275,7 +275,7 @@ export function createWorkerHost({
       // Acquire concurrency slot within deadline.
       try {
         const slot = await (isCheck ? checkLimiter : limiter).acquire({
-          userId,
+          share: shareOf({ userId, thread }),
           pluginId,
           deadlineAt,
           signal,

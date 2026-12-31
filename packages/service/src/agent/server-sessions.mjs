@@ -535,9 +535,20 @@ export function createAgentServerSessions({
     /**
      * Performs a Controller-authorized `thread.read` or `thread.command` host operation against
      * this Agent's local T3 Code server through the specified held pairing. Credentials never
-     * leave this Agent, and raw errors are sanitized to caller-safe contract errors.
+     * leave this Agent, and raw errors are sanitized to caller-safe contract errors. Without a pairing the
+     * operation is a thread's or the team's own, and no person's session serves it.
      */
     async performThreadHostOp({ pairingId, operation, threadId, command, args, signal }) {
+      if (pairingId === undefined) {
+        return {
+          error: {
+            code: "unavailable",
+            reason: "server_unconfirmed",
+            target: { kind: "server", environmentId: approved ?? "unknown" },
+            message: "This Agent has no session of its own at its T3 Code server, and does not use a person's.",
+          },
+        };
+      }
       const record = records[pairingId];
       const entry = live.get(pairingId);
       if (!record || !entry || entry.ending || !entry.open || !approved || entry.reportedEnvironmentId !== approved) {

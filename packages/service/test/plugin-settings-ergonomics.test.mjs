@@ -1,5 +1,5 @@
 // End-to-end service tests for target display labels, worker invocation target/thread context,
-// and server-side `thread.created` triggers on both Agent-held and Controller-held pairings.
+// and server-side `thread.created` triggers, once for each thread, on both Agent-held and Controller-held pairings.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,9 +25,7 @@ let controller;
 let agent;
 let owner;
 let member;
-let memberUserId;
 let disabledMember;
-let disabledUserId;
 
 function writePlugin() {
   return writePluginPackage(
@@ -39,7 +37,7 @@ function writePlugin() {
       kiroshi: {
         pluginId: PLUGIN,
         hostApi: "^1.0.0",
-        access: { required: ["config.read", "state.read", "state.write"] },
+        uses: ["config.read", "state.read", "state.write"],
         configuration: {
           title: "Git Identity",
           settings: {
@@ -49,7 +47,7 @@ function writePlugin() {
         backend: {
           runtime: "javascript",
           module: "backend.mjs",
-          backendContract: "1.1",
+          backendContract: "1.6",
           operations: [
             { name: OP_INSPECT, input: { type: "object" }, result: { type: "object" }, access: ["config.read"], thread: "none" },
             { name: OP_ON_THREAD, input: { type: "object" }, result: { type: "object" }, access: ["config.read", "state.write"], thread: "required" },
@@ -89,12 +87,11 @@ export function resume(outcome) {
   }
   if (stage === "trigger_read_config") {
     stage = "trigger_write_state";
-    const key = captured.operation === ${JSON.stringify(OP_ON_THREAD)}
-      ? "agent:" + captured.thread.environmentId + ":" + captured.thread.threadId
-      : "controller:" + captured.thread.environmentId + ":" + captured.thread.threadId;
+    const key = captured.operation === ${JSON.stringify(OP_ON_THREAD)} ? "agent" : "controller";
     return [1, {
       operation: "state.write",
       input: {
+        owner: "thread",
         key,
         value: {
           target: captured.target,
@@ -139,11 +136,9 @@ before(async () => {
   provider.setUser({ sub: "member-1", name: "Ben Member", email: "ben@example.com" });
   const memberSignIn = await signIn(controller, provider);
   member = memberSignIn.done.body.session;
-  memberUserId = memberSignIn.done.body.user.userId;
   provider.setUser({ sub: "member-2", name: "Cam Disabled", email: "cam@example.com" });
   const disabledSignIn = await signIn(controller, provider);
   disabledMember = disabledSignIn.done.body.session;
-  disabledUserId = disabledSignIn.done.body.user.userId;
 
   agent = await enrollAndApproveAgent({
     scratch,
@@ -168,6 +163,11 @@ before(async () => {
     const { body } = await controller.api("plugins", { session: member });
     return body.plugins[0].assignedTargets.length === 2 && body.plugins[0].assignedTargets.every((entry) => entry.status === "active");
   }, { label: "plugin active on controller and agent" });
+
+  // The team's own settings, with the plugin off for everyone who does not turn it on.
+  const { base } = await getConfig(owner);
+  const team = { id: "base", name: "Team", plugins: { [PLUGIN]: { enabled: false, settings: { defaultIdentity: "the-team" } } } };
+  assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: base.latest.revision, summary: "Team settings", layer: team } })).status, 201);
 
   // Enable and grant for member; leave disabled for disabledMember.
   assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session: member, body: { access: ["config.read", "state.read", "state.write"] } })).status, 200);
@@ -246,71 +246,41 @@ test("worker invoke(message) receives resolved target and verified thread on bot
   assert.deepEqual(onAgent.body.result.settings, { defaultIdentity: "boblangley" });
 });
 
-test("server-side thread.created triggers run on thread-server and controller, respect user enablement, keep thread content behind thread.read, and deduplicate", async () => {
-  // Emit a thread.created event carrying stock shell content (title & message text); the plugin
-  // does NOT hold `thread.read`, so none of that content may leak into trigger invocation input.
-  servers.emit(AGENT_SERVER, {
-    threadId: "thread-new-1",
-    kind: "thread.created",
-    data: {
-      kind: "thread.updated",
-      thread: {
-        id: "thread-new-1",
-        title: "Confidential thread title",
-        latestVisibleMessage: { text: "Secret prompt text" },
-      },
-    },
-  });
-  // Emit duplicate immediately to prove deduplication.
-  servers.emit(AGENT_SERVER, { threadId: "thread-new-1", kind: "thread.created", data: { title: "Confidential thread title" } });
+test("a trigger runs once for a new thread that two people see, with the team's settings and without the thread's content", async () => {
+  // Emit a thread.created event carrying stock shell content (title & message text); none of it may
+  // reach the trigger. The Agent observes it through both people's pairings, and here a second time.
+  const title = "Confidential thread title";
+  for (const data of [{ kind: "thread.updated", thread: { id: "thread-new-1", title, latestVisibleMessage: { text: "Secret prompt text" } } }, { title }]) {
+    servers.emit(AGENT_SERVER, { threadId: "thread-new-1", kind: "thread.created", data });
+  }
+  const agentFrames = () => controller.extensions.agents.transcripts().flatMap(({ frames }) => frames.map(({ message }) => message));
+  await waitFor(() => agentFrames().filter(({ type, event }) => type === "event" && event.threadId === "thread-new-1").length === 4, { label: "each of the two pairings to report both events" });
 
-  const handlers = controller.extensions.hostOperations.createHandlers();
+  const handlers = controller.extensions.hostOperations.createHandlers({ callerContext: { backendContract: "1.6" } });
+  const recorded = async (key, thread) => (await handlers["state.read"]({ pluginId: PLUGIN, thread, input: { owner: "thread", key } })).result;
+  const ran = (threadId) => controller.events.filter((entry) => entry.trigger !== undefined && entry.threadId === threadId).map(({ trigger, outcome }) => [trigger, outcome]).sort();
 
-  await waitFor(async () => {
-    const agentRec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "agent:env-devbox:thread-new-1" } });
-    const ctrlRec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "controller:env-devbox:thread-new-1" } });
-    return agentRec.result.exists && ctrlRec.result.exists;
-  }, { label: "both agent and controller triggers recorded state" });
-
+  const thread = { environmentId: "env-devbox", threadId: "thread-new-1" };
+  await waitFor(() => ran(thread.threadId).length >= 2, { label: "both triggers" });
   await controller.extensions.triggers.whenIdle();
+  assert.deepEqual(ran(thread.threadId), [["apply-on-server", "result"], ["record-on-controller", "result"]]);
 
-  const agentRec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "agent:env-devbox:thread-new-1" } });
-  assert.equal(agentRec.result.value.event, "thread.created");
-  assert.deepEqual(agentRec.result.value.input, {
-    event: "thread.created",
-    thread: { environmentId: "env-devbox", threadId: "thread-new-1" },
-  });
-  assert.equal(agentRec.result.value.defaultIdentity, "boblangley");
-  assert.equal(agentRec.result.value.target.kind, "agent");
-  assert.equal(agentRec.result.value.target.environmentId, "env-devbox");
-  assert.deepEqual(agentRec.result.value.thread, { environmentId: "env-devbox", threadId: "thread-new-1" });
+  for (const [key, kind] of [["agent", "agent"], ["controller", "controller"]]) {
+    const { value } = await recorded(key, thread);
+    assert.deepEqual(value.input, { event: "thread.created", thread });
+    assert.deepEqual(value.thread, thread);
+    assert.equal(value.target.kind, kind);
+    assert.equal(value.defaultIdentity, "the-team", "nobody's own settings");
+  }
+  const dispatches = agentFrames().filter(({ type, thread: its }) => type === "dispatch" && its?.threadId === thread.threadId);
+  assert.deepEqual(dispatches.map(({ caller }) => caller), [{ owner: "thread", origin: "trigger" }]);
 
-  const ctrlRec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "controller:env-devbox:thread-new-1" } });
-  assert.deepEqual(ctrlRec.result.value.target, { kind: "controller" });
-  assert.deepEqual(ctrlRec.result.value.input, {
-    event: "thread.created",
-    thread: { environmentId: "env-devbox", threadId: "thread-new-1" },
-  });
-  assert.equal(ctrlRec.result.value.defaultIdentity, "boblangley");
-
-  // Disabled user must NOT have executed the trigger even though they hold a pairing for the same server.
-  const disabledAgentRec = await handlers["state.read"]({ userId: disabledUserId, pluginId: PLUGIN, input: { key: "agent:env-devbox:thread-new-1" } });
-  const disabledCtrlRec = await handlers["state.read"]({ userId: disabledUserId, pluginId: PLUGIN, input: { key: "controller:env-devbox:thread-new-1" } });
-  assert.equal(disabledAgentRec.result.exists, false);
-  assert.equal(disabledCtrlRec.result.exists, false);
-
-  // Controller-held direct pairing should also fire controller-targeted thread.created triggers.
+  // A pairing that the Controller holds reports new threads too, and only for triggers that run there.
   await waitFor(() => servers.open(DIRECT_SERVER) >= 1, { label: "direct pairing watcher opened" });
   servers.emit(DIRECT_SERVER, { threadId: "thread-direct-1", kind: "thread.created", data: { title: "Direct thread" } });
-
-  await waitFor(async () => {
-    const rec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "controller:env-direct:thread-direct-1" } });
-    return rec.result.exists;
-  }, { label: "direct server controller trigger recorded state" });
-
-  const directRec = await handlers["state.read"]({ userId: memberUserId, pluginId: PLUGIN, input: { key: "controller:env-direct:thread-direct-1" } });
-  assert.deepEqual(directRec.result.value.target, { kind: "controller" });
-  assert.deepEqual(directRec.result.value.thread, { environmentId: "env-direct", threadId: "thread-direct-1" });
+  const direct = { environmentId: "env-direct", threadId: "thread-direct-1" };
+  await waitFor(async () => (await recorded("controller", direct)).exists, { label: "direct server controller trigger recorded state" });
+  assert.deepEqual((await recorded("controller", direct)).value.thread, direct);
 });
 
 test("threadEvents synthesizes thread.created once for newly created threads and never for restored archived threads", async () => {

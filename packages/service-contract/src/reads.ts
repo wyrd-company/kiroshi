@@ -27,13 +27,15 @@ const OWNER_ONLY: Readonly<Partial<Record<ReadResource, string>>> = {
   "plugin-connections": "Only a service owner reads a plugin's connections.",
 };
 
+const isOwner = (state: ControllerModel, { userId }: CallerModel): boolean => userId !== undefined && state.owners.includes(userId);
+
 /** Whether a caller may read a resource, and whether it sees all of it or only its own part. */
 export function authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision {
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
   if (caller.kind === "thread-session") {
     return resource === "operations" ? { outcome: "allowed", scope: "caller" } : denied("outside_session_scope", "A thread session reads only its approved tools.");
   }
-  if (state.owners.includes(caller.userId)) return { outcome: "allowed", scope: "all" };
+  if (isOwner(state, caller)) return { outcome: "allowed", scope: "all" };
   const ownerOnly = OWNER_ONLY[resource];
   if (ownerOnly !== undefined) return denied("not_owner", ownerOnly);
   return { outcome: "allowed", scope: "caller" };
@@ -59,7 +61,7 @@ export function visibleOperations(state: ControllerModel, caller: CallerModel): 
   return state.plugins.flatMap((plugin) =>
     pinnedRelease(plugin).operations.filter((operation) => {
       if (caller.kind === "thread-session") return isUsableTool(state, caller, operation);
-      return state.owners.includes(caller.userId) || caller.enabled.includes(plugin.pluginId);
+      return isOwner(state, caller) || caller.enabled.includes(plugin.pluginId);
     }),
   );
 }
@@ -85,18 +87,18 @@ export function visibleMcpTools(state: ControllerModel, caller: CallerModel): re
 
 /** The Agents a caller sees: every Agent for a service owner, and for a user those whose servers they paired through them. */
 export function visibleAgents(state: ControllerModel, caller: CallerModel): readonly AgentModel[] {
-  if (state.owners.includes(caller.userId) && caller.kind !== "thread-session") return state.agents;
+  if (isOwner(state, caller) && caller.kind !== "thread-session") return state.agents;
   return state.agents.filter((agent) => caller.pairings.some((pairing) => pairing.holder === agent.agentId && pairing.environmentId === agent.server.environmentId));
 }
 
 /** The recorded sessions of ended pairings a caller sees: every one for a service owner, their own for a user, and never one `marked_revoked`. */
 export function visibleSessions(state: ControllerModel, caller: CallerModel, sessions: readonly RecordedSession[]): readonly RecordedSession[] {
-  const all = state.owners.includes(caller.userId) && caller.kind !== "thread-session";
+  const all = isOwner(state, caller) && caller.kind !== "thread-session";
   return sessions.filter((session) => session.state !== "marked_revoked" && (all || session.userId === caller.userId));
 }
 
 /** Whether a caller may read a job instance's records: a service owner always, a user for an instance they enabled. */
 export function mayReadJob(state: ControllerModel, caller: CallerModel, instanceUserId: Identifier): boolean {
   if (caller.authentication !== "ok" || caller.kind === "thread-session") return false;
-  return state.owners.includes(caller.userId) || instanceUserId === caller.userId;
+  return isOwner(state, caller) || instanceUserId === caller.userId;
 }

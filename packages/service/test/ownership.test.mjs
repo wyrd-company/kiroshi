@@ -1,0 +1,355 @@
+// Who owns a plugin's calls, data and triggers: a thread, the team or a person. Ana, a service owner,
+// and Ben are paired with one T3 Code server and work in the same thread, and a coding agent works there
+// too. The plugin is placed on the Controller and beside that server.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+
+import { AGENT_PROTOCOL_VERSION, checkTranscript } from "@wyrd-company/kiroshi-service-contract";
+
+import { signIn } from "./support/extensions.mjs";
+import { createFakeServers } from "./support/fake-t3.mjs";
+import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, setPersonalPluginEnabled, startController, startOidcProvider, waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
+
+const PLUGIN = "example.links";
+const RUN = `${PLUGIN}/v1/run`;
+const SERVER = "http://127.0.0.1:45931";
+const THREAD = { environmentId: "env-a", threadId: "thread-1" };
+const OTHER_THREAD = { environmentId: "env-a", threadId: "thread-2" };
+const PLACES = { "the Controller": { kind: "controller" }, "the server's Agent": { kind: "server", environmentId: "env-a" } };
+const USES = ["config.read", "state.read", "state.write", "shared.read", "shared.write", "thread.read", "plugin.invoke"];
+
+/** A plugin that asks for the host operations of its input one after the other and returns what each answered. */
+function links(scratch, { version = "1.0.0", access = { uses: USES }, backendContract = "1.6" } = {}) {
+  const operation = (name, thread) => ({ name: `${PLUGIN}/v1/${name}`, input: { type: "object" }, result: { type: "object" }, access: [], thread });
+  const isOwned = backendContract === "1.6";
+  return writePluginPackage(
+    join(scratch, `links-${version}`),
+    {
+      name: "@example/links",
+      version,
+      type: "module",
+      kiroshi: {
+        pluginId: PLUGIN,
+        hostApi: "^1.0.0",
+        ...access,
+        configuration: { settings: { greeting: { type: "string" } } },
+        backend: {
+          runtime: "javascript",
+          module: "backend.mjs",
+          backendContract,
+          operations: [operation("run", "none"), ...(isOwned ? [operation("count", "required")] : [])],
+          ...(isOwned && {
+            triggers: [{ name: "created", event: "thread.created", operation: `${PLUGIN}/v1/count`, target: "thread-server" }],
+            jobs: ["shared", "user"].map((scope) => ({
+              name: `${scope}-tidy`,
+              operation: RUN,
+              schedule: { intervalMs: 60_000 },
+              scope,
+              target: "controller",
+              input: { steps: [{ operation: "state.write", input: { owner: scope === "shared" ? "team" : "person", key: "tidied-by", value: scope } }] },
+            })),
+          }),
+        },
+      },
+    },
+    {
+      "backend.mjs": `
+let steps = [];
+let isCounting = false;
+const outcomes = [];
+export const invoke = ({ operation, input }) => {
+  isCounting = operation.endsWith("/count");
+  steps = isCounting ? [{ operation: "state.read", input: { owner: "thread", key: "runs" } }] : [...input.steps];
+  return [1, steps.shift()];
+};
+export const resume = (outcome) => {
+  outcomes.push(outcome);
+  if (isCounting && outcomes.length === 1) return [1, { operation: "state.write", input: { owner: "thread", key: "runs", value: (outcome.result.value ?? 0) + 1 } }];
+  return steps.length > 0 ? [1, steps.shift()] : [0, { outcomes }];
+};
+`,
+    },
+  );
+}
+
+const read = (owner, key) => ({ operation: "state.read", input: { owner, key } });
+const write = (owner, key, value) => ({ operation: "state.write", input: { owner, key, value } });
+
+describe("a thread that two people and an agent work in", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-ownership-"));
+  const servers = createFakeServers();
+  const people = {};
+  let provider;
+  let controller;
+  let agent;
+  let calls = 0;
+
+  /** What each host operation answered. */
+  const answersOf = (outcome) => {
+    assert.ok(outcome.result?.result?.outcomes, JSON.stringify(outcome));
+    return outcome.result.result.outcomes;
+  };
+  const values = (answers) => answers.map(({ result, error }) => (error ? `${error.code}/${error.reason}` : result.value));
+  /** A person's own call, from their window. */
+  const asPerson = async (name, steps, { target = PLACES["the Controller"], thread } = {}) =>
+    answersOf({ result: (await controller.v1("calls", { method: "POST", session: people[name], body: { callId: `call-${(calls += 1)}`, operation: RUN, target, input: { steps }, ...(thread && { thread }) } })).body });
+  const callAsAgent = (steps, { target = PLACES["the Controller"], thread = THREAD, ...more } = {}) =>
+    controller.extensions.dispatcher.invokeForThread({ origin: "agent", thread, operation: RUN, target, input: { steps }, ...more });
+  /** The coding agent's call from its thread. */
+  const asAgent = async (steps, options) => answersOf(await callAsAgent(steps, options));
+  const dispatched = () => controller.extensions.agents.transcripts().flatMap(({ frames }) => frames.map(({ message }) => message)).filter(({ type }) => type === "dispatch");
+
+  before(async () => {
+    provider = await startOidcProvider();
+    servers.add(SERVER, THREAD.environmentId);
+    servers.addThread(SERVER, THREAD.threadId, { title: "Release notes" });
+    controller = await startController({ scratch, provider, connector: servers.connector, jobOptions: { tickIntervalMs: 0 } });
+    for (const [name, sub] of [["Ana", "owner-1"], ["Ben", "member-1"]]) {
+      provider.setUser({ sub, name, email: `${name}@example.com` });
+      people[name] = (await signIn(controller, provider)).done.body.session;
+    }
+    agent = await enrollAndApproveAgent({ scratch, controller, ownerSession: people.Ana, serverUrl: SERVER, connector: servers.connector, name: "studio" });
+    for (const session of Object.values(people)) assert.equal((await controller.api("pairings", { method: "POST", session, body: { link: servers.link(SERVER), environmentId: THREAD.environmentId } })).status, 201);
+
+    await installLocalPlugin(controller, people.Ana, links(scratch));
+    await applyOwnerChange(controller, people.Ana, { kind: "policy.put", policy: "links", plugins: [PLUGIN] });
+    for (const selector of [{ kind: "controller" }, { kind: "agent", agentId: agent.agentId }]) await applyOwnerChange(controller, people.Ana, { kind: "binding.create", policy: "links", selector });
+    await waitFor(async () => (await controller.v1("assignment", { session: people.Ana })).body.targets.every(({ plugins }) => plugins.some(({ status }) => status === "active")), { label: "the plugin on both targets" });
+  });
+
+  after(async () => {
+    await agent?.agent.stop();
+    await controller?.stop();
+    await provider?.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  test("an agent's call runs though nobody turned the plugin on or allowed anything, and is recorded as the thread's", async () => {
+    for (const [place, target] of Object.entries(PLACES)) {
+      assert.deepEqual(values(await asAgent([write("thread", "first", place), read("thread", "first")], { target })), [undefined, place], place);
+    }
+    const records = controller.events.filter(({ event, owner }) => event === "operation-dispatched" && owner === "thread");
+    assert.equal(records.length, 2);
+    for (const record of records) {
+      assert.deepEqual(record, { event: "operation-dispatched", owner: "thread", origin: "agent", ...THREAD, operation: RUN, outcome: "result" });
+    }
+    const [onServer] = dispatched();
+    assert.deepEqual([onServer.caller, onServer.thread], [{ owner: "thread", origin: "agent" }, THREAD]);
+
+    // A person's own call still needs both.
+    const refused = await controller.v1("calls", { method: "POST", session: people.Ben, body: { callId: "ben-off", operation: RUN, target: PLACES["the Controller"], input: { steps: [] } } });
+    assert.deepEqual([refused.status, refused.body.error.reason], [403, "plugin_disabled"]);
+  });
+
+  describe("once both people turned it on", () => {
+    before(async () => {
+      for (const session of Object.values(people)) {
+        await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
+        assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access: USES } })).status, 200);
+      }
+    });
+
+    test("everyone in a thread has the same data, and another thread has its own", async () => {
+      await asAgent([write("thread", "links", ["the brief"])], { target: PLACES["the server's Agent"] });
+      for (const [name, target] of [["Ana", PLACES["the Controller"]], ["Ben", PLACES["the server's Agent"]]]) {
+        assert.deepEqual(values(await asPerson(name, [read("thread", "links")], { target, thread: THREAD })), [["the brief"]], name);
+      }
+      await asPerson("Ben", [write("thread", "links", ["the brief", "the board"])], { thread: THREAD });
+      assert.deepEqual(values(await asPerson("Ana", [read("thread", "links")], { thread: THREAD })), [["the brief", "the board"]]);
+      assert.deepEqual(values(await asAgent([read("thread", "links")])), [["the brief", "the board"]]);
+      assert.deepEqual(values(await asPerson("Ana", [read("thread", "links")], { thread: OTHER_THREAD })), [null]);
+      assert.deepEqual(values(await asAgent([read("thread", "links")], { thread: OTHER_THREAD })), [null]);
+      assert.deepEqual(values(await asPerson("Ana", [read("thread", "links")])), ["denied/thread_context_required"], "a call from no thread");
+
+      const mine = dispatched().findLast(({ caller }) => caller.origin === "person");
+      assert.equal(mine.caller.owner, "thread", "Ben began it, and it is about the thread");
+    });
+
+    test("the team's data is the same for everyone, in and out of a thread", async () => {
+      await asPerson("Ana", [write("team", "board", "https://example.com/board")]);
+      for (const steps of [asPerson("Ben", [read("team", "board")]), asPerson("Ben", [read("team", "board")], { thread: THREAD }), asAgent([read("team", "board")]), asAgent([read("team", "board")], { thread: OTHER_THREAD })]) {
+        assert.deepEqual(values(await steps), ["https://example.com/board"]);
+      }
+    });
+
+    test("a person's data is theirs alone, and no one's in a call without a person", async () => {
+      for (const name of Object.keys(people)) await asPerson(name, [write("person", "width", name)], { thread: THREAD });
+      for (const name of Object.keys(people)) assert.deepEqual(values(await asPerson(name, [read("person", "width")])), [name]);
+      assert.deepEqual(values(await asAgent([read("person", "width"), write("person", "width", 1)])), ["denied/grant_missing", "denied/grant_missing"]);
+      assert.deepEqual(values(await asPerson("Ana", [read("person", "width")])), ["Ana"]);
+    });
+
+    test("a value names its owner, and only owners that the call has", async () => {
+      for (const input of [{ key: "links" }, { owner: "Ana", key: "links" }, { owner: "thread", key: "links", threadId: OTHER_THREAD.threadId }]) {
+        assert.deepEqual(values(await asPerson("Ana", [{ operation: "state.read", input }], { thread: THREAD })), ["invalid_input/malformed_request"], JSON.stringify(input));
+      }
+    });
+
+    test("a call without a person reads the team's settings, and shared data that it changed names nobody", async () => {
+      const { body } = await controller.api("configuration", { session: people.Ana });
+      const layer = { id: "base", name: "Team", plugins: { [PLUGIN]: { enabled: false, settings: { greeting: "Hello, team" } } } };
+      assert.equal((await controller.api("configuration/base", { method: "POST", session: people.Ana, body: { expectedRevision: body.base.latest.revision, summary: "Team settings", layer } })).status, 201);
+      const { body: mine } = await controller.api("configuration", { session: people.Ana });
+      const own = { id: "personal", name: "Personal", plugins: { [PLUGIN]: { enabled: true, settings: { greeting: "Hello, Ana" } } } };
+      assert.equal((await controller.api("configuration/personal", { method: "PUT", session: people.Ana, body: { expectedRevision: mine.personal.revision, layers: [own] } })).status, 200);
+
+      const settings = { operation: "config.read", input: {} };
+      assert.equal((await asPerson("Ana", [settings], { thread: THREAD }))[0].result.settings.greeting, "Hello, Ana");
+      const [team, shared] = await asAgent([settings, { operation: "shared.write", input: { key: "note", value: 1, expectedRevision: null } }]);
+      assert.deepEqual([team.result.settings, team.result.personalRevision], [{ greeting: "Hello, team" }, 0]);
+      assert.deepEqual(shared.result.entry.updatedBy, { name: null });
+    });
+
+    test("a call that a plugin makes for a thread stays the thread's", async () => {
+      const nested = (target) => ({ operation: "plugin.invoke", input: { operation: RUN, target, input: { steps: [write("thread", "nested", target.kind), read("person", "width")] } } });
+      const answers = await asAgent([nested(PLACES["the Controller"]), nested({ kind: "thread-server" }), read("thread", "nested")]);
+      assert.deepEqual(values(answers.at(-1) && [answers.at(-1)]), ["thread-server"]);
+      for (const { result } of answers.slice(0, 2)) assert.deepEqual(values(result.outcomes), [undefined, "denied/grant_missing"]);
+      const elsewhere = await asAgent([{ ...nested(PLACES["the Controller"]), input: { ...nested(PLACES["the Controller"]).input, thread: OTHER_THREAD } }]);
+      assert.deepEqual(values(elsewhere), ["invalid_input/target_conflict"]);
+    });
+
+    test("no person's pairing serves a call without a person", async () => {
+      const steps = [{ operation: "thread.read", input: {} }];
+      assert.equal((await asPerson("Ana", steps, { target: PLACES["the server's Agent"], thread: THREAD }))[0].result.title, "Release notes");
+      for (const target of Object.values(PLACES)) {
+        const [{ error }] = await asAgent(steps, { target });
+        assert.deepEqual([error.code, error.reason], ["unavailable", "server_unconfirmed"], JSON.stringify(error));
+      }
+    });
+
+    test("a trigger for a new thread runs once, though two people see the thread", async () => {
+      const created = { environmentId: "env-a", threadId: "thread-new" };
+      const before = dispatched().length;
+      servers.emit(SERVER, { threadId: created.threadId, kind: "thread.created", data: {} });
+      const reports = () => controller.extensions.agents.transcripts().flatMap(({ frames }) => frames.map(({ message }) => message)).filter(({ type, event }) => type === "event" && event.threadId === created.threadId);
+      await waitFor(() => new Set(reports().map(({ pairingId }) => pairingId)).size === 2, { label: "both pairings to report the thread" });
+      await waitFor(async () => values(await asAgent([read("thread", "runs")], { thread: created }))[0] !== null, { label: "the trigger to run" });
+      await controller.extensions.triggers.whenIdle();
+      assert.deepEqual(values(await asAgent([read("thread", "runs")], { thread: created })), [1]);
+      assert.deepEqual(dispatched().slice(before).map(({ caller, thread }) => [caller, thread]), [[{ owner: "thread", origin: "trigger" }, created]]);
+    });
+
+    test("a shared job is the team's and a person's job is theirs", async () => {
+      for (const [name, job] of [["Ana", "shared-tidy"], ["Ben", "user-tidy"]]) {
+        assert.equal((await controller.api("jobs", { method: "POST", session: people[name], body: { pluginId: PLUGIN, job, startAt: Date.now() + 1_000 } })).status, 201, job);
+      }
+      await controller.extensions.jobs.tick(Date.now() + 2_000);
+      assert.deepEqual(values(await asPerson("Ana", [read("team", "tidied-by"), read("person", "tidied-by")])), ["shared", null]);
+      assert.deepEqual(values(await asPerson("Ben", [read("team", "tidied-by"), read("person", "tidied-by")])), ["shared", "user"]);
+    });
+
+    test("what a person turns off or takes away stops their calls and not the thread's, and an owner stops both", async () => {
+      for (const session of Object.values(people)) {
+        await setPersonalPluginEnabled(controller, session, { [PLUGIN]: false });
+        assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "DELETE", session, body: { access: USES } })).status, 200);
+      }
+      for (const target of Object.values(PLACES)) assert.deepEqual(values(await asAgent([read("thread", "links")], { target })), [["the brief", "the board"]]);
+
+      await applyOwnerChange(controller, people.Ana, { kind: "binding.remove", id: `links:agent:${agent.agentId}` });
+      const { error } = await callAsAgent([read("thread", "links")], { target: { kind: "thread-server" } });
+      assert.deepEqual([error.code, error.reason], ["unavailable", "not_assigned"]);
+      assert.deepEqual(values(await asAgent([read("thread", "links")])), [["the brief", "the board"]], "it stays where the owner left it");
+    });
+
+    test("every message between the Controller and the Agent is one that their protocol allows", () => {
+      const transcripts = controller.extensions.agents.transcripts();
+      assert.ok(transcripts.length > 0);
+      for (const { frames } of transcripts) assert.deepEqual(checkTranscript(frames, { controllerVersions: [AGENT_PROTOCOL_VERSION] }), []);
+    });
+  });
+});
+
+test("an Agent of protocol 1.5 runs what a person began, and nothing without one", async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-ownership-earlier-"));
+  const servers = createFakeServers();
+  servers.add(SERVER, THREAD.environmentId);
+  const provider = await startOidcProvider();
+  const controller = await startController({ scratch, provider, connector: servers.connector });
+  let agent;
+  t.after(async () => {
+    await agent?.agent.stop();
+    await controller.stop();
+    await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  provider.setUser({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
+  const session = (await signIn(controller, provider)).done.body.session;
+  agent = await enrollAndApproveAgent({ scratch, controller, ownerSession: session, serverUrl: SERVER, connector: servers.connector, name: "studio", agentRuntimeOptions: { protocolVersion: "1.5" } });
+  assert.equal((await controller.api("pairings", { method: "POST", session, body: { link: servers.link(SERVER), environmentId: THREAD.environmentId } })).status, 201);
+  const access = ["state.read", "state.write"];
+  await installLocalPlugin(controller, session, links(scratch, { access: { access: { required: access } }, backendContract: "1.5" }));
+  await applyOwnerChange(controller, session, { kind: "policy.put", policy: "links", plugins: [PLUGIN] });
+  await applyOwnerChange(controller, session, { kind: "binding.create", policy: "links", selector: { kind: "agent", agentId: agent.agentId } });
+  await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
+  assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access } })).status, 200);
+  await waitFor(async () => (await controller.v1("assignment", { session })).body.targets.some(({ plugins }) => plugins.some(({ status }) => status === "active")), { label: "the plugin on the Agent" });
+
+  const call = { operation: RUN, target: { kind: "server", environmentId: "env-a" }, input: { steps: [{ operation: "state.read", input: { key: "a" } }] } };
+  const byPerson = await controller.v1("calls", { method: "POST", session, body: { callId: "by-ana", thread: THREAD, ...call } });
+  assert.equal(byPerson.status, 200, JSON.stringify(byPerson.body));
+  const { error } = await controller.extensions.dispatcher.invokeForThread({ origin: "agent", thread: THREAD, ...call });
+  assert.deepEqual([error.code, error.reason], ["unavailable", "incompatible"]);
+  const dispatches = controller.extensions.agents.transcripts().flatMap(({ frames }) => frames.map(({ message }) => message)).filter(({ type }) => type === "dispatch");
+  assert.deepEqual(dispatches.map(({ caller }) => caller.kind), ["user"]);
+});
+
+test("what a plugin made for 0.6 kept for a person is still there, for it and for the version that names owners", async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-ownership-upgrade-"));
+  const servers = createFakeServers();
+  const provider = await startOidcProvider();
+  let controller = await startController({ scratch, provider, connector: servers.connector });
+  t.after(async () => {
+    await controller.stop();
+    await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const sessions = {};
+  const ids = {};
+  for (const [name, sub] of [["Ana", "owner-1"], ["Ben", "member-1"]]) {
+    provider.setUser({ sub, name, email: `${name}@example.com` });
+    const { body } = (await signIn(controller, provider)).done;
+    [sessions[name], ids[name]] = [body.session, body.user.userId];
+  }
+
+  // The file as Kiroshi 0.6 wrote it.
+  const { state } = controller;
+  const file = join(state, "controller", "plugin-state.json");
+  await controller.stop();
+  rmSync(file, { force: true });
+  writeFileSync(file, JSON.stringify({ users: { [ids.Ana]: { [PLUGIN]: { theme: "dark" } }, [ids.Ben]: { [PLUGIN]: { theme: "light" } } } }), { mode: 0o600 });
+  controller = await startController({ scratch, provider, connector: servers.connector, stateDir: state });
+
+  const access = ["state.read", "state.write"];
+  await installLocalPlugin(controller, sessions.Ana, links(scratch, { access: { access: { required: access } }, backendContract: "1.5" }));
+  await applyOwnerChange(controller, sessions.Ana, { kind: "policy.put", policy: "links", plugins: [PLUGIN] });
+  await applyOwnerChange(controller, sessions.Ana, { kind: "binding.create", policy: "links", selector: { kind: "controller" } });
+  for (const session of Object.values(sessions)) {
+    await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
+    assert.equal((await controller.api(`plugins/${PLUGIN}/grants`, { method: "POST", session, body: { access } })).status, 200);
+  }
+  let calls = 0;
+  const run = async (name, ...steps) => {
+    const { body } = await controller.v1("calls", { method: "POST", session: sessions[name], body: { callId: `up-${(calls += 1)}`, operation: RUN, target: { kind: "controller" }, input: { steps } } });
+    return body.result.outcomes.map(({ result, error }) => (error ? error.code : result.value));
+  };
+
+  const old = (operation, input) => ({ operation, input });
+  assert.deepEqual(await run("Ana", old("state.read", { key: "theme" }), old("state.write", { key: "theme", value: "dim" }), old("state.read", { key: "theme" })), ["dark", undefined, "dim"]);
+  assert.deepEqual(await run("Ben", old("state.read", { key: "theme" }), old("state.read", { key: "theme", owner: "team" })), ["light", "light"], "an owner that it names means nothing yet");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { users: { [ids.Ana]: { [PLUGIN]: { theme: "dim" } }, [ids.Ben]: { [PLUGIN]: { theme: "light" } } } }, "in the place where it was");
+
+  // Without a person it has no data, and it gets nobody's.
+  const itsOwn = await controller.extensions.dispatcher.invokeForThread({ origin: "agent", thread: THREAD, operation: RUN, target: { kind: "controller" }, input: { steps: [old("state.read", { key: "theme" })] } });
+  assert.equal(itsOwn.result.result.outcomes[0].error.code, "denied");
+
+  const ownersPost = (path, body) => controller.api(path, { method: "POST", session: sessions.Ana, body });
+  const { stagedId, targetExposure } = (await ownersPost("plugins/stage", { kind: "local", directory: links(scratch, { version: "2.0.0", access: { uses: access } }) })).body;
+  const updated = await ownersPost("plugins/trust", { stagedId, confirm: targetExposure });
+  assert.equal(updated.status, 201, JSON.stringify(updated.body));
+  assert.deepEqual(await run("Ana", read("person", "theme"), read("team", "theme")), ["dim", null], "an update moves nothing");
+  assert.deepEqual(await run("Ben", read("person", "theme")), ["light"]);
+});

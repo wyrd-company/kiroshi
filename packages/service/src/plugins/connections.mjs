@@ -135,13 +135,14 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
   const takesCredential = (connection) => connection.pluginId === undefined || declaredBy(connection.pluginId).get(connection.name)?.credential === true;
 
   /** Why a connection does not serve a call as everything is now, or undefined when it does. */
-  function unserved(connection, pluginId, action, { origin, place }) {
+  function unserved(connection, pluginId, action, { origin, place, hasPerson }) {
     const { signed, personOnly, controllerOnly } = rulesOf(connection);
     const named = `External connection \`${connection.name}\``;
     if (connection.pluginId !== undefined && connection.pluginId !== pluginId) return `${named} belongs to another plugin.`;
     if (!actionsOf(connection).includes(action)) return `Action \`${action}\` is not allowed on connection \`${connection.name}\`.`;
     if (connection.onlyPlugin !== undefined && connection.onlyPlugin !== pluginId) return `${named} serves only the plugin \`${connection.onlyPlugin}\`.`;
     if ((signed || personOnly) && origin() === null) return `${named} has to know who began this call. Kiroshi says so only when each plugin on the way asked for the next one by its name, as \`plugin.invoke:<plugin ID>\`, and the person allowed it.`;
+    if (signed && !hasPerson) return `${named} is told whose call each one is, and no person began this one.`;
     if (personOnly && origin() !== "person") return `${named} serves only calls that a person began.`;
     if (controllerOnly && place !== "controller") return `${named} serves only calls that run on the Controller all the way.`;
     return undefined;
@@ -172,9 +173,9 @@ export function createConnections({ dir, secrets, manifestOf = () => null, pairi
   /**
    * Authorizes a `connection.call` of a plugin and returns its one-shot execution authorization
    * (containing destination URL, action, payload, and credentials) or a caller-safe error. `begun` says
-   * who began the call, as `origin()` finds it at this moment, and the `place` where it runs.
+   * who began the call, as `origin()` finds it at this moment, whether it is a person's, and the `place` where it runs.
    */
-  async function authorize(pluginId, input, begun = { origin: () => null, place: "server" }) {
+  async function authorize(pluginId, input, begun = { origin: () => null, place: "server", hasPerson: false }) {
     const conn = connections.get(input.connection);
     if (!conn || conn.url === null) {
       return refusal(`External connection \`${input.connection}\` is not configured.`);

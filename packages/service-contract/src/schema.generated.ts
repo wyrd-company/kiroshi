@@ -1464,6 +1464,9 @@ export interface Caller {
   readonly userId: Identifier;
 }
 
+/** Who a dispatched call is about and what began it: `InvocationCaller` from protocol 1.6, and `Caller`, always a person, before it. */
+export type DispatchCaller = Caller | InvocationCaller;
+
 /** A result or an error, as the input to `resume` and in a result. */
 export type Outcome = {
   readonly result: JsonValue;
@@ -1668,7 +1671,7 @@ export interface Dispatch {
   readonly plugin: PluginVersion;
   readonly operation: QualifiedOperationName;
   readonly input: JsonValue;
-  readonly caller: Caller;
+  readonly caller: DispatchCaller;
   readonly thread?: ThreadRef;
   readonly deadlineAt: Timestamp;
   /** The job record, for a scheduled invocation. */
@@ -1721,11 +1724,11 @@ export interface HostOutcome {
   readonly outcome: Outcome;
 }
 
-/** Controller: authorizes the Agent holding a pairing to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent. */
+/** Controller: authorizes the Agent to perform one thread host operation (`thread.read` or `thread.command`) for an authorized invocation running outside this Agent, through the pairing it holds for the person who began the call. From protocol 1.6 a request without `pairingId` is for a call without a person, and the Agent uses its own connection to its server. */
 export interface ThreadPerform {
   readonly type: "thread_perform";
   readonly requestId: Identifier;
-  readonly pairingId: Identifier;
+  readonly pairingId?: Identifier;
   readonly operation: "thread.read" | "thread.command";
   readonly threadId: ThreadId;
   readonly command?: string;

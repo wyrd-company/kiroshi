@@ -162,7 +162,7 @@ test("backend validation enforces contract, containment, Wasm memory/imports, an
     assert.equal(throwRes.ok, false);
     assert.equal(throwRes.error.code, "backend_failed");
     assert.equal(throwRes.error.message.includes("SECRET_INTERNAL_LOAD_TOKEN"), false);
-    assert.deepEqual(host.stats(), { activeInvocations: 0, activeTotal: 0, queuedTotal: 0, activeByUser: {}, activeByPlugin: {} });
+    assert.deepEqual(host.stats(), { activeInvocations: 0, activeTotal: 0, queuedTotal: 0, activeByShare: {}, activeByPlugin: {} });
   } finally {
     await host.close();
     rmSync(dir, { recursive: true, force: true });

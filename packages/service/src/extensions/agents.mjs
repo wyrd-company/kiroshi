@@ -25,6 +25,7 @@ import {
   completeDeletion,
   connectAgent,
   disconnectAgent,
+  dispatchCaller,
   dispatchTo,
   emptyRouter,
   endInvocation,
@@ -34,9 +35,9 @@ import {
   meetsRequirements,
   negotiateVersion,
   pinnedRelease,
-  protocolDefinesCallerKind,
   protocolDefinesEnrollmentRequest,
   protocolDefinesHostOperation,
+  protocolDefinesOwnSession,
   reachConfirmed,
   recordReports,
   releaseOutcome,
@@ -1457,8 +1458,9 @@ export function createAgents({
       const ready = connectionFor(target, plugin);
       if (ready.error) return failNow(ready.error.reason, ready.error.message);
       const { agent, conn, rt } = ready;
-      if (conn.protocol !== null && !protocolDefinesCallerKind(conn.protocol, caller.kind)) {
-        return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which does not support ${caller.kind} invocations.`);
+      const wireCaller = dispatchCaller(caller, conn.protocol);
+      if (wireCaller === undefined) {
+        return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which runs nothing without a person. Update the Agent.`);
       }
 
       if (thread !== undefined && !isApiValue("ThreadId", thread.threadId, conn.protocol ?? undefined)) {
@@ -1675,7 +1677,7 @@ export function createAgents({
         plugin: { pluginId: plugin.pluginId, version: plugin.version },
         operation: operation.name,
         input,
-        caller,
+        caller: wireCaller,
         ...(thread ? { thread } : {}),
         deadlineAt: new Date(deadlineAt).toISOString(),
         ...(recordId !== undefined ? { recordId } : {}),
@@ -1751,7 +1753,7 @@ export function createAgents({
       return { state: "unavailable", reason };
     },
 
-    /** Routes a Controller-authorized `thread.read` or `thread.command` to the Agent holding the pairing. */
+    /** Routes a Controller-authorized `thread.read` or `thread.command` to the Agent holding the pairing, or without one to the server's Agent for its own connection. */
     performThreadOp(agentId, { pairingId, environmentId, operation, threadId, command, args, signal }) {
       const targetNamed = { kind: "server", environmentId };
       const agent = findStored(agentId);
@@ -1773,7 +1775,10 @@ export function createAgents({
         const reason = rt.serverState === "changed" ? "server_changed" : rt.serverState === "unavailable" ? "server_unavailable" : "server_unconfirmed";
         return Promise.reject(new PairingError(503, "unavailable", "The server alongside this Kiroshi Agent is not confirmed.", { reason, target: targetNamed }));
       }
-      if (!conn.heldPairings.has(pairingId)) {
+      if (pairingId === undefined && !protocolDefinesOwnSession(conn.protocol)) {
+        return Promise.reject(new PairingError(503, "unavailable", `The server's Kiroshi Agent speaks protocol ${conn.protocol}, which reaches a thread only for a person. Update the Agent.`, { reason: "incompatible", target: targetNamed }));
+      }
+      if (pairingId !== undefined && !conn.heldPairings.has(pairingId)) {
         return Promise.reject(new PairingError(403, "denied", "You do not hold an active pairing on this Agent.", { reason: "no_pairing" }));
       }
       if (signal?.aborted) {
@@ -1806,7 +1811,7 @@ export function createAgents({
         const sent = conn.sendFrame({
           type: "thread_perform",
           requestId,
-          pairingId,
+          ...(pairingId !== undefined ? { pairingId } : {}),
           operation,
           threadId,
           ...(command !== undefined ? { command } : {}),

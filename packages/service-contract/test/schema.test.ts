@@ -92,7 +92,7 @@ describe("the schemas", () => {
       const controllerMessage = ajv.getSchema(`${agent.$id}#/$defs/ControllerMessage`)!;
       for (const message of [{ ...dispatch, thread }, { ...perform, threadId }]) {
         assert.equal(controllerMessage(message), expected, JSON.stringify(controllerMessage.errors));
-        assert.equal(isAgentValue("ControllerMessage", message), expected, message.type);
+        assert.equal(isAgentValue("ControllerMessage", message, "1.5"), expected, message.type);
         assert.equal(isAgentValue("ControllerMessage", message, "1.4"), threadId === ordinary, message.type);
       }
     };
@@ -213,6 +213,12 @@ describe("the schemas", () => {
     assert.equal(controllerMessage({ type: "heartbeat", seq: 1 }), true);
     const dispatch = { type: "dispatch", invocationId: "i1", agentId: "agent-a", environmentId: "env-a", revision: 8, plugin: { pluginId: "example.probe", version: "1.0.0" }, operation: "example.probe/v1/inspect", input: {}, caller: { kind: "user", userId: "ana" }, deadlineAt: "2026-12-16T12:00:00Z" };
     assert.equal(controllerMessage(dispatch), true);
+    const byThread = { ...dispatch, caller: { owner: "thread", origin: "agent" }, thread: { environmentId: "env-a", threadId: "thread-1" } };
+    assert.equal(controllerMessage(byThread), true);
+    for (const [version, person, thread] of [["1.5", true, false], ["1.6", false, true]] as const) {
+      assert.equal(isAgentValue("ControllerMessage", dispatch, version), person, `${version} with a person as the caller`);
+      assert.equal(isAgentValue("ControllerMessage", byThread, version), thread, `${version} with a thread as the owner`);
+    }
     const { agentId: _agentId, ...unaddressed } = dispatch;
     assert.equal(controllerMessage(unaddressed), false, "a dispatch names the Agent it addresses");
   });

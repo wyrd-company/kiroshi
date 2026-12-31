@@ -274,12 +274,33 @@ test("a service with only the public key learns what began a call, and a limited
   }
 });
 
-test("a job and a trigger are never a person, and reach no connection for people", async () => {
+test("a person's job is never a person, and reaches no connection for people", async () => {
   const user = { issuer: provider.issuer, subject: "owner-1", name: "Ana" };
-  for (const [who, origin, act] of [["a job", "job", () => work(TEAM, "hourly")], ["a job, through another plugin", "job", () => work("example.front", "nested")], ["a trigger", "trigger", () => createThread("thread-created")]]) {
+  for (const [who, act] of [["a job", () => work(TEAM, "hourly")], ["a job, through another plugin", () => work("example.front", "nested")]]) {
     const { arrived } = await service.during(act);
-    assert.deepEqual(arrived.map(({ call }) => [call?.connection, call?.caller]), [[`${TEAM}.open`, { origin, place: "controller", pluginId: TEAM, user }]], who);
+    assert.deepEqual(arrived.map(({ call }) => [call?.connection, call?.caller]), [[`${TEAM}.open`, { origin: "job", place: "controller", pluginId: TEAM, user }]], who);
   }
+});
+
+test("what a thread or the team does by itself reaches no connection that is told whose call it is", async () => {
+  const { dispatcher } = controller.extensions;
+  const names = ["open", "people", "plain"];
+  const steps = names.map((name) => ask(name));
+  const itsOwn = { operation: `${TEAM}/v1/run`, target: CONTROLLER, input: { steps } };
+  for (const [who, act] of [
+    ["an agent", () => dispatcher.invokeForThread({ origin: "agent", thread: THREAD, ...itsOwn })],
+    ["an agent, through another plugin", () => dispatcher.invokeForThread({ origin: "agent", thread: THREAD, ...itsOwn, operation: "example.front/v1/run", input: { steps: [run(TEAM, steps)] } })],
+    ["a shared job", () => dispatcher.invokeJob(itsOwn)],
+  ]) {
+    const { outcome, arrived } = await service.during(act);
+    const outcomes = outcomesOf({ body: outcome.result });
+    assert.deepEqual(outcomes.map(({ error }) => error?.code), ["denied", "denied", undefined], `${who}: ${JSON.stringify(outcome)}`);
+    assert.match(outcomes[0].error.message, /no person began this one/u, who);
+    assert.deepEqual(arrived.map(({ call }) => call), [null], `${who}: only the unsigned call leaves`);
+  }
+  // The trigger asks for two signed connections.
+  const { arrived } = await service.during(() => createThread("thread-created"));
+  assert.deepEqual(arrived, [], "a trigger");
 });
 
 test("the documentation shows a call and a declaration that Kiroshi accepts", () => {

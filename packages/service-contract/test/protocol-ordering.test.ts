@@ -61,7 +61,7 @@ const BASE_PREFIX: readonly Frame[] = [
     plugin: { pluginId: "example.probe", version: "1.0.0" },
     operation: "example.probe/v1/inspect",
     input: {},
-    caller: { kind: "user", userId: "ana" },
+    caller: { owner: "thread", origin: "person", userId: "ana" },
     thread: { environmentId: "env-a", threadId: "thread-1" },
     deadlineAt: "2026-12-16T12:00:30Z",
   }),

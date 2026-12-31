@@ -359,22 +359,33 @@ describe("plugin package schema and rules", () => {
   });
 
   it("validates host operation request inputs and access matching", () => {
-    const readOk = validateHostOperationRequest("state.read", { key: "prefs" });
+    const readOk = validateHostOperationRequest("state.read", { key: "prefs" }, "1.5");
     assert.equal(readOk.ok, true);
     assert.equal(readOk.requiredAccess, "state.read");
 
-    const connOk = validateHostOperationRequest("connection.call", { connection: "issues", action: "list" });
+    const connOk = validateHostOperationRequest("connection.call", { connection: "issues", action: "list" }, "1.5");
     assert.equal(connOk.ok, true);
     assert.equal(connOk.requiredAccess, "connection.call:issues");
     assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call:issues"]), true);
     assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call"]), true);
     assert.equal(hasHostOperationAccess(connOk.requiredAccess, ["connection.call:other"]), false);
 
-    const config = validateHostOperationRequest("config.read", {});
+    const config = validateHostOperationRequest("config.read", {}, "1.5");
     assert.deepEqual(config, { ok: true, operation: "config.read", requiredAccess: "config.read" });
-    for (const input of [{ key: "limit" }, [], null, "all"]) assert.equal(validateHostOperationRequest("config.read", input).ok, false, JSON.stringify(input));
+    for (const input of [{ key: "limit" }, [], null, "all"]) assert.equal(validateHostOperationRequest("config.read", input, "1.5").ok, false, JSON.stringify(input));
 
-    assert.equal(validateHostOperationRequest("state.read", { key: "" }).ok, false);
+    assert.equal(validateHostOperationRequest("state.read", { key: "" }, "1.5").ok, false);
+
+    // From 1.6 each value names its owner, and a value never has a silent one.
+    for (const owner of ["thread", "team", "person"]) {
+      assert.deepEqual(validateHostOperationRequest("state.read", { owner, key: "a" }, "1.6"), { ok: true, operation: "state.read", requiredAccess: "state.read" });
+      assert.equal(validateHostOperationRequest("state.write", { owner, key: "a", value: null }, "1.6").ok, true);
+    }
+    for (const input of [{ key: "a" }, { owner: "user", key: "a" }, { owner: "thread", key: "" }, { owner: "thread", key: "a", threadId: "other" }]) {
+      assert.equal(validateHostOperationRequest("state.read", input, "1.6").ok, false, JSON.stringify(input));
+      assert.equal(validateHostOperationRequest("state.write", { ...input, value: 1 }, "1.6").ok, false, JSON.stringify(input));
+    }
+    assert.equal(validateHostOperationRequest("state.write", { owner: "team", key: "a" }, "1.6").ok, false);
 
     for (const [operation, input, requiredAccess] of [
       ["shared.list", {}, "shared.read"],
@@ -384,7 +395,7 @@ describe("plugin package schema and rules", () => {
       ["shared.write", { key: "a", value: 1, expectedRevision: 3 }, "shared.write"],
       ["shared.delete", { key: "a", expectedRevision: 3 }, "shared.write"],
     ] as const) {
-      assert.deepEqual(validateHostOperationRequest(operation, input), { ok: true, operation, requiredAccess });
+      assert.deepEqual(validateHostOperationRequest(operation, input, "1.5"), { ok: true, operation, requiredAccess });
     }
     for (const [operation, input] of [
       ["shared.list", { prefix: 1 }],
@@ -396,9 +407,22 @@ describe("plugin package schema and rules", () => {
       ["shared.delete", { key: "a" }],
       ["shared.delete", { key: "a", expectedRevision: null }],
     ] as const) {
-      assert.equal(validateHostOperationRequest(operation, input).ok, false, `${operation} ${JSON.stringify(input)}`);
+      assert.equal(validateHostOperationRequest(operation, input, "1.5").ok, false, `${operation} ${JSON.stringify(input)}`);
     }
-    assert.equal(validateHostOperationRequest("unknown.op", {}).ok, false);
+    assert.equal(validateHostOperationRequest("unknown.op", {}, "1.5").ok, false);
+  });
+
+  it("reads the single list of uses with backend contract 1.6 alone", () => {
+    const { access: _access, ...kiroshi } = validPkg().kiroshi as Record<string, unknown> & { readonly backend: object };
+    const listed = (backendContract: string, more: object = {}) => {
+      const manifest = { ...kiroshi, uses: ["state.read", "state.write"], backend: { ...kiroshi.backend, backendContract, operations: [] }, ...more };
+      return validatePluginManifest({ ...validPkg(), kiroshi: manifest });
+    };
+    const valid = listed("1.6");
+    assert.ok(valid.ok);
+    assert.deepEqual(valid.manifest.access, { required: ["state.read", "state.write"], optional: [] });
+    assert.equal(listed("1.5").ok, false);
+    assert.equal(listed("1.6", { access: { required: [] } }).ok, false);
   });
 
   it("validates a plugin's settings schema and the backend contract config.read needs", () => {

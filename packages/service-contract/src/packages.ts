@@ -47,6 +47,7 @@ import type {
 } from "./schema.generated.ts";
 import { earlierConfigurationSchema, pluginConfigurationSchemaProblems } from "./configuration.ts";
 import type { PluginConfigurationSchema } from "./configuration.ts";
+import { isApiValue } from "./validate.ts";
 import { acceptsVersion, BACKEND_CONTRACT_VERSION } from "./versions.ts";
 
 /** npm lifecycle scripts that Kiroshi disables during every fetch, pack and installation. */
@@ -87,7 +88,9 @@ const PLACES_CONTRACT_VERSION: ApiVersion = "1.3";
 const TEAM_CONTRACT_VERSION: ApiVersion = "1.4";
 /** The backend contract version from which a manifest can have a connection's calls signed and limited. */
 const SIGNED_CONTRACT_VERSION: ApiVersion = "1.5";
-/** The members of a connection that arrived with it. */
+/** The backend contract version from which a manifest lists its access as `uses` and a backend says who owns each value it keeps. */
+const OWNED_CONTRACT_VERSION: ApiVersion = "1.6";
+/** The members of a connection that arrived with 1.5. */
 const CALL_RULES = ["signed", "personOnly", "controllerOnly"] as const;
 /** What `connection.call` accepts as the name of a connection. */
 const MAX_CONNECTION_NAME_LENGTH = 64;
@@ -403,7 +406,7 @@ export function validatePluginManifest(
     return { ok: false, issues };
   }
   const k = pkgJson.kiroshi;
-  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "access", "configuration", "places", "connections", "frontend", "backend"]);
+  const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "uses", "access", "configuration", "places", "connections", "frontend", "backend"]);
   for (const key of Object.keys(k)) {
     if (!allowedKiroshiKeys.has(key)) {
       issues.push({ field: `kiroshi.${key}`, message: `Unknown kiroshi manifest field \`${key}\`.` });
@@ -457,6 +460,10 @@ export function validatePluginManifest(
         issues.push({ field: "kiroshi.access", message: `Access entries cannot be both required and optional: ${overlap.join(", ")}.` });
       }
     }
+  }
+  if (k.uses !== undefined) {
+    if (k.access !== undefined) issues.push({ field: "kiroshi.uses", message: "`kiroshi.uses` replaces `kiroshi.access`, so a manifest has one of them." });
+    requiredAccess = parseAccessList(k.uses, "kiroshi.uses", issues);
   }
   const declaredAccess = new Set<AccessName>([...requiredAccess, ...optionalAccess]);
 
@@ -548,6 +555,9 @@ export function validatePluginManifest(
       const backendContract = typeof k.backend.backendContract === "string" && API_VERSION_PATTERN.test(k.backend.backendContract) ? k.backend.backendContract : "";
       if (!backendContract) issues.push({ field: "kiroshi.backend.backendContract", message: "`kiroshi.backend.backendContract` must be `MAJOR.MINOR`." });
 
+      if (k.uses !== undefined && backendContract && !acceptsVersion(backendContract, OWNED_CONTRACT_VERSION)) {
+        issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.uses\` needs \`backendContract\` ${OWNED_CONTRACT_VERSION} or a later minor version.` });
+      }
       if (places !== undefined && backendContract && !acceptsVersion(backendContract, PLACES_CONTRACT_VERSION)) {
         issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.places\` needs \`backendContract\` ${PLACES_CONTRACT_VERSION} or a later minor version.` });
       }
@@ -1243,11 +1253,13 @@ const isStateKey = (value: unknown): value is string => typeof value === "string
 const isRevision = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
 /**
- * Validates the input object of one Kiroshi host operation and returns the required access name.
+ * Validates the input object of one Kiroshi host operation, as the backend contract version that the
+ * plugin declares defines it, and returns the required access name.
  */
 export function validateHostOperationRequest(
   operation: string,
   input: unknown,
+  backendContract: ApiVersion,
 ): { readonly ok: true; readonly operation: HostOperationName; readonly requiredAccess: AccessName } | { readonly ok: false; readonly message: string } {
   if (!HOST_OP_SET.has(operation)) {
     return { ok: false, message: `Unknown host operation \`${operation}\`.` };
@@ -1256,6 +1268,10 @@ export function validateHostOperationRequest(
     return { ok: false, message: `Host operation \`${operation}\` input must be a JSON object.` };
   }
   const op = operation as HostOperationName;
+  if ((op === "state.read" || op === "state.write") && acceptsVersion(backendContract, OWNED_CONTRACT_VERSION)) {
+    if (isApiValue(op === "state.read" ? "StateRead" : "StateWrite", input, "1.6")) return { ok: true, operation: op, requiredAccess: op };
+    return { ok: false, message: `\`${op}\` requires an \`owner\` (\`thread\`, \`team\` or \`person\`), a string \`key\` (1..128 chars)${op === "state.write" ? " and a `value`" : ""}, and nothing else.` };
+  }
   switch (op) {
     case "config.read": {
       if (Object.keys(input).length > 0) return { ok: false, message: "`config.read` takes an empty object." };

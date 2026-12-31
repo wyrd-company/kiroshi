@@ -40,14 +40,11 @@ function createJobTestPlugins(scratch) {
       kiroshi: {
         pluginId: "example.jobs",
         hostApi: "^1.0.0",
-        access: {
-          required: ["state.read", "state.write"],
-          optional: ["connection.call:job-hook"],
-        },
+        uses: ["state.read", "state.write", "connection.call:job-hook"],
         backend: {
           runtime: "javascript",
           module: "backend.mjs",
-          backendContract: "1.0",
+          backendContract: "1.6",
           operations: [
             {
               name: "example.jobs/v1/tick-work",
@@ -55,6 +52,7 @@ function createJobTestPlugins(scratch) {
                 type: "object",
                 properties: {
                   key: { type: "string" },
+                  owner: { enum: ["team", "person"] },
                   tag: { type: "string" },
                   slow: { type: "boolean" },
                 },
@@ -81,7 +79,7 @@ function createJobTestPlugins(scratch) {
               schedule: { intervalMs: 5_000 },
               scope: "shared",
               target: "controller",
-              input: { key: "shared-counter", tag: "shared" },
+              input: { key: "shared-counter", owner: "team", tag: "shared" },
             },
             {
               name: "user-sync",
@@ -97,7 +95,7 @@ function createJobTestPlugins(scratch) {
               schedule: { intervalMs: 5_000 },
               scope: "shared",
               target: "server",
-              input: { key: "agent-server-counter", tag: "server" },
+              input: { key: "agent-server-counter", owner: "team", tag: "server" },
             },
             {
               name: "fleet-assigned",
@@ -117,13 +115,13 @@ let stage = "init";
 let input = {};
 let nextCount = 1;
 export function invoke(msg) {
-  input = msg.input || {};
+  input = { owner: "person", ...msg.input };
   if (input.slow) {
     stage = "slow-hook";
     return [1, { operation: "connection.call", input: { connection: "job-hook", action: "hold", payload: { key: input.key } } }];
   }
   stage = "read";
-  return [1, { operation: "state.read", input: { key: input.key } }];
+  return [1, { operation: "state.read", input: { owner: input.owner, key: input.key } }];
 }
 export function resume(outcome) {
   if (outcome && outcome.error) {
@@ -132,13 +130,13 @@ export function resume(outcome) {
   if (stage === "slow-hook") {
     stage = "write-after-slow";
     nextCount = 99;
-    return [1, { operation: "state.write", input: { key: input.key, value: nextCount } }];
+    return [1, { operation: "state.write", input: { owner: input.owner, key: input.key, value: nextCount } }];
   }
   if (stage === "read") {
     const prev = typeof outcome.result?.value === "number" ? outcome.result.value : 0;
     nextCount = prev + 1;
     stage = "write";
-    return [1, { operation: "state.write", input: { key: input.key, value: nextCount } }];
+    return [1, { operation: "state.write", input: { owner: input.owner, key: input.key, value: nextCount } }];
   }
   return [0, { key: input.key, count: nextCount }];
 }
@@ -356,7 +354,10 @@ test("shared, per-user, and Agent-specific jobs run without duplication across o
 
     // Verify durable state written by both JS and Wasm jobs on Controller store.
     const pluginState = JSON.parse(readFileSync(join(controller.state, "controller", "plugin-state.json"), "utf8"));
-    assert.equal(pluginState.users[anaUserId]["example.jobs"]["shared-counter"], 1);
+    // The team's jobs keep the team's data, whoever enabled them.
+    assert.equal(pluginState.team["example.jobs"]["shared-counter"], 1);
+    assert.equal(pluginState.team["example.jobs"]["agent-server-counter"], 1);
+    assert.equal(pluginState.users[anaUserId]["example.jobs"]["shared-counter"], undefined);
     assert.ok(pluginState.users[anaUserId]["example.jobs"]["fleet-counter"] >= 1);
     assert.equal(pluginState.users[anaUserId]["example.wasmjobs"]["wasm-job-ran"], "ok-wasm");
 
@@ -512,7 +513,7 @@ test("durable job recovery handles pairing removal after due time (denied dispat
     }, { label: "example.jobs active on both agents" });
 
     await setPersonalPluginEnabled(controller, anaSession, { "example.jobs": true });
-    assert.equal((await controller.api("plugins/example.jobs/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "state.write"] } })).status, 200);
+    assert.equal((await controller.api("plugins/example.jobs/grants", { method: "POST", session: anaSession, body: { access: ["state.read", "state.write", "connection.call:job-hook"] } })).status, 200);
 
     // Schedule `assigned-agents` job with first due time T1 = nowMs + 5_000, T2 = nowMs + 10_000, T3 = nowMs + 15_000.
     const t1 = nowMs + 5_000;

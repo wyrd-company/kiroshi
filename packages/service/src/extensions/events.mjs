@@ -396,7 +396,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (threadEvent.environmentId === pairing.environmentId) {
         for (const listener of [...threadEventListeners]) {
           try {
-            listener({ userId: pairing.userId, environmentId: pairing.environmentId, pairingId, event: threadEvent });
+            listener({ environmentId: pairing.environmentId, pairingId, event: threadEvent });
           } catch {}
         }
       }

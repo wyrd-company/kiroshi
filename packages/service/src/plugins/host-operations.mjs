@@ -1,7 +1,9 @@
 // Controller host-operation handlers for Kiroshi plugins:
-// - `config.read`: the caller's resolved settings for the calling plugin alone, always read on the
-//   Controller from the invocation's own user, plugin and base revision.
-// - `state.read` / `state.write`: durable per-(userId, pluginId) state kept on the Controller.
+// - `config.read`: the person's resolved settings for the calling plugin alone, or the team's when no
+//   person began the call, always read on the Controller from the invocation's own user, plugin and
+//   base revision.
+// - `state.read` / `state.write`: durable state of a plugin for a thread, the team or a person, kept on
+//   the Controller. The plugin names the owner, and the Controller finds which thread or person that is.
 // - `shared.list` / `shared.read` / `shared.write` / `shared.delete`: data every user of the calling
 //   plugin shares, kept on the Controller. The caller's name is recorded here, never by the plugin.
 // - `thread.read` / `thread.command`: verified thread-context enforcement and execution via the
@@ -11,18 +13,15 @@
 //   statements of who began it, and caller-safe error sanitization.
 // - `plugin.invoke`: delegated nested calls preserving original caller, thread context, grants,
 //   shared remaining deadline, and nesting depth limits with zero privilege escalation.
-import { join } from "node:path";
+import { acceptsVersion, configReadResult } from "@wyrd-company/kiroshi-service-contract";
 
-import { configReadResult } from "@wyrd-company/kiroshi-service-contract";
-
-import { readRecord, writeRecord } from "../extensions/store.mjs";
 import { createSafeFetch } from "../extensions/transport.mjs";
 import { interruptedError } from "../runtime/errors.mjs";
 import { signedRequest } from "../signed-calls.mjs";
 import { connectionFailure } from "./connections.mjs";
 import { createSharedStore } from "./shared-store.mjs";
+import { createStateStore } from "./state-store.mjs";
 
-export const PLUGIN_STATE_FILE = "plugin-state.json";
 const MAX_STATE_VALUE_BYTES = 64 * 1024;
 const MAX_NESTING_DEPTH = 8;
 
@@ -41,15 +40,8 @@ export function createHostOperations({
   maxNestingDepth = MAX_NESTING_DEPTH,
   log = () => {},
 }) {
-  const stateFile = join(dir, PLUGIN_STATE_FILE);
-
   const sharedStore = createSharedStore({ dir, clock });
-  const stateStore = readRecord(stateFile, { users: {} });
-  if (!stateStore.users || typeof stateStore.users !== "object" || Array.isArray(stateStore.users)) {
-    stateStore.users = {};
-  }
-
-  const saveState = () => writeRecord(stateFile, stateStore);
+  const stateStore = createStateStore({ dir });
   const safeFetch = pairingPolicy ? createSafeFetch(pairingPolicy.forConnections, { defaultTimeoutMs: 10_000 }) : null;
 
   const sanitizeError = (code, message, extra = {}) => ({
@@ -60,11 +52,24 @@ export function createHostOperations({
     },
   });
 
-  /** A shared entry as a plugin sees it: who changed it by name only, never by account or email. */
+  /**
+   * Whose state a request is about, as the state store's `scope`, or why it cannot be answered. Before
+   * backend contract 1.6 a request is about the person, whatever else it says.
+   */
+  function stateScope(input, { userId, thread, backendContract = "1.0" }) {
+    const owner = acceptsVersion(backendContract, "1.6") ? input.owner : "person";
+    if (owner === "team") return { scope: { team: true } };
+    if (owner === "thread") {
+      return thread ? { scope: { thread } } : { outcome: sanitizeError("denied", "This call belongs to no thread, so it has no data of one.", { reason: "thread_context_required" }) };
+    }
+    return userId === undefined ? { outcome: sanitizeError("denied", "No person began this call, so it has no data of one.", { reason: "grant_missing" }) } : { scope: { userId } };
+  }
+
+  /** A shared entry as a plugin sees it: who changed it by name only, never by account or email. Nobody did when a thread or the team changed it. */
   const sharedEntry = (entry) => {
     if (entry === null) return null;
     const { userId, ...rest } = entry;
-    return { ...rest, updatedBy: { name: sharedUserName(userId) } };
+    return { ...rest, updatedBy: { name: userId === undefined ? null : sharedUserName(userId) } };
   };
 
   /**
@@ -173,8 +178,9 @@ export function createHostOperations({
             outcome: sanitizeError("invalid_input", "The thread context does not match the target Agent's server.", { reason: "target_conflict" }),
           };
         }
-        const pairing = pairings.findForUser?.({ userId }, ctx.thread.environmentId);
-        if (!pairing || (pairing.holder ?? "controller") !== target.agentId) {
+        // Without a person the Agent uses its own connection to its server, and never a person's pairing.
+        const pairing = userId === undefined ? undefined : pairings.findForUser?.({ userId }, ctx.thread.environmentId);
+        if (userId !== undefined && (!pairing || (pairing.holder ?? "controller") !== target.agentId)) {
           return {
             perform: false,
             outcome: sanitizeError("denied", "You do not hold an active pairing with this server through its Agent.", { reason: "no_pairing" }),
@@ -185,7 +191,7 @@ export function createHostOperations({
           authorization: {
             kind: "thread",
             operation,
-            pairingId: pairing.pairingId,
+            ...(pairing && { pairingId: pairing.pairingId }),
             environmentId: ctx.thread.environmentId,
             threadId: ctx.thread.threadId,
             ...(operation === "thread.command" ? { command: input.command, ...(input.args !== undefined ? { args: input.args } : {}) } : {}),
@@ -211,20 +217,20 @@ export function createHostOperations({
      */
     createHandlers({ invokeNested, depth = 0, callerContext = null } = {}) {
       return {
-        // `userId`, `pluginId` and the base revision come from the authorized invocation, never the worker.
+        // `userId`, absent without a person, `pluginId` and the base revision come from the authorized invocation, never the worker.
         async "config.read"({ userId, pluginId }) {
           if (typeof readSettings !== "function") return sanitizeError("backend_failed", "Plugin configuration is not available.");
           return { result: configReadResult(readSettings({ userId, pluginId, baseRevision: callerContext?.baseRevision }), callerContext?.backendContract) };
         },
 
-        async "state.read"({ userId, pluginId, input }) {
-          const userBucket = stateStore.users[userId];
-          const pluginBucket = userBucket?.[pluginId];
-          const exists = Boolean(pluginBucket && Object.hasOwn(pluginBucket, input.key));
-          return { result: { key: input.key, exists, value: exists ? pluginBucket[input.key] : null } };
+        async "state.read"({ userId, pluginId, thread, input }) {
+          const { scope, outcome } = stateScope(input, { userId, thread, backendContract: callerContext?.backendContract });
+          return outcome ?? { result: { key: input.key, ...stateStore.read(scope, pluginId, input.key) } };
         },
 
-        async "state.write"({ userId, pluginId, input }) {
+        async "state.write"({ userId, pluginId, thread, input }) {
+          const { scope, outcome } = stateScope(input, { userId, thread, backendContract: callerContext?.backendContract });
+          if (outcome) return outcome;
           let serialized;
           try {
             serialized = JSON.stringify(input.value);
@@ -234,12 +240,7 @@ export function createHostOperations({
           if (typeof serialized !== "string" || Buffer.byteLength(serialized, "utf8") > MAX_STATE_VALUE_BYTES) {
             return sanitizeError("invalid_input", "State value exceeds the maximum allowed size.", { reason: "malformed_request" });
           }
-          const userBucket = stateStore.users[userId] ?? {};
-          const pluginBucket = userBucket[pluginId] ?? {};
-          pluginBucket[input.key] = JSON.parse(serialized);
-          userBucket[pluginId] = pluginBucket;
-          stateStore.users[userId] = userBucket;
-          saveState();
+          stateStore.write(scope, pluginId, input.key, JSON.parse(serialized));
           return { result: { key: input.key, written: true } };
         },
 
@@ -270,7 +271,7 @@ export function createHostOperations({
           const ctx = validateThreadHostContext(thread, input);
           if (!ctx.ok) return ctx.outcome;
           try {
-            const data = await pairings.performThreadOp({ userId }, ctx.thread.environmentId, {
+            const data = await pairings.performThreadOp(userId === undefined ? null : { userId }, ctx.thread.environmentId, {
               operation: "thread.read",
               threadId: ctx.thread.threadId,
               signal,
@@ -288,7 +289,7 @@ export function createHostOperations({
           const ctx = validateThreadHostContext(thread, input);
           if (!ctx.ok) return ctx.outcome;
           try {
-            const data = await pairings.performThreadOp({ userId }, ctx.thread.environmentId, {
+            const data = await pairings.performThreadOp(userId === undefined ? null : { userId }, ctx.thread.environmentId, {
               operation: "thread.command",
               threadId: ctx.thread.threadId,
               command: input.command,

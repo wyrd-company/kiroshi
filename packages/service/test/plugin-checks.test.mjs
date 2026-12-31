@@ -138,7 +138,7 @@ test("nobody but the Controller can start a check", async (t) => {
     assert.equal(byPlugin.body.result?.error?.code, "unknown_operation", "another plugin");
     assert.equal((await call({ operation: `${caller}/v1/call`, input: { operation: `${PLUGIN}/v1/where` } })).body.result.result.state, "answered", "which calls another operation");
     assert.equal((await dispatcher.invokeJob({ userId, operation, target, input: {} })).error?.code, "unknown_operation", "a job");
-    assert.equal((await dispatcher.invokeTrigger({ userId, operation, target, input: {} })).error?.code, "unknown_operation", "a trigger");
+    assert.equal((await dispatcher.invokeForThread({ origin: "trigger", thread: { environmentId: "env-a", threadId: "thread-1" }, operation, target, input: {} })).error?.code, "unknown_operation", "a trigger");
     const thread = await controller.api("thread-sessions", { method: "POST", session: owner, body: { environmentId: "env-a", threadId: "thread-1", tools: [{ pluginId: PLUGIN, tool: "left" }] } });
     assert.equal((await call({ operation }, thread.body.token)).body.error?.code, "unknown_operation", "a tool");
   }

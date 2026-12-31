@@ -45,7 +45,7 @@ import type {
   ApiError,
   AvailabilitySubscription,
   BackendOutcome,
-  CallerModel,
+  PersonCallerModel,
   CallLedger,
   ClientMessage,
   ConfigurationEvent,
@@ -123,7 +123,7 @@ export interface FakeOptions {
 }
 
 /** Sessions the fake accepts: Ana is a service owner, Ben a user, and one thread session of Ana's approved for `inspect` on thread-1. */
-export const SESSIONS: Readonly<Record<string, CallerModel>> = {
+export const SESSIONS: Readonly<Record<string, PersonCallerModel>> = {
   "session-ana": ana,
   "session-ben": ben,
   "session-thread": threadSession,
@@ -141,7 +141,7 @@ export const START: ControllerModel = {
   ],
 };
 
-function agentRecords(state: ControllerModel, caller: CallerModel): readonly AgentRecord[] {
+function agentRecords(state: ControllerModel, caller: PersonCallerModel): readonly AgentRecord[] {
   return visibleAgents(state, caller).map((agent) => {
     const ready = agent.connected && agent.reconciled && agent.serverState === "confirmed";
     return {
@@ -252,7 +252,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
   }
 
   /** Answers a read the caller may make, with the caller's own view of it. */
-  function read(response: ServerResponse, caller: CallerModel, resource: ReadResource, definition: string, view: () => unknown): void {
+  function read(response: ServerResponse, caller: PersonCallerModel, resource: ReadResource, definition: string, view: () => unknown): void {
     const decision = authorizeRead(fake.state, caller, resource);
     if (decision.outcome === "error") return fail(response, decision.error);
     const value = view();
@@ -260,7 +260,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
     reply(response, 200, value);
   }
 
-  async function call(request: IncomingMessage, response: ServerResponse, caller: CallerModel, declared: string): Promise<void> {
+  async function call(request: IncomingMessage, response: ServerResponse, caller: PersonCallerModel, declared: string): Promise<void> {
     const decoded = await body(request);
     if (options.admitDelayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.admitDelayMs));
     // The version was checked before the body was read. The whole decoded body is checked before
@@ -370,7 +370,7 @@ export async function startFakeController(options: FakeOptions = {}): Promise<Fa
   const events = new WebSocketServer({ server, path: "/events" });
   events.on("connection", (socket) => {
     sockets.add(socket);
-    let caller: CallerModel | undefined;
+    let caller: PersonCallerModel | undefined;
     socket.on("close", () => sockets.delete(socket));
     socket.on("message", (data) => {
       const message = JSON.parse(String(data)) as ClientMessage;
