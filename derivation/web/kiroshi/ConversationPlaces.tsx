@@ -5,9 +5,8 @@ import { ComposerSurface } from "../../components/chat/ComposerSurface";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
-import { createComposerButtonScope, createMessageActionScope, type ExtensionPointId, type MessageActionScope, type ThreadScope } from "../frontend-extensions/index.ts";
-import { useKiroshiActivationState } from "./activation-react.ts";
-import { useKiroshiRegistry } from "./registry.ts";
+import { createComposerButtonScope, createMessageActionScope, type MessageActionScope, type ThreadScope } from "../frontend-extensions/index.ts";
+import { useVisibleContributions } from "./activation-react.ts";
 import { ContributionView } from "./ThreadContributions.tsx";
 
 export const Conversation = createContext<ThreadScope | null>(null);
@@ -26,12 +25,6 @@ export function ConversationScope({ environmentId, threadId, projectId, isServer
     isServerThread,
   }), [environmentId, threadId, projectId, isServerThread]);
   return <Conversation value={scope}><ComposerHandleContext value={composerRef}>{children}</ComposerHandleContext></Conversation>;
-}
-
-export function usePlaces<P extends ExtensionPointId>(point: P) {
-  const all = useKiroshiRegistry().contributions(point);
-  const { hiddenContributions } = useKiroshiActivationState();
-  return useMemo(() => all.filter((item) => !item.startsHidden && !hiddenContributions.includes(item.qualifiedId)), [all, hiddenContributions]);
 }
 
 // A mount can start empty and change its mind, including inside a shadow root.
@@ -78,7 +71,7 @@ function Place({ children, bottom = false, strip = false, block = false }: { chi
 
 export function MessageActions({ role, messageId, text, standalone }: MessageActionScope["message"] & { standalone?: boolean }) {
   const chat = use(Conversation);
-  const actions = usePlaces("message-action");
+  const actions = useVisibleContributions("message-action");
   const scope = useMemo(() => chat && createMessageActionScope({ thread: chat.thread, message: { role, messageId, text } }), [chat, role, messageId, text]);
   if (!scope || !actions.length) return null;
   const items = actions.map((action) => (
@@ -93,7 +86,7 @@ export function MessageActions({ role, messageId, text, standalone }: MessageAct
 
 export function HeaderActions() {
   const scope = use(Conversation);
-  const actions = usePlaces("thread-header");
+  const actions = useVisibleContributions("thread-header");
   const row = useRef<HTMLDivElement>(null);
   const mounted = Boolean(scope && actions.length);
   useLayoutEffect(() => {
@@ -121,7 +114,7 @@ export function HeaderActions() {
 
 export function AboveComposer() {
   const scope = use(Conversation);
-  const views = usePlaces("composer-above");
+  const views = useVisibleContributions("composer-above");
   if (!scope || !views.length) return null;
   return (
     <div className="pointer-events-auto relative mx-auto max-w-(--chat-content-max-width) text-sm">
@@ -136,7 +129,7 @@ export function AboveComposer() {
 
 export function BelowSide({ side }: { side: "left" | "right" }) {
   const scope = use(Conversation);
-  const views = usePlaces("composer-below").filter((view) => view.side === side);
+  const views = useVisibleContributions("composer-below").filter((view) => view.side === side);
   if (!scope || !views.length) return null;
   return (
     <div className={cn("flex max-w-full flex-wrap items-center gap-1 not-has-[[data-kiroshi-filled]]:absolute", side === "right" ? "ms-auto" : "me-auto")}>
@@ -151,7 +144,7 @@ export function BelowSide({ side }: { side: "left" | "right" }) {
 
 /** A conversation can have no stock context strip, even on a server thread. */
 export function BelowComposer() {
-  if (!usePlaces("composer-below").length) return null;
+  if (!useVisibleContributions("composer-below").length) return null;
   return (
     <ComposerSurface.ContextStrip className="pointer-events-auto mx-auto max-w-(--chat-content-max-width) flex-wrap gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground not-has-[[data-kiroshi-filled]]:absolute not-has-[[data-kiroshi-filled]]:invisible">
       <BelowSide side="left" />

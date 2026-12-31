@@ -4,11 +4,10 @@ import { useLayoutEffect, useState } from "react";
 import { MenuSeparator } from "../../components/ui/menu";
 import { readThreadShells } from "../../state/entities";
 import { createComposerButtonScope, createThreadRef, type ContributionHost, type MenuAction, type MenuItem as Entry, type MenuPoint, type RegisteredMenu, type ScopeByPoint } from "../frontend-extensions/index.ts";
-import { useContributionHostFactory } from "./activation-react.ts";
+import { useContributionHostFactory, useVisibleContributions } from "./activation-react.ts";
 import { MenuEntries } from "./view-parts.tsx";
 import { getKiroshiRegistry } from "./registry-store.ts";
 import { getKiroshiActivation } from "./activation.ts";
-import { usePlaces } from "./ConversationPlaces.tsx";
 import { viewNavigation } from "./ThreadContributions.tsx";
 
 // Capture both the subject and the actions at opening. Closing abandons unchosen entries.
@@ -65,7 +64,7 @@ function useMenuHost() {
 }
 
 export function useThreadMenu() {
-  const menus = usePlaces("thread-menu");
+  const menus = useVisibleContributions("thread-menu");
   const host = useMenuHost();
   return async <T extends string,>(
     menu: LocalApi["contextMenu"],
@@ -109,7 +108,7 @@ export function useThreadMenu() {
 }
 
 export function GroupMenuItems({ groupId, close }: { groupId: string; close: () => void }) {
-  const menus = usePlaces("group-menu");
+  const menus = useVisibleContributions("group-menu");
   const host = useMenuHost();
   const [entries, setEntries] = useState<Entry[]>([]);
   useLayoutEffect(() => {

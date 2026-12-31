@@ -100,6 +100,9 @@ it("puts only applicable actions beside the stock buttons and removes empty moun
   await expect.element(button("Save answer")).toBeVisible();
   setKiroshiDefinitions([{ source: "hidden", definition: { ...plugin, contributions: plugin.contributions.map((item) => ({ ...item, startsHidden: true })) } }]);
   await expect.element(button("Bookmarks")).not.toBeInTheDocument();
+  // A choice in Settings still wins when the plugin changes its default.
+  await expect.element(button("Save question")).toBeVisible();
+  activation.resetContributionVisibility(["example.links/save"]);
   await expect.element(button("Save question")).not.toBeInTheDocument();
   setKiroshiDefinitions([{ source: "empty", definition: { ...plugin, contributions: plugin.contributions.map((item) => ({ ...item, mount() {} })) } }]);
   await vi.waitFor(() => expect(document.querySelector("[data-kiroshi-filled]")).toBeNull());

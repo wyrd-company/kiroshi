@@ -8,7 +8,8 @@ import type { RegisteredContribution, ThreadScope } from "../frontend-extensions
 import { insertComposerText, readComposerText, withTrailingBoundary } from "./composer.ts";
 import { requestPopupFocus } from "./ComposerButtons.tsx";
 import { iconMask } from "./composer-buttons.ts";
-import { Conversation, usePlaces } from "./ConversationPlaces.tsx";
+import { useVisibleContributions } from "./activation-react.ts";
+import { Conversation } from "./ConversationPlaces.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
 
 interface Comment {
@@ -18,7 +19,7 @@ interface Comment {
 
 export function CiteButtons(props: Comment) {
   const scope = use(Conversation);
-  const buttons = usePlaces("cite-button");
+  const buttons = useVisibleContributions("cite-button");
   if (!scope || !buttons.length) return null;
   return (
     <div className="me-auto flex max-w-full flex-wrap items-center gap-2">
