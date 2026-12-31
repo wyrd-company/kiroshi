@@ -90,7 +90,10 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     const { blocked, offer } = staged;
     const name = nameOf(plugin);
     const remains = plugin.assignedTargets.length + offer.adds.length > blocked.length;
-    const narrowed = placesOf(pluginId) === "everywhere" && offer.places !== "everywhere";
+    const current = placesOf(pluginId);
+    const narrowed = current === "everywhere" && offer.places !== "everywhere";
+    const dropped = !Array.isArray(current) || !Array.isArray(offer.places) ? [] :
+      current.filter(({ kind, tag }) => kind === "tag" && !offer.places.some((place) => place.tag === tag)).map(({ tag }) => `“${tag}”`);
     const names = listed(blocked.map(({ target }) => placeName(target)));
     const why = ({ target, reason, requirement }) => (reason === "not_meant" ? whyNot({ target, state: reason }) : lacks(requirement));
     const fixes = blocked.flatMap(({ target, requirement }) => {
@@ -103,6 +106,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       : [`Stop using ${name} on ${names}. ${remains ? "It keeps working everywhere else." : "It then runs nowhere until you choose another place."}${narrowed ? " It does not start by itself on servers you add later: you choose them on its page." : ""}`];
     return box("warning", `${version} cannot run on ${names}`, [
       ...(blocked.length > 1 ? blocked.map((place) => h("p", {}, `${placeName(place.target)}: ${why(place)}.`)) : [h("p", {}, `${why(blocked[0])}.`)]),
+      !policies.length && dropped.length > 0 && h("p", {}, `Updating removes ${listed(dropped)} from the places you chose. Servers that can still run the plugin keep it, but new members of those groups won’t get it automatically.`),
       h("p", {}, "Nothing changes until you choose:"),
       h("ul", {}, [...fixes, leave].map((line) => h("li", {}, line))),
     ]);

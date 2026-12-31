@@ -314,7 +314,7 @@ For the Controller itself, send `{ "kind": "controller" }` as the target. Kirosh
 
 ## 2. Bind plugins to targets with policies
 
-On the plugin’s **Overview**, choose **Change where it runs**. Use **Everywhere it can run** to include future servers. Under **Only where I choose**, select individual places or whole [groups of servers](manage-agents.md#3-tag-replace-or-revoke-an-agent). A server in two selected groups runs the plugin once. Selecting it individually keeps the plugin there even if it leaves both groups.
+On the plugin’s **Overview**, choose **Change where it runs**. Use **Everywhere it can run** to include future servers. Under **Only where I choose**, select individual places or whole [groups of servers](manage-agents.md#3-tag-replace-or-revoke-an-agent). A server in two selected groups runs the plugin once. Selecting it individually keeps the plugin there even if it leaves both groups. If an update cannot run on every server in a group, the review names the group it will drop. The servers that can run it keep the plugin. Other groups still follow their membership.
 
 ![Issue Links runs on the Controller, the engineering group and build box](assets/controller-places.png)
 

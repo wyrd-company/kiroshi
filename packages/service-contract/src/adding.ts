@@ -105,10 +105,19 @@ export function updateOffer(state: ControllerModel, pluginId: PluginId, release:
   const policy = state.policies.find(({ managedFor }) => managedFor === pluginId)?.name;
   const managed = state.bindings.filter((binding) => binding.policy === policy);
   const everywhere = managed.some(({ selector }) => selector.kind === "everywhere");
-  const remaining = (): Places =>
-    targetsOf(state)
-      .filter(({ target, agent }) => !left.has(targetKey(target)) && managed.some(({ id }) => assignedPlugins(state, agent).get(pluginId)?.includes(id)))
-      .map(({ agent }) => (agent === undefined ? { kind: "controller" } : { kind: "agent", agentId: agent.agentId }));
+  const remaining = (): Places => {
+    // A group still follows changes in membership unless one of its servers has to leave.
+    // Keep explicit places even when they are also in a group.
+    const groups = managed.flatMap(({ selector }) => selector.kind === "tag" && release.places.includes("server") &&
+      !state.agents.some((agent) => left.has(agent.agentId) && agent.tags.includes(selector.tag)) ? [selector] : []);
+    const individual = targetsOf(state).filter(({ target, agent }) => {
+      if (left.has(targetKey(target))) return false;
+      const assigned = assignedPlugins(state, agent).get(pluginId);
+      const covered = agent && groups.some(({ tag }) => agent.tags.includes(tag));
+      return managed.some(({ id, selector }) => assigned?.includes(id) && (selector.kind !== "tag" || !covered));
+    });
+    return [...groups, ...individual.map(({ agent }) => agent === undefined ? { kind: "controller" } as const : { kind: "agent", agentId: agent.agentId } as const)];
+  };
   const places = blocked.length === 0 ? undefined : everywhere && blocked.every(({ reason }) => reason === "not_meant") ? "everywhere" : remaining();
   const base = placedAt(state, pluginId, release, places);
   if ("outcome" in base) throw new Error(`the places that remain for ${pluginId} name an unknown Agent`);

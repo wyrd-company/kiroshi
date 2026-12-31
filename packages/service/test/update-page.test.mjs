@@ -124,6 +124,27 @@ test("a server that cannot run the new version is named with what to do, and the
   await window.says("It then runs nowhere until you choose another place.");
 });
 
+test("an update keeps groups that still work and names a group that has to split", async (t) => {
+  const platforms = reportPlatforms(t);
+  const setup = await withPlugin(t, { manifest: { configuration } }, async (here, controller, owner) => {
+    const { agentId } = await here.agent(controller, owner, "a");
+    await applyOwnerChange(controller, owner, { kind: "agent.tags", agentId, tags: ["all", "studio"] });
+    platforms.report(platforms.other);
+    const other = await here.agent(controller, owner, "b");
+    await applyOwnerChange(controller, owner, { kind: "agent.tags", agentId: other.agentId, tags: ["all"] });
+  });
+  const { here, controller, owner } = setup;
+  const studio = { kind: "tag", tag: "studio" };
+  await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [studio, { kind: "tag", tag: "all" }] });
+  const window = await openWindow(t, controller, owner);
+  await released(setup, window, writePlugin(here.scratch, "1.1.0", { os: [platforms.here], manifest: { configuration } }));
+  await window.go(UPDATE);
+  await window.says("Updating removes “all” from the places you chose.");
+  window.press("Stop on server-b and update");
+  await window.says("Where it runs", "Every server in “studio”");
+  assert.deepEqual(lastUpdate(window).places, [studio]);
+});
+
 test("a plugin that runs everywhere goes on doing so when the new version is only meant for fewer kinds of place", async (t) => {
   const platforms = reportPlatforms(t);
   platforms.report(platforms.other);
