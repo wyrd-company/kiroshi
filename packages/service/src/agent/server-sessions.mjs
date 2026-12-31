@@ -17,6 +17,8 @@ import { classify, CLIENT_LABEL, createLibraryConnector, serverRefusal } from ".
 import { deleteRecord } from "../extensions/store.mjs";
 
 const DEFAULT_PROBE_MS = 5_000;
+// The first live snapshot also waits for archived threads, which can number in the thousands.
+const FIRST_SNAPSHOT_MS = 30_000;
 const DEFAULT_RETRY_BASE_MS = 250;
 const DEFAULT_RETRY_MAX_MS = 5_000;
 
@@ -180,7 +182,7 @@ export function createAgentServerSessions({
         connection = await openSession("threads", signal);
         const environmentId = await connection.environmentId(AbortSignal.any([watching, AbortSignal.timeout(probeMs)]));
         watching.throwIfAborted();
-        timer = setTimeout(() => stop.abort(), probeMs).unref();
+        timer = setTimeout(() => stop.abort(), FIRST_SNAPSHOT_MS).unref();
         for await (const item of connection.watchThreads(watching)) {
           if (watching.aborted) break;
           if (item.ready && !entry) {

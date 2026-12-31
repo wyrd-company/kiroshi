@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { threadEvents } from "../src/extensions/pairings.mjs";
 import { createAgentServerSessions } from "../src/agent/server-sessions.mjs";
 import { waitFor } from "./support/policy-helpers.mjs";
 
@@ -146,4 +148,43 @@ test("when the server is down, retries back off without issuing thread or settin
   await waitFor(() => retries.length >= 4);
   assert.deepEqual(retries.slice(0, 4), [10, 20, 40, 80]);
   assert.equal(issues, 0);
+});
+
+test("the first archived and active snapshots can take longer than an identity probe", async (t) => {
+  let issued = 0;
+  const events = [];
+  const threads = (prefix) => Array.from({ length: 10_000 }, (_, i) => ({ id: prefix + i, createdAt: "2026-01-01T00:00:00Z" }));
+  const sessions = createAgentServerSessions({
+    store: { readPairings: () => ({}) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
+    probeMs: 50,
+    onThreadEvent: (_, event) => events.push(event.threadId),
+    connector: {
+      async localSession() {
+        issued += 1;
+        return {
+          environmentId: async () => "dev",
+          expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          watchThreads(signal) {
+            return threadEvents(async function* () {
+              yield { kind: "snapshot", snapshot: { snapshotSequence: 1, threads: threads("active-") } };
+              yield { kind: "thread.created", threadId: "new" };
+              if (!signal.aborted) await once(signal, "abort");
+            }, {
+              async loadArchivedSnapshot() {
+                await delay(100, undefined, { signal });
+                return { snapshotSequence: 1, threads: threads("archived-") };
+              },
+            });
+          },
+          async close() {},
+        };
+      },
+    },
+  });
+  t.after(() => sessions.close());
+  await sessions.startAll();
+  await waitFor(() => events.length || issued > 1);
+  assert.equal(issued, 1);
+  assert.equal(sessions.observation().ownSession, true);
+  assert.deepEqual(events, ["new"]);
 });
