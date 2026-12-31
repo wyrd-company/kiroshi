@@ -50,20 +50,25 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
   const [busy, run] = useBusy();
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string>();
+  // A suggestion that the person cleared stays away after a save, which has nothing to keep of it.
+  const [cleared, setCleared] = useState<readonly string[]>([]);
   const declared = configuration.schemas[pluginId]?.settings ?? {};
   const locked = lockedSettingKeys(configuration, pluginId);
   const fields = Object.keys(declared).filter((key) => !locked.includes(key));
-  const suggestions = accountSuggestions(settings, pluginId, fields, user);
+  const suggestible = fields.filter((key) => !cleared.includes(key));
+  const suggestions = accountSuggestions(settings, pluginId, suggestible, user);
   const repairs = repairsOf(settings, pluginId, fields);
   const draft = settings.drafts[pluginId];
   const answer = draft?.setup ?? plugin.setup;
-  const unavailable = answer?.unavailable;
+  // What the plugin said of the saved settings as a whole does not come back over a correction.
+  const correcting = draft !== undefined && !draft.setup;
+  const unavailable = !correcting && answer?.unavailable;
   const changed = [...Object.keys(suggestions), ...Object.keys(draft?.edit.settings ?? {}), ...(draft?.edit.resets ?? [])];
   // A saved refusal can explain a value already there, but empty inputs wait for Continue.
   const saved = savedSettings(configuration, pluginId).settings;
   const empty = attempt || draft?.setup ? [] : fields.filter((key) => !hasValue(saved[key]));
   const problems = problemsFor(answer, draft?.setup ? [] : [...changed, ...empty]);
-  const general = fields.length && empty.length === fields.length ? undefined : problems.message;
+  const general = correcting || (fields.length && empty.length === fields.length) ? undefined : problems.message;
   const other = Object.entries(problems.fields).filter(([key]) => !fields.includes(key)).map(([key, message]) => {
     const title = declared[key]?.title ?? key;
     return locked.includes(key) ? `Your team sets ${title}. Ask a service owner to correct it. ${message}` : `${title}: ${message}`;
@@ -87,7 +92,8 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
     const same = controls.session();
     setError(undefined);
     const now = controls.getState();
-    const additions = accountSuggestions(now, pluginId, fields, user);
+    const additions = accountSuggestions(now, pluginId, suggestible, user);
+    const resets = now.drafts[pluginId]?.edit.resets ?? [];
     if (now.drafts[pluginId] || (!unavailable && Object.keys(additions).length) || repairs.some(({ pluginId: id }) => now.drafts[id])) {
       if (!(await controls.save(pluginId, additions))) {
         if (!same()) return;
@@ -95,6 +101,7 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
         setAttempt((n) => n + 1);
         return;
       }
+      setCleared((keys) => [...keys, ...resets]);
     } else {
       // Saving unchanged settings does not ask the plugin again.
       const reason = await controls.retrySetup(pluginId);

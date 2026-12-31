@@ -197,3 +197,42 @@ it("names the setting and the service owner when a locked value is refused", asy
   await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
   expect(page.getByRole("alert").element().textContent).toBe("Your team sets Signing server. Ask a service owner to correct it. Choose a server in your region.");
 });
+
+it.each([
+  ["a message about the whole plugin", { ready: false, problem: "Enter a key." }, "Enter a key."],
+  ["a plugin that did not answer", { ready: false, unavailable: true }, "The plugin did not answer. Try again."],
+])("does not bring back %s while a refused value is corrected", async (_name, setup, older) => {
+  await using _screen = await openWindow((world) => {
+    world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Lee", defaultEmail: "ana@example.com" } } } }];
+    world.setup[ID] = setup;
+    world.refusal = { ready: false, problem: { sshPublicKey: "That key was refused." } };
+  });
+  await expect.element(page.getByText(older)).toBeVisible();
+  await key().fill(KEY);
+  await page.getByRole("button", { name: /^(Continue|Try again)$/u }).click();
+  await expect.element(key()).toHaveAccessibleDescription("That key was refused.");
+  await key().fill(`${KEY}-new`);
+  await userEvent.tab();
+  await vi.waitFor(() => expect(page.getByText("That key was refused.").elements()).toHaveLength(0));
+  expect(page.getByText(older).elements()).toHaveLength(0);
+});
+
+it("keeps a cleared suggestion empty and says what the plugin needs", async () => {
+  await using _screen = await openWindow((world) => {
+    world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Lee", sshPublicKey: KEY } } } }];
+  });
+  const email = page.getByRole("textbox", { name: "Default email" });
+  await expect.element(email).toHaveValue("ana@example.com");
+  await email.clear();
+  for (let time = 0; time < 2; time++) {
+    await finish().click();
+    await expect.element(email).toHaveFocus();
+    await expect.element(email).toHaveAccessibleDescription("Fill this in.");
+    await expect.element(email).toHaveValue("");
+  }
+  expect(controller.settingsOf(ID)).toEqual({ name: "Ana Lee", sshPublicKey: KEY });
+  await email.fill("ana@work.example");
+  await finish().click();
+  await done();
+  expect(controller.settingsOf(ID)).toMatchObject({ defaultEmail: "ana@work.example" });
+});
