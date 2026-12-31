@@ -242,6 +242,10 @@ async function main(world, ana, ben) {
   await ana.shoot("servers");
   for (const size of ["computer", "phone"]) {
     await ana.look("light", size);
+    record(`the waiting server title is above its text on a ${size}`, await ana.evaluate(`(() => {
+      const box = document.querySelector(".box-warning .box-words");
+      return box.querySelector("strong").getBoundingClientRect().bottom <= box.querySelector("p").getBoundingClientRect().top;
+    })()`));
     await ana.press("button", "Approve build box", "What will run here");
     const found = await ana.evaluate(`(() => {
       const dialog = document.querySelector("dialog");

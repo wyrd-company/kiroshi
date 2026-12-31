@@ -158,7 +158,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     const pendingBoxes = pending.map((agent) => {
       const replaces = approved.find(({ server }) => server.environmentId === agent.server.environmentId);
       return box("warning", "A server asks to join", [
-        agent.name, ". Compare this fingerprint with the one it shows: ", h("code", {}, agent.fingerprint),
+        h("p", {}, agent.name, ". Compare this fingerprint with the one it shows: ", h("code", {}, agent.fingerprint)),
         replaces && h("span", { class: "replacement-warning" }, replacementWarning(replaces.name)),
       ], h("div", { class: "actions" },
       h("button", { type: "button", class: "btn btn-primary", id: `approve-${agent.agentId}`,
