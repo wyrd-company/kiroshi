@@ -52,7 +52,7 @@ import type {
   PluginConnection,
   PluginStageRequest,
   PluginUpdateStageRequest,
-  EarlierPublishedPlugin,
+  EarlierPluginCatalog,
   EarlierStagedPlugin,
   StagedPlugin,
   UpdateContext,
@@ -91,7 +91,7 @@ export interface DecisionRules {
   applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest, options?: { readonly apiVersion: string }): ChangeOutcome;
   policyList(state: ControllerModel, apiVersion: string): PolicyList;
   assignmentIn(view: AssignmentView, apiVersion: string): AssignmentView;
-  catalogIn(catalog: PluginCatalog, apiVersion: string): Pick<PluginCatalog, "sources"> & { plugins: readonly EarlierPublishedPlugin[] };
+  catalogIn(catalog: PluginCatalog, apiVersion: string): PluginCatalog | EarlierPluginCatalog;
   stagedPluginIn(staged: StagedPlugin, apiVersion: string): StagedPlugin | EarlierStagedPlugin;
   pluginConnectionIn(connection: PluginConnection, apiVersion: string): PluginConnection;
   errorIn(error: ApiError, apiVersion: string): ApiError;

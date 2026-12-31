@@ -2,6 +2,7 @@
 // an `everywhere` binding or which policy the Controller manages, and still sees where every plugin
 // really runs. Before 1.3 it lists and adds the plugins of npm alone, and reads no reason of 1.3.
 // Before 1.4 it does not learn how the calls of a connection are signed and limited.
+// Before 1.6 only the staged reply carries access, split into required and optional lists.
 import { isEverywhereBinding } from "./assignment.ts";
 import { acceptsVersion } from "./versions.ts";
 import type { ControllerModel } from "./model.ts";
@@ -38,12 +39,17 @@ export function assignmentIn(view: AssignmentView, apiVersion: string): Assignme
   };
 }
 
+export interface EarlierPluginCatalog {
+  readonly sources: PluginCatalog["sources"];
+  readonly plugins: readonly EarlierPublishedPlugin[];
+}
+
 function earlierPlugin({ uses: _uses, icon: _icon, ...plugin }: PublishedPlugin): EarlierPublishedPlugin {
   return plugin;
 }
 
 /** The published plugins as the declared API version defines them. */
-export function catalogIn(catalog: PluginCatalog, apiVersion: string): Pick<PluginCatalog, "sources"> & { readonly plugins: readonly EarlierPublishedPlugin[] } {
+export function catalogIn(catalog: PluginCatalog, apiVersion: string): PluginCatalog | EarlierPluginCatalog {
   if (acceptsVersion(apiVersion, "1.6")) return catalog;
   const visible = ({ source }: { source: string }) => acceptsVersion(apiVersion, "1.3") || source === "npm";
   return { sources: catalog.sources.filter(visible), plugins: catalog.plugins.filter(visible).map(earlierPlugin) };

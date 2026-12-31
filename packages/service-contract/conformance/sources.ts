@@ -1,7 +1,7 @@
 // Where plugins are listed from and what a plugin connects to, with the secrets an owner enters for
 // both, what an outside service receives in a signed call, and what a caller of an earlier version is
 // given of the published plugins and of a connection.
-import type { PluginAddRequest, PluginCatalog, EarlierStagedPlugin, EarlierPublishedPlugin, PluginConnection, PluginStageRequest, PluginUpdateStageRequest, PublishedPlugin } from "../src/index.ts";
+import type { PluginAddRequest, PluginCatalog, EarlierStagedPlugin, EarlierPluginCatalog, PluginConnection, PluginStageRequest, PluginUpdateStageRequest, PublishedPlugin } from "../src/index.ts";
 import { addCases, catalogs, stagedPlugin, stageRequest } from "./adding.ts";
 import { updateStageRequest } from "./updates.ts";
 
@@ -81,7 +81,7 @@ export const teamCatalog: PluginCatalog = { sources: [{ source: "npm", state: "l
 export interface EarlierPluginsCase {
   readonly name: string;
   readonly apiVersion: string;
-  readonly catalog: Pick<PluginCatalog, "sources"> & { plugins: readonly EarlierPublishedPlugin[] };
+  readonly catalog: EarlierPluginCatalog;
   readonly staged: EarlierStagedPlugin;
 }
 

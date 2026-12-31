@@ -271,8 +271,11 @@ describe("values from API 1.3", () => {
     for (const [name, definition, value] of malformedSources) assert.equal(isApiValue(definition, value), false, name);
     for (const [, error] of sourceRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
     for (const [reason, earlier] of earlierReasons) for (const each of [reason, earlier]) apiValue(reason === "secrets_unreachable" ? "UnavailableReason" : "RefusalReason", each);
-    for (const { catalog, staged } of earlierPluginsCases) {
-      assert.ok(isApiValue("PluginCatalog", catalog, "1.5"));
+    for (const { apiVersion, catalog, staged } of earlierPluginsCases) {
+      assert.ok(isApiValue("PluginCatalog", catalog, apiVersion));
+      assert.ok(isApiValue("StagedPlugin", staged, apiVersion));
+      assert.equal(isApiValue("PluginCatalog", catalog), false);
+      assert.equal(isApiValue("StagedPlugin", stagedPlugin, apiVersion), false);
       apiValue("EarlierStagedPlugin", staged);
       assert.equal(isApiValue("StagedPlugin", staged), false);
     }
