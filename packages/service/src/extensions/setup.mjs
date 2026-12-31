@@ -2,14 +2,11 @@
 // Only the readiness bit survives a restart. Messages stay in memory for that person's window.
 import { isDeepStrictEqual } from "node:util";
 
-import { acceptsVersion, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
+import { SETUP_MS, supportsSetup } from "../runtime/check.mjs";
 import { SlotError } from "../runtime/limits.mjs";
 import { ConfigurationRequestError } from "./configuration.mjs";
-
-// Stay inside the window's ten-second deadline for the whole request.
-const SETUP_MS = 5_000;
-const supportsSetup = (backend) => backend?.runtime === "javascript" && acceptsVersion(backend.backendContract, "1.6");
 
 export function createSetup({ plugins, configuration, workerHost, events, log }) {
   const stopped = new AbortController();
@@ -24,7 +21,7 @@ export function createSetup({ plugins, configuration, workerHost, events, log })
     const backend = manifest.backend;
     if (!supportsSetup(backend)) return { ready: true };
     const fault = () => ({ ready: configuration.wasReady(userId, pluginId), unavailable: true });
-    if (!plugins.isStartupValidated() || trust.revokedAt !== null) return fault();
+    if (!plugins.isVerifiedForSetup(entry.pinned) || trust.revokedAt !== null) return fault();
     try {
       const answer = await workerHost.checkSetup({ pluginId, userId, packageDir: releaseDir, module: backend.module, input: input ?? configuration.setupInput(userId, pluginId), deadlineMs: SETUP_MS, signal });
       if (answer === true) return { ready: true };
@@ -65,6 +62,17 @@ export function createSetup({ plugins, configuration, workerHost, events, log })
       throw error;
     });
     return pending.promise;
+  }
+
+  // A full queue still refuses an explicit retry or save. A list can report the last
+  // decision for this plugin without losing other answers or caching the queue failure.
+  async function forList(userId, entry) {
+    try {
+      return await status(userId, entry.pluginId);
+    } catch (error) {
+      if (!(error instanceof ConfigurationRequestError) || error.status !== 503) throw error;
+      return { ready: lastReady(userId, entry), unavailable: true };
+    }
   }
 
   function refreshPerson(pluginId, userId) {
@@ -150,7 +158,7 @@ export function createSetup({ plugins, configuration, workerHost, events, log })
   }
 
   return {
-    status, refresh, changed, signedIn, refreshPerson, teamChanged, lastReady, checkDraft,
+    status, forList, refresh, changed, signedIn, refreshPerson, teamChanged, lastReady, checkDraft,
     close() {
       stopped.abort();
       for (const entry of current.values()) entry.abort?.abort();

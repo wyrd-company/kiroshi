@@ -1,3 +1,9 @@
+import { acceptsVersion } from "@wyrd-company/kiroshi-service-contract";
+
+// Stay inside the window's ten-second deadline, including when a setup module hangs on import.
+export const SETUP_MS = 5_000;
+export const supportsSetup = (backend) => backend?.runtime === "javascript" && acceptsVersion(backend.backendContract, "1.6");
+
 // Runs the operation that a plugin's manifest names as its `check`, which says what is left to do on this
 // host. The Controller and every Agent run it here, so that it can do the same everywhere: it gets `{}` and
 // its target, no user and no thread, and every host operation it asks for is refused.

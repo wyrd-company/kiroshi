@@ -317,7 +317,7 @@ test("a full Controller queue never becomes a cached plugin fault", async (t) =>
 test("a later backend minor version checks drafts and only a real invalidation makes one stale", async () => {
   const entry = { pluginId: PLUGIN, pinned: { manifest: { backend: { runtime: "javascript", backendContract: "1.7" } }, trust: { revokedAt: null } } };
   const setup = createSetup({
-    plugins: { isStartupValidated: () => true, getInstalledPlugin: () => entry, listInstalledPlugins: () => [entry] },
+    plugins: { isVerifiedForSetup: () => true, getInstalledPlugin: () => entry, listInstalledPlugins: () => [entry] },
     configuration: { wasReady: () => false, rememberReady() {}, setupInput: () => ({ settings: {} }) },
     events: { connectedUsers: () => new Set(), notifyPluginChanged() {} },
     workerHost: { checkSetup: async ({ input }) => input.settings.key ? true : "Needs a key" },

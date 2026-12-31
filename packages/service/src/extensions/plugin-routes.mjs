@@ -82,11 +82,11 @@ export function createPluginRoutes({
     throw new RequestError(apiErrorHttpStatus(error), error);
   };
 
-  async function ownSetup(request, userId, pluginId) {
-    const status = await setup.status(userId, pluginId);
+  async function ownSetup(request, userId, entry) {
+    const status = await setup.forList(userId, entry);
     const version = request.headers[VERSION_HEADER];
     if (!version || acceptsVersion(version, "1.6")) return { setup: status };
-    if (!configuration.requirement(pluginId)) return {};
+    if (!configuration.requirement(entry.pluginId)) return {};
     const { finished, missing } = setupProgress(status);
     return { setup: { first: true, finished, missing } };
   }
@@ -225,7 +225,7 @@ export function createPluginRoutes({
             operations: manifest.backend?.operations ?? [],
             trust: entry.pinned.trust,
             assignedTargets,
-            ...(await ownSetup(request, user.userId, entry.pluginId)),
+            ...(await ownSetup(request, user.userId, entry)),
             // What is left to do where it is active, a newer version, the kept ones it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
             ...(user.owner
               ? {

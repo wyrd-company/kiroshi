@@ -38,6 +38,7 @@ import {
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { privateDirectory, readRecord, savePart, writePrivateFile, writeRecord } from "../extensions/store.mjs";
+import { SETUP_MS, supportsSetup } from "../runtime/check.mjs";
 import { resolveContainedModulePath } from "../runtime/worker-host.mjs";
 import { fetchPackageSource, PackageSourceError, placeOf } from "./sources.mjs";
 import {
@@ -193,6 +194,10 @@ export function createPluginManager({
   // A fresh empty store has no pre-existing installed packages to validate; any restarted store
   // with existing packages keeps the startup gate closed until `validateStartup()` succeeds.
   let startupValidated = Object.keys(pluginStore.plugins).length === 0;
+
+  // Setup runs in its own worker and imports the backend afresh on every attempt. A failed
+  // import must not erase which releases passed package verification, or open the activation gate.
+  let verifiedForSetup = new WeakSet();
 
   const savePlugins = () => writeRecord(pluginsFile, pluginStore);
   /** Tells who listens that a plugin was `installed`, `updated` or `removed`. */
@@ -421,6 +426,7 @@ export function createPluginManager({
       content: { plugins },
       done() {
         pluginStore.plugins = plugins;
+        verifiedForSetup.add(record.releases[record.version]);
         notifyChanged(record.pluginId, change);
       },
     };
@@ -454,6 +460,7 @@ export function createPluginManager({
   return {
     storeDir: root,
     isStartupValidated: () => startupValidated,
+    isVerifiedForSetup: (release) => verifiedForSetup.has(release),
 
     /** Registers a listener invoked with a plugin's ID and whether it was `installed`, `updated` or `removed`. Returns an unsubscribe fn. */
     onPluginChanged(listener) {
@@ -1065,16 +1072,18 @@ export function createPluginManager({
       const validSet = new Set(base.validatedPlugins);
       for (const issue of extraIssues) validSet.delete(issue.pluginId);
 
+      // Never load a module whose tarball or installed directory tree failed verification.
+      const verifiedBackends = installedStates.filter((state) => state.treeVerified && validSet.has(state.pluginId) && state.manifest.backend);
+      verifiedForSetup = new WeakSet(verifiedBackends.map(({ pluginId, version }) => pluginStore.plugins[pluginId].releases[version]));
+
       if (validateBackends && workerHost) {
-        for (const state of installedStates) {
-          // NEVER load/import a module whose tarball or installed directory tree failed verification.
-          if (!state.treeVerified || !validSet.has(state.pluginId) || !state.manifest.backend) continue;
+        for (const state of verifiedBackends) {
           const pkgDir = releaseDir(state.pluginId, state.version);
           const res = await workerHost.validateBackend({
             pluginId: state.pluginId,
             backend: state.manifest.backend,
             packageDir: pkgDir,
-            ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+            deadlineMs: deadlineMs ?? (supportsSetup(state.manifest.backend) ? SETUP_MS : undefined),
           });
           if (!res.ok) {
             issues.push({
