@@ -131,7 +131,8 @@ export async function startAgent(
     onObservation: (observation) => sendObservationHeartbeat(observation),
     onThreadEvent: (pairingId, event) => {
       if (activeConn && activeConn.phase === "reconciled") {
-        activeConn.sendFrame({ type: "event", pairingId, event });
+        const message = { type: "event", pairingId, event };
+        if (isAgentValue("ThreadEventMessage", message, activeConn.protocol ?? undefined)) activeConn.sendFrame(message);
       }
     },
     onSessionRejected: ({ pairingId, sessionId, cause }) => {
@@ -332,7 +333,7 @@ export async function startAgent(
       completedInvocations: new Set(), // invocationIds that sent `result` (awaiting possible crossing `cancel`)
       terminatedInvocations: new Set(), // invocationIds that already sent `terminated`
       sendFrame(message) {
-        if (!isAgentValue("AgentMessage", message)) {
+        if (!isAgentValue("AgentMessage", message, conn.protocol ?? undefined)) {
           log("agent-client-invalid-frame", { type: message?.type });
           return false;
         }
@@ -720,7 +721,7 @@ export async function startAgent(
       } catch {
         message = undefined;
       }
-      if (!isAgentValue("ControllerMessage", message)) {
+      if (!isAgentValue("ControllerMessage", message, conn.protocol ?? undefined)) {
         failProtocol("Received an invalid Controller message.");
         return;
       }

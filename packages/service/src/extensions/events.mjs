@@ -106,6 +106,15 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           });
           return;
         }
+        if (threadId !== undefined && !agents.supportsThreadId(record.holder, threadId)) {
+          endSubscription(id, {
+            code: "unavailable",
+            message: "The server's Kiroshi Agent does not support this thread ID.",
+            reason: "incompatible",
+            target: { kind: "server", environmentId },
+          });
+          return;
+        }
         const subscription = subscriptions.get(id);
         if (!subscription) return;
         const agentSub = {
@@ -118,7 +127,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
             if (!subscriptions.has(id)) return;
             if (threadId !== undefined && threadEvent.threadId !== threadId) return;
             const outbound = { type: "event", subscriptionId: id, seq: subscription.seq + 1, event: threadEvent };
-            if (!isApiValue("EventMessage", outbound)) return;
+            if (!isApiValue("EventMessage", outbound, entry.apiVersion)) return;
             subscription.seq = outbound.seq;
             send(outbound);
           },
@@ -160,7 +169,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           if (threadId !== undefined && event.threadId !== threadId) continue;
           const message = { type: "event", subscriptionId: id, seq: subscription.seq + 1, event: { topic: "thread", environmentId, threadId: event.threadId, kind: event.kind, data: event.data } };
           // An item whose IDs the contract cannot carry is left out before it takes a number.
-          if (!isApiValue("EventMessage", message)) continue;
+          if (!isApiValue("EventMessage", message, entry.apiVersion)) continue;
           subscription.seq = message.seq;
           send(message);
         }
@@ -250,7 +259,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
               seq: sub.seq + 1,
               event: { topic: "availability", revision: view.revision, plugins: view.plugins },
             };
-            if (!isApiValue("EventMessage", outbound)) return;
+            if (!isApiValue("EventMessage", outbound, entry.apiVersion)) return;
             sub.seq = outbound.seq;
             send(outbound);
           },
@@ -264,7 +273,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
           user: entry.user,
           push(revisions) {
             const outbound = { type: "event", subscriptionId: message.subscriptionId, seq: sub.seq + 1, event: { topic: "configuration", ...revisions } };
-            if (!isApiValue("EventMessage", outbound)) return;
+            if (!isApiValue("EventMessage", outbound, entry.apiVersion)) return;
             sub.seq = outbound.seq;
             send(outbound);
           },
@@ -314,7 +323,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         log("events-open", { user: verified.user.userId, open: sessions.size });
         return send({ type: "welcome", apiVersion: message.apiVersion });
       }
-      if (!isApiValue("ClientMessage", message) || message.type === "hello") return fail(socket, { code: "invalid_input", message: "That message is not one the event WebSocket accepts.", reason: "malformed_request" });
+      if (!isApiValue("ClientMessage", message, entry.apiVersion) || message.type === "hello") return fail(socket, { code: "invalid_input", message: "That message is not one the event WebSocket accepts.", reason: "malformed_request" });
       onMessage(message);
     });
 

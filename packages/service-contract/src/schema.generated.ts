@@ -23,8 +23,11 @@ export type VersionRange = string;
 /** A policy name, Agent tag or Agent ID: a lowercase letter, then lowercase letters and digits in runs joined by single `-`, at most 48 characters. */
 export type Name = string;
 
-/** An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, thread, user, session, call, invocation and record IDs take this form. */
+/** An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, user, session, call, invocation and record IDs take this form. */
 export type Identifier = string;
+
+/** An opaque T3 Code thread ID. Before API and Agent protocol 1.5, thread IDs follow Identifier. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes. */
+export type ThreadId = Identifier | string;
 
 /** An RFC 3339 time in UTC. */
 export type Timestamp = string;
@@ -91,7 +94,7 @@ export type LabeledTarget = ControllerTarget | LabeledAgentTarget;
 /** A thread on one T3 Code server. */
 export interface ThreadRef {
   readonly environmentId: Identifier;
-  readonly threadId: Identifier;
+  readonly threadId: ThreadId;
 }
 
 /** `POST /v1/calls`. Calls one operation on the target it names. */
@@ -298,7 +301,7 @@ export interface SubscribeThread {
   readonly subscriptionId: Identifier;
   readonly topic: "thread";
   readonly environmentId: Identifier;
-  readonly threadId?: Identifier;
+  readonly threadId?: ThreadId;
 }
 
 /** Subscribes to changes in where the caller's plugins are active. */
@@ -350,7 +353,7 @@ export interface Subscribed {
 export interface ThreadEvent {
   readonly topic: "thread";
   readonly environmentId: Identifier;
-  readonly threadId: Identifier;
+  readonly threadId: ThreadId;
   readonly kind: string;
   readonly data: JsonValue;
 }
@@ -1574,7 +1577,7 @@ export interface ThreadPerform {
   readonly requestId: Identifier;
   readonly pairingId: Identifier;
   readonly operation: "thread.read" | "thread.command";
-  readonly threadId: Identifier;
+  readonly threadId: ThreadId;
   readonly command?: string;
   readonly args?: JsonValue;
 }

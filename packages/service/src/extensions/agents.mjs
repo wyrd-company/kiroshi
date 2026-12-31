@@ -30,6 +30,7 @@ import {
   endInvocation,
   failedRequirement,
   isAgentValue,
+  isApiValue,
   meetsRequirements,
   negotiateVersion,
   pinnedRelease,
@@ -445,7 +446,7 @@ export function createAgents({
     };
 
     const sendFrame = (message) => {
-      if (!isAgentValue("ControllerMessage", message)) {
+      if (!isAgentValue("ControllerMessage", message, conn.protocol ?? undefined)) {
         log("agent-protocol-internal-invalid", { connectionId, type: message?.type });
         return false;
       }
@@ -588,7 +589,7 @@ export function createAgents({
       } catch {
         message = undefined;
       }
-      if (!isAgentValue("AgentMessage", message)) {
+      if (!isAgentValue("AgentMessage", message, conn.protocol ?? undefined)) {
         failProtocol("Received an invalid Agent protocol message.");
         return;
       }
@@ -1460,6 +1461,10 @@ export function createAgents({
         return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which does not support ${caller.kind} invocations.`);
       }
 
+      if (thread !== undefined && !isApiValue("ThreadId", thread.threadId, conn.protocol ?? undefined)) {
+        return failNow("incompatible", `The target Agent speaks protocol ${conn.protocol}, which does not support this thread ID.`);
+      }
+
       const routed = dispatchTo(router, agent.agentId, invocationId);
       if ("refused" in routed) {
         return failNow("agent_disconnected", "The server's Kiroshi Agent is disconnected.");
@@ -1730,6 +1735,11 @@ export function createAgents({
       return agentReadiness(toAgentModel(agent)) ?? null;
     },
 
+    /** Whether a thread can be addressed over the protocol negotiated with this Agent. */
+    supportsThreadId(agentId, threadId) {
+      return isApiValue("ThreadId", threadId, connections.get(agentId)?.protocol ?? undefined);
+    },
+
     /** Returns live status details for an Agent-held pairing. */
     pairingStatus(agentId) {
       const agent = findStored(agentId);
@@ -1768,6 +1778,10 @@ export function createAgents({
       }
       if (signal?.aborted) {
         return Promise.reject(new PairingError(409, "cancelled", "The thread operation was cancelled."));
+      }
+
+      if (!isApiValue("ThreadId", threadId, conn.protocol ?? undefined)) {
+        return Promise.reject(new PairingError(503, "unavailable", `The target Agent speaks protocol ${conn.protocol}, which does not support this thread ID.`, { reason: "incompatible", target: targetNamed }));
       }
 
       const requestId = `thop-${randomUUID()}`;

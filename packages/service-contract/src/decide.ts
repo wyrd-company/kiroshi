@@ -149,7 +149,7 @@ export function checkCallRequest(caller: CallerModel, request: unknown, options:
   const malformed: ApiError = { code: "invalid_input", message: message("malformed_request"), reason: "malformed_request" };
   if (typeof request !== "object" || request === null || Array.isArray(request)) return { outcome: "error", error: malformed };
   if (!Object.hasOwn(request, "target")) return { outcome: "error", error: { code: "invalid_input", message: message("missing_target"), reason: "missing_target" } };
-  if (!(options.validateRequest ?? ((value) => isApiValue("CallRequest", value)))(request)) return { outcome: "error", error: malformed };
+  if (!(options.validateRequest ?? ((value) => isApiValue("CallRequest", value, options.apiVersion)))(request)) return { outcome: "error", error: malformed };
   return { outcome: "valid", request: request as CallRequest };
 }
 

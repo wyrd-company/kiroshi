@@ -5,7 +5,7 @@
 export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.4",
+  "title": "Kiroshi service API 1.5",
   "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins with their sources, adding one and updating it, the connections of a plugin, the signed calls that outside services receive and the key they check them with, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
@@ -181,10 +181,22 @@ export const API_SCHEMA: unknown = {
       "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
     },
     "Identifier": {
-      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, thread, user, session, call, invocation and record IDs take this form.",
+      "description": "An opaque identifier: a letter or digit, then letters, digits, `.`, `_`, `:` or `-`, at most 128 characters. Environment, user, session, call, invocation and record IDs take this form.",
       "type": "string",
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "ThreadId": {
+      "description": "An opaque T3 Code thread ID. Before API and Agent protocol 1.5, thread IDs follow Identifier. Delegated task thread IDs may carry a percent-encoded command ID after the thread:delegated-task: prefix. Keep the original spelling, including percent escapes.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Identifier"
+        },
+        {
+          "type": "string",
+          "pattern": "^thread:delegated-task:(?:[A-Za-z0-9._!~*'()-]|%[0-9A-Fa-f]{2})+(?![\\s\\S])"
+        }
+      ]
     },
     "Timestamp": {
       "description": "An RFC 3339 time in UTC.",
@@ -361,7 +373,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "threadId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/ThreadId"
         }
       },
       "required": [
@@ -1069,7 +1081,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "threadId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/ThreadId"
         }
       },
       "required": [
@@ -1242,7 +1254,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "threadId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/ThreadId"
         },
         "kind": {
           "type": "string",
@@ -4538,7 +4550,7 @@ export const API_SCHEMA: unknown = {
 export const AGENT_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.4",
+  "title": "Kiroshi Agent protocol 1.5",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [
     {
@@ -5505,7 +5517,7 @@ export const AGENT_SCHEMA: unknown = {
           ]
         },
         "threadId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadId"
         },
         "command": {
           "type": "string",

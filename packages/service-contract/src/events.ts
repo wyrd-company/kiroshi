@@ -2,7 +2,7 @@
 // observed it, for that server and, when the subscription names one, that thread. Each
 // subscription numbers its events from 1 without gaps, and ends with an error when its access
 // or its source is lost, so a subscriber never mistakes silence for an idle thread.
-import type { ApiError, EventMessage, Identifier, InterruptionReason, NamedTarget, PluginsEvent, SubscriptionEnded, ThreadEvent } from "./schema.generated.ts";
+import type { ApiError, EventMessage, Identifier, InterruptionReason, NamedTarget, PluginsEvent, SubscriptionEnded, ThreadEvent, ThreadId } from "./schema.generated.ts";
 import type { ControllerModel, PairingModel } from "./model.ts";
 import { availability } from "./assignment.ts";
 
@@ -11,7 +11,7 @@ export interface ThreadSubscription {
   readonly subscriptionId: Identifier;
   readonly userId: Identifier;
   readonly environmentId: Identifier;
-  readonly threadId?: Identifier;
+  readonly threadId?: ThreadId;
   /** The last sequence number sent. */
   readonly seq: number;
 }

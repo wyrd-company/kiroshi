@@ -3,9 +3,9 @@
 import { API_VERSION_PATTERN } from "./schema.generated.ts";
 
 /** The API version this contract defines. Callers send it in `Kiroshi-Api-Version` and in the event WebSocket's hello. */
-export const API_VERSION = "1.4";
+export const API_VERSION = "1.5";
 /** The Agent protocol version this contract defines. */
-export const AGENT_PROTOCOL_VERSION = "1.4";
+export const AGENT_PROTOCOL_VERSION = "1.5";
 /** The backend contract version this contract's host operations implement. */
 export const BACKEND_CONTRACT_VERSION = "1.5";
 
