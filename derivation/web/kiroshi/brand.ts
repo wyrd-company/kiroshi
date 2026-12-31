@@ -7,26 +7,39 @@ export const KIROSHI_NAME = "Kiroshi";
 export const KIROSHI_UNOFFICIAL_NOTICE =
   "Kiroshi is an unofficial build of the T3 Code web app, made from the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.";
 
-/** The mark, a geometric K in a 64 by 64 box, as polygons drawn with the same winding. */
-export const KIROSHI_MARK_SIZE = 64;
-export const KIROSHI_MARK_POLYGONS: readonly (readonly (readonly [number, number])[])[] = [
-  [
-    [12, 10],
-    [24, 10],
-    [24, 54],
-    [12, 54],
+type Polygon = readonly (readonly [x: number, y: number])[];
+
+/** One drawing of the mark, in a square with the room an app icon leaves around it. */
+export interface MarkDrawing {
+  readonly size: number;
+  readonly letter: readonly Polygon[];
+  readonly slash: Polygon;
+}
+
+export const KIROSHI_PINK = "#fc036a";
+
+/** The mark. scripts/identity.test.mjs checks that every other file with the logo draws the same. */
+export const KIROSHI_MARK: MarkDrawing = {
+  size: 1254,
+  letter: [
+    [[310, 479], [406, 383], [406, 708], [310, 804]],
+    [[444, 333], [585, 192], [585, 529], [444, 670]],
+    [[458, 872], [585, 745], [585, 919], [458, 1046]],
+    [[621, 703], [661, 663], [778, 663], [1025, 919], [837, 919]],
   ],
-  [
-    [24, 26],
-    [40, 10],
-    [56, 10],
-    [24, 42],
+  slash: [[310, 856], [806, 360], [1020, 360], [751, 622], [663, 622], [310, 975]],
+};
+
+/** The mark's cut for 48 pixels and less, with wider gaps and edges that fall on whole pixels at 16. */
+export const KIROSHI_MARK_SMALL: MarkDrawing = {
+  size: 32,
+  letter: [
+    [[4, 12], [8, 8], [8, 17], [4, 21]],
+    [[10, 6], [14, 2], [14, 11], [10, 15]],
+    [[10, 23], [14, 19], [14, 26], [10, 30]],
+    [[15, 19], [16, 18], [20, 18], [28, 26], [22, 26]],
   ],
-  [
-    [32, 32],
-    [54, 54],
-    [38, 54],
-    [24, 40],
-  ],
-];
-export const KIROSHI_MARK_PATH = KIROSHI_MARK_POLYGONS.map((polygon) => `M${polygon.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("");
+  slash: [[4, 23], [19, 8], [27, 8], [19, 16], [15, 16], [4, 27]],
+};
+
+export const markPath = (...polygons: readonly Polygon[]) => polygons.map((polygon) => `M${polygon.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("");

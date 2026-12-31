@@ -2,12 +2,21 @@
 // that Kiroshi may not reproduce. See derivation/README.md.
 import type { SVGProps } from "react";
 
-import { KIROSHI_MARK_PATH, KIROSHI_MARK_SIZE } from "./brand.ts";
+import { KIROSHI_MARK_SMALL, KIROSHI_PINK, markPath } from "./brand.ts";
 
-export function KiroshiMark(props: SVGProps<SVGSVGElement>) {
+const LETTER = markPath(...KIROSHI_MARK_SMALL.letter);
+const SLASH = markPath(KIROSHI_MARK_SMALL.slash);
+
+export interface KiroshiMarkProps extends SVGProps<SVGSVGElement> {
+  /** Draws the logo in its colours, beside the name. Among other icons the mark has one colour, as they do. */
+  readonly logo?: boolean;
+}
+
+export function KiroshiMark({ logo = false, ...props }: KiroshiMarkProps) {
   return (
-    <svg {...props} viewBox={`0 0 ${KIROSHI_MARK_SIZE} ${KIROSHI_MARK_SIZE}`} xmlns="http://www.w3.org/2000/svg">
-      <path d={KIROSHI_MARK_PATH} fill="currentColor" />
+    <svg {...props} viewBox={`0 0 ${KIROSHI_MARK_SMALL.size} ${KIROSHI_MARK_SMALL.size}`} xmlns="http://www.w3.org/2000/svg">
+      <path d={LETTER} fill="currentColor" />
+      <path d={SLASH} fill={logo ? KIROSHI_PINK : "currentColor"} />
     </svg>
   );
 }

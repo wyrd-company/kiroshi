@@ -11,6 +11,7 @@ import { threadContributionEdits } from "./thread-contributions.mjs";
 import { settingsChanges } from "./settings-changes.mjs";
 import { sidebarChanges } from "./sidebar-changes.mjs";
 import { signInChanges } from "./sign-in-changes.mjs";
+import { KIROSHI_MARK, KIROSHI_PINK, markPath } from "./web/kiroshi/brand.ts";
 
 const KIROSHI_IMPORT_NOTE = "// Kiroshi: see derivation/README.md in the Kiroshi repository.\n";
 
@@ -275,12 +276,17 @@ export default {
     {
       id: "identity/splash",
       purpose: "identity",
-      reason: "The splash screen names and shows the app.",
+      reason: "The splash screen names and shows the app. It draws the logo itself, so that the letter has the text colour of the theme.",
       kind: "edit",
       file: "apps/web/index.html",
       anchor: '        <div id="boot-shell-card" aria-label="T3 Code splash screen">\n          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />\n',
       mode: "replace",
-      text: '        <div id="boot-shell-card" aria-label="Kiroshi splash screen">\n          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="Kiroshi" />\n',
+      text: `        <div id="boot-shell-card" aria-label="Kiroshi splash screen">
+          <svg id="boot-shell-logo" viewBox="290 170 760 900" role="img" aria-label="Kiroshi">
+            <path fill="currentColor" d="${markPath(...KIROSHI_MARK.letter)}" />
+            <path fill="${KIROSHI_PINK}" d="${markPath(KIROSHI_MARK.slash)}" />
+          </svg>
+`,
     },
     {
       id: "identity/display-name",
@@ -315,12 +321,12 @@ export default {
     {
       id: "identity/sidebar-mark",
       purpose: "identity",
-      reason: "The sidebar lockup shows the mark beside the name, so the mark itself is not announced.",
+      reason: "The sidebar shows the logo beside the name, so the logo itself is not announced. Its size puts its edges on whole pixels.",
       kind: "edit",
       file: "apps/web/src/components/sidebar/SidebarChrome.tsx",
       anchor: '<T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />',
       mode: "replace",
-      text: '<T3Wordmark aria-hidden className="h-[1cap] w-auto shrink-0" />',
+      text: '<T3Wordmark logo aria-hidden className="size-4 shrink-0 self-center" />',
     },
     {
       id: "identity/sidebar-name",
@@ -341,6 +347,16 @@ export default {
       anchor: 'aria-label="T3 Code"',
       mode: "replace",
       text: 'aria-label="Kiroshi"',
+    },
+    {
+      id: "identity/standalone-mark",
+      purpose: "identity",
+      reason: "Standalone pages show the logo beside the name, at a size that puts its edges on whole pixels.",
+      kind: "edit",
+      file: "apps/web/src/components/ui/standalone-page.tsx",
+      anchor: '<T3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />',
+      mode: "replace",
+      text: '<T3Wordmark logo className="size-4 shrink-0 text-foreground" aria-hidden />',
     },
     {
       id: "identity/standalone-name",
@@ -427,6 +443,26 @@ export default {
       from: `derivation/identity/${name}`,
     })),
 
+    {
+      id: "identity/thread-notification",
+      purpose: "identity",
+      reason: "Without an icon a notification shows the one of Desktop or the browser.",
+      kind: "edit",
+      file: "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+      anchor: "        body: thread.title,\n",
+      mode: "after",
+      text: '        icon: "/icon-192x192.png",\n',
+    },
+    {
+      id: "identity/guide-notification",
+      purpose: "identity",
+      reason: "Without an icon a notification shows the one of Desktop or the browser.",
+      kind: "edit",
+      file: "apps/web/src/components/pullRequest/guide/PullRequestGuideRunCoordinator.tsx",
+      anchor: "new Notification(title, { body, tag",
+      mode: "replace",
+      text: 'new Notification(title, { body, icon: "/icon-192x192.png", tag',
+    },
     {
       id: "identity/boot-error",
       purpose: "identity",

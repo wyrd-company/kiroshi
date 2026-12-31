@@ -11,11 +11,13 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 
-import { KIROSHI_MARK_POLYGONS, KIROSHI_MARK_SIZE, KIROSHI_NAME } from "../derivation/web/kiroshi/brand.ts";
+import { KIROSHI_MARK, KIROSHI_MARK_SMALL, KIROSHI_NAME, KIROSHI_PINK } from "../derivation/web/kiroshi/brand.ts";
 
-const BACKGROUND = [0x16, 0x16, 0x1a];
-const FOREGROUND = [0xf4, 0xf4, 0xf5];
+const BACKGROUND = "#010108";
+const LETTER = "#f7f3ef";
 const SUBSAMPLES = 8;
+
+const rgb = (hex) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
 
 function insidePolygon(polygon, x, y) {
   let inside = false;
@@ -34,36 +36,35 @@ function insideRoundedSquare(x, y, size, radius) {
 }
 
 /**
- * Renders the icon as RGBA pixels: the mark, light on a dark square. `rounded` gives the square
- * round corners and a transparent outside; otherwise the square fills the image.
+ * Renders the icon as RGBA pixels: the logo on its dark square. `rounded` gives the square round
+ * corners and a transparent outside; otherwise the square fills the image.
  */
 export function renderIcon(size, { rounded = true } = {}) {
   const pixels = Buffer.alloc(size * size * 4);
-  const markScale = (size * 0.62) / KIROSHI_MARK_SIZE;
-  const markOffset = (size - KIROSHI_MARK_SIZE * markScale) / 2;
+  const drawing = size <= 48 ? KIROSHI_MARK_SMALL : KIROSHI_MARK;
+  const shapes = [...drawing.letter.map((polygon) => ({ polygon, color: rgb(LETTER) })), { polygon: drawing.slash, color: rgb(KIROSHI_PINK) }];
+  const background = rgb(BACKGROUND);
+  const scale = size / drawing.size;
   const radius = size * 0.22;
   for (let py = 0; py < size; py += 1) {
     for (let px = 0; px < size; px += 1) {
       let square = 0;
-      let mark = 0;
+      const sum = [0, 0, 0];
       for (let sy = 0; sy < SUBSAMPLES; sy += 1) {
         for (let sx = 0; sx < SUBSAMPLES; sx += 1) {
           const x = px + (sx + 0.5) / SUBSAMPLES;
           const y = py + (sy + 0.5) / SUBSAMPLES;
           if (rounded && !insideRoundedSquare(x, y, size, radius)) continue;
           square += 1;
-          const mx = (x - markOffset) / markScale;
-          const my = (y - markOffset) / markScale;
-          if (KIROSHI_MARK_POLYGONS.some((polygon) => insidePolygon(polygon, mx, my))) mark += 1;
+          const mx = x / scale;
+          const my = y / scale;
+          const color = shapes.find((shape) => insidePolygon(shape.polygon, mx, my))?.color ?? background;
+          for (let channel = 0; channel < 3; channel += 1) sum[channel] += color[channel];
         }
       }
-      const total = SUBSAMPLES * SUBSAMPLES;
       const offset = (py * size + px) * 4;
-      const markShare = square === 0 ? 0 : mark / square;
-      for (let channel = 0; channel < 3; channel += 1) {
-        pixels[offset + channel] = Math.round(BACKGROUND[channel] * (1 - markShare) + FOREGROUND[channel] * markShare);
-      }
-      pixels[offset + 3] = Math.round((255 * square) / total);
+      for (let channel = 0; channel < 3; channel += 1) pixels[offset + channel] = square === 0 ? background[channel] : Math.round(sum[channel] / square);
+      pixels[offset + 3] = Math.round((255 * square) / SUBSAMPLES ** 2);
     }
   }
   return pixels;
@@ -164,8 +165,8 @@ export function identityFiles() {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    background_color: "#16161a",
-    theme_color: "#16161a",
+    background_color: BACKGROUND,
+    theme_color: BACKGROUND,
     icons: [
       { src: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
       { src: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },

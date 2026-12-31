@@ -167,7 +167,8 @@ node scripts/capture-docs/connect-server.mjs --build <out>
 Kiroshi distributes an unofficial build, so the [T3 Code trademark policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/TRADEMARK.md) asks it to use its own branding, to say prominently that it is unofficial and to keep references to T3 Code factual. The change set:
 
 - names the app Kiroshi in the window title, the splash screen, the sidebar's home link, standalone pages such as pairing, error and not-found pages, and the web app manifest, keeping the release channel the stock name shows;
-- draws Kiroshi's mark wherever the stock app draws the T3 wordmark, shows a neutral glyph in place of the T3 Code app icon, and replaces the favicons and install icons;
+- draws Kiroshi's mark wherever the stock app draws the T3 wordmark, with the pink slash on the splash screen and beside the name, and in one colour among other icons;
+- shows a neutral glyph in place of the T3 Code app icon, replaces the favicons and install icons, and gives notifications Kiroshi's icon;
 - adds `NOTICE.txt` to the build with the unofficial-build statement, where the build came from, how Kiroshi refers to T3 Code, and T3 Code's MIT License as the release ships it, which the license asks every copy to carry;
 - shows the unofficial-build statement as the first row of Settings → About → Legal.
 
@@ -177,7 +178,7 @@ Where the stock app speaks as itself, Kiroshi uses its own name: the startup err
 
 Text that names T3 Code Desktop, T3 Code servers and T3 Connect stays as it is, because Kiroshi runs in unmodified T3 Code Desktop against T3 Code servers and those sentences describe them. [`branding-review.json`](branding-review.json) lists every line of the changed source that still names T3 Code, with the reason it stays: the Desktop app, a server, a T3 Code service, the author of server messages, the project, hosted pages Kiroshi never shows, and other factual references. `check` and `build` fail on a line the list does not hold and on a listed line that is gone, so a new release cannot add product copy unreviewed. A reviewed line that only some releases contain lists their tags in `releases`; a line without `releases` applies to every release. Translation catalogs are not scanned: they translate these lines, and a line Kiroshi changes has no translation, so it shows in English. Upstream's own third-party notices stay in `third-party-licenses.json`.
 
-To change the mark, edit `KIROSHI_MARK_POLYGONS` in [`brand.ts`](web/kiroshi/brand.ts), run `node scripts/identity.mjs` and commit the regenerated files in [`identity/`](identity/). `scripts/identity.test.mjs` fails while they differ from the mark.
+To change the mark, edit `KIROSHI_MARK`, and `KIROSHI_MARK_SMALL` for 48 pixels and less, in [`brand.ts`](web/kiroshi/brand.ts), run `node scripts/identity.mjs` and commit the regenerated files in [`identity/`](identity/). `scripts/identity.test.mjs` fails while they differ from the mark, and names each file that still draws the old one: the Controller's page, the logo of the Dev Container Feature and the SVGs of the [documentation site](../docs/user/assets/brand/). Its `generate-assets.sh` renders that folder's PNGs.
 
 ## Work on the changes
 

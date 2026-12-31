@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 
-import { KIROSHI_UNOFFICIAL_NOTICE } from "../derivation/web/kiroshi/brand.ts";
+import { KIROSHI_MARK, KIROSHI_MARK_SMALL, KIROSHI_UNOFFICIAL_NOTICE } from "../derivation/web/kiroshi/brand.ts";
 import { checkIdentity, decodePng, identityFiles, noticeText } from "./identity.mjs";
 
 const identityDir = new URL("../derivation/identity/", import.meta.url).pathname;
@@ -25,8 +25,10 @@ function decodeIco(ico) {
 }
 
 describe("Kiroshi identity files", () => {
+  const files = identityFiles();
+
   test("the committed icons and manifest are the ones the mark renders", () => {
-    for (const [name, rendered] of Object.entries(identityFiles())) {
+    for (const [name, rendered] of Object.entries(files)) {
       const committed = readFileSync(join(identityDir, name));
       if (name.endsWith(".png")) assert.deepEqual(decodePng(committed), decodePng(rendered), `${name} differs from the mark; run node scripts/identity.mjs`);
       else if (name.endsWith(".ico")) assert.deepEqual(decodeIco(committed), decodeIco(rendered), "favicon.ico differs from the mark; run node scripts/identity.mjs");
@@ -34,13 +36,25 @@ describe("Kiroshi identity files", () => {
     }
   });
 
-  test("renders a dark square with a light mark, and rounds the corners except on the touch icon", () => {
+  test("every other file with the logo draws the same shapes", () => {
+    const large = ["docs/user/assets/brand/logo.svg", "docs/user/assets/brand/logo-dark.svg", "docs/user/assets/brand/mark-dark.svg", "docs/user/assets/brand/social-image.svg", "packages/service/src/extensions/ui/index.html", "packaging/devcontainer-feature/src/kiroshi/logo.svg"];
+    for (const [drawing, files] of [[KIROSHI_MARK, large], [KIROSHI_MARK_SMALL, ["docs/user/assets/brand/favicon.svg"]]]) {
+      for (const file of files) {
+        const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+        const shapes = [...text.matchAll(/\s(?:points|d)="([^"]+)"/gu)].flatMap(([, value]) => value.split("Z")).map((shape) => (shape.match(/\d+/gu) ?? []).join(" "));
+        for (const polygon of [...drawing.letter, drawing.slash]) assert.ok(shapes.includes(polygon.flat().join(" ")), `${file} lacks the shape ${polygon.join(" ")}`);
+      }
+    }
+  });
+
+  test("renders a dark square with the logo, and rounds the corners except on the touch icon", () => {
     const pixel = (image, x, y) => [...image.pixels.subarray((y * image.size + x) * 4, (y * image.size + x) * 4 + 4)];
-    const icon = decodePng(identityFiles()["icon-192x192.png"]);
-    assert.deepEqual(pixel(icon, 0, 0), [0x16, 0x16, 0x1a, 0], "rounded corners are transparent");
-    assert.deepEqual(pixel(icon, 96, 20), [0x16, 0x16, 0x1a, 255], "the square is dark");
-    assert.deepEqual(pixel(icon, 64, 96), [0xf4, 0xf4, 0xf5, 255], "the mark's stem is light");
-    const touch = decodePng(identityFiles()["apple-touch-icon.png"]);
+    const icon = decodePng(files["icon-192x192.png"]);
+    assert.deepEqual(pixel(icon, 0, 0), [0x01, 0x01, 0x08, 0], "rounded corners are transparent");
+    assert.deepEqual(pixel(icon, 96, 20), [0x01, 0x01, 0x08, 255], "the square is dark");
+    assert.deepEqual(pixel(icon, 76, 61), [0xf7, 0xf3, 0xef, 255], "the letter is light");
+    assert.deepEqual(pixel(icon, 122, 73), [0xfc, 0x03, 0x6a, 255], "the slash is pink");
+    const touch = decodePng(files["apple-touch-icon.png"]);
     assert.equal(pixel(touch, 0, 0)[3], 255, "the touch icon fills its square");
   });
 });
