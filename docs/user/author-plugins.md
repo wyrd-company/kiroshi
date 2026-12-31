@@ -310,6 +310,15 @@ With contract `1.4`, use `host.parts.row({ icon, label, value })` for a row with
 
 [Drawing in thread details](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#drawing-in-thread-details) shows how to connect the controls and capture your own plugin in dark and light.
 
+### Keep cached data within one sign-in
+
+The browser can keep your module loaded when someone else signs in. If you cache personal data in the module, declare `contractVersion` `1.4`. Read `signInSignal` on the view's `host` or directly on the context passed to `observe` or `check`.
+
+- Compare the signal you kept with the current one before reusing cached data. Each sign-in gets a different `AbortSignal` object, even for the same person.
+- Clear the cache when `signInSignal` aborts. Check `signInSignal.aborted` before saving a late result. The signal works even if the last view closed or settings never loaded.
+
+A settings refresh, a reconnect or a remount keeps the same object. Keep using the separate `signal` to stop work for one view, observation or message check.
+
 ## 4. Validate against the published schemas
 
 Validate your `package.json`, frontend contribution declarations, and API payloads against the published JSON Schemas in [Contracts and JSON Schemas](contracts-and-schemas.md), then stage and bind the package locally on a development Controller as described in [Manage plugins, policies, and layered configuration](manage-plugins-and-policies.md).
