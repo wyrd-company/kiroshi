@@ -40,8 +40,9 @@ function links(scratch, { version = "1.0.0", access = { uses: USES }, backendCon
           runtime: "javascript",
           module: "backend.mjs",
           backendContract,
-          operations: [operation("run", "none"), ...(isOwned ? [operation("count", "required")] : [])],
+          operations: [operation("run", "none"), ...(isOwned ? [operation("count", "required"), operation("look", "required")] : [])],
           ...(isOwned && {
+            sharedReads: [`${PLUGIN}/v1/look`],
             triggers: [{ name: "created", event: "thread.created", operation: `${PLUGIN}/v1/count`, target: "thread-server" }],
             jobs: ["shared", "user"].map((scope) => ({
               name: `${scope}-tidy`,
@@ -149,6 +150,15 @@ describe("a thread that two people and an agent work in", () => {
       for (const session of Object.values(people)) {
         await setPersonalPluginEnabled(controller, session, { [PLUGIN]: true });
       }
+    });
+
+    test("a shared read on the server runs for the thread, and each caller gets its own answer", async () => {
+      await asAgent([write("thread", "seen", "by all")]);
+      const before = dispatched().length;
+      const body = (callId) => ({ callId, operation: `${PLUGIN}/v1/look`, target: PLACES["the server's Agent"], thread: THREAD, input: { steps: [read("thread", "seen")] } });
+      const answers = await Promise.all(["Ana", "Ben", "Ana", "Ben"].map((name, index) => controller.v1("calls", { method: "POST", session: people[name], body: body(`look-${index}`) })));
+      for (const [index, { body: answer }] of answers.entries()) assert.deepEqual([answer.callId, values(answersOf({ result: answer }))], [`look-${index}`, ["by all"]]);
+      assert.deepEqual(dispatched().slice(before).map(({ caller, thread }) => [caller, thread]), Array(2).fill([{ owner: "thread", origin: "trigger" }, THREAD]));
     });
 
     test("everyone in a thread has the same data, and another thread has its own", async () => {
