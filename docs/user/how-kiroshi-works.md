@@ -20,13 +20,11 @@ Desktop verifies the signature, instance ID, status, content type, and exact byt
 - **Kiroshi Agent:** runs alongside one T3 Code server, connects outbound to a single Controller over `/ws/agent` using a pinned Ed25519 key pair, holds server pairing credentials privately beside that server, receives hashed plugin tarballs from the Controller without needing registry access, and runs assigned plugin operations on that host. An Agent starts no frontend HTTP server and holds no schedules. T3 Code [connects people to its server](use-plugins.md#plugins-that-run-on-your-t3-code-servers) when a plugin of theirs runs there.
 - **Combined mode:** runs one Controller and one local Agent in a single standalone installation (for personal loopback or Dev Container use) while still keeping separate `<state>/controller` and `<state>/agent` stores and enforcing the same enrollment, approval, and authorization checks.
 
-## Separation of trust, configuration, and grants
+## Who decides what a plugin does
 
-Kiroshi keeps three independent controls separate so installing or enabling a plugin never silently grants authority:
+A service owner reads what a plugin declares and where its code will run before adding it. Adding or updating a version accepts its declared uses for everyone who uses it. Kiroshi checks each host operation against the package, including calls from jobs, triggers and other plugins. A package that is only trusted runs nowhere until it is placed or a policy assigns it.
 
-1. **Owner package trust:** a service owner stages a package statically, inspects its manifest and detected lifecycle scripts (which Kiroshi never runs), and pins a specific `(pluginId, version, integrity, runtime)` release. Adding a plugin does this and runs it in the places the owner chose, after showing what its code can read in each. A package that is only trusted runs nowhere until it is placed or a policy binding assigns it.
-2. **Layered configuration:** service owners publish versioned team base layers, which apply to everyone at once, while each user changes their own settings in **Settings → Plugins** in Desktop or manages ordered personal layers in `/controller` (applied immediately). A plugin package declares its settings and their limits, and the team base can only make those limits stricter. Enabling a plugin in configuration grants no permission and assigns no target.
-3. **Per-user permission grants:** each user explicitly approves a plugin's declared `required` and `optional` access names. Revoking a grant interrupts the user's in-flight invocations immediately without affecting other users or owner trust. What a thread or the team does without a person, such as a trigger or a shared job, needs nobody's approval: it does what the package declares, where a service owner placed the plugin.
+An owner chooses **Required**, **On by default** or **Optional**. People can turn off any plugin except a required one. A team base can narrow the package’s setting limits. Each person changes their own settings in **Settings → Plugins**.
 
 ## Whose things are
 

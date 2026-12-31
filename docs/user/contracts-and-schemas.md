@@ -18,7 +18,7 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | Kiroshi frontend extension contract 1.4 | [frontend-extensions.schema.v1.json](schemas/frontend-extensions.schema.v1.json) | 65 | Frontend plugin declarations, Desktop extension points through 1.4, settings section scopes, lifecycle payloads, and thread field values |
 | Kiroshi layered configuration 1.0 | [layered-configuration.schema.v1.json](schemas/layered-configuration.schema.v1.json) | 42 | Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics |
 | Kiroshi plugin packages and trust 1.0 | [plugin-packages.schema.v1.json](schemas/plugin-packages.schema.v1.json) | 30 | Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, MCP tool metadata, and background job definitions |
-| Kiroshi service API 1.6 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 201 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.6`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
+| Kiroshi service API 1.6 | [service-contract.api.schema.v1.json](schemas/service-contract.api.schema.v1.json) | 204 | Versioned API requests and responses (`Kiroshi-Api-Version: 1.6`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records |
 | Kiroshi Agent protocol 1.6 | [service-contract.agent.schema.v1.json](schemas/service-contract.agent.schema.v1.json) | 64 | Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports |
 
 ## API versioning and authentication headers
@@ -40,14 +40,14 @@ Kiroshi publishes machine-readable JSON Schemas for its runtime configuration, p
 | `GET /api/pairings`, `POST /api/pairings` | User session | List or create T3 Code server pairings |
 | `GET /api/configuration`, `POST /api/configuration/base`, `PUT /api/configuration/personal` | User / Owner | Read effective configuration and provenance; publish the base, with what is required, locked and set for owners alone, or personal layers |
 | `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |
-| `GET /api/plugins` | User session | Installed plugins with their settings schema, declared access, your grants, and assigned targets. A required plugin says in `setup` what you still have to do. Owners also read where each one can run and how many people use it |
-| `GET /api/plugins/<pluginId>/people` | Owner + API version `1.3` | Whether the plugin is on for each person and which settings and permissions are missing, without any setting values |
+| `GET /api/plugins` | User session | Installed plugins with their settings schema, `use`, `uses`, optional `icon`, and assigned targets. A required plugin says in `setup` what you still have to do. Owners also read where each one can run and how many people use it |
+| `GET /api/plugins/<pluginId>/people` | Owner + API version `1.3` | Whether the plugin is on for each person and which settings are missing, without any setting values |
 | `POST /api/plugins/<pluginId>/check` | Owner + API version `1.3` | Ask a plugin again what is left to do on the Controller or beside one server |
 | `GET /api/plugin-catalog` | Owner + API version `1.2` | List the plugins published on npm and, with API version `1.3`, in the GitHub organizations that an owner added |
 | `GET /api/plugin-sources`, `POST /api/plugin-sources`, `PUT /api/plugin-sources/<organization>`, `DELETE /api/plugin-sources/<organization>` | Owner + API version `1.3` | List where plugins come from; add a GitHub organization with its token, give it another token, and remove it |
 | `POST /api/plugins/stage` | Owner, with API version `1.2` for a listed plugin | Check a package without running it, and list where it can run |
 | `POST /api/plugins/add` | Owner + API version `1.2` | Trust, pin, place and turn on a staged package as one change |
-| `POST /api/plugins/<pluginId>/grants`, `DELETE /api/plugins/<pluginId>/grants` | User session | Approve or revoke your own permission grants |
+| `POST /api/plugins/<pluginId>/grants`, `DELETE /api/plugins/<pluginId>/grants` | User session | Retired. Both return HTTP 410 and change nothing |
 | `POST /api/v1/calls` | Session + API version | Invoke an authorized plugin operation |
 | `GET /api/v1/operations`, `GET /api/v1/availability`, `GET /api/v1/assignment` | Session + API version | Discover usable operations, target availability, and effective assignments |
 | `GET /api/v1/agents`, `POST /api/v1/changes` | Session / Owner + API version | Inspect Agents and apply owner changes (`agent.approve`, `agent.revoke`, `agent.tags`, `reach.confirm`, `plugin.place`, `placement.confirm`, policy bindings) |

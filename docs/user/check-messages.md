@@ -12,9 +12,9 @@ A plugin can look at where a message goes before it leaves the message box, and 
 
 This page builds `@example/freeze`, which asks before a message is sent during a code freeze. It assumes you can [author a plugin](author-plugins.md). Message checks arrived with version `1.3` of the frontend extension contract.
 
-## 1. Ask for the permission
+## 1. Declare the message check
 
-Request the access `message.check` in `package.json`:
+Declare `message.check` in `package.json`:
 
 ```json
 {
@@ -24,7 +24,7 @@ Request the access `message.check` in `package.json`:
   "kiroshi": {
     "pluginId": "example.freeze",
     "hostApi": "^1.0.0",
-    "access": { "required": ["message.check"] },
+    "uses": ["message.check"],
     "configuration": {
       "title": "Code freeze",
       "description": "Asks before a message is sent during a code freeze.",
@@ -37,7 +37,7 @@ Request the access `message.check` in `package.json`:
 }
 ```
 
-A service owner reads it when they add your plugin, and each user before they allow it: **See when you send a message, and hold it back. Kiroshi does not give it the message**. Put it under `optional` when your plugin has other parts that work without it. Until a user allows it, Kiroshi does not call your check and does not draw its choices.
+An owner sees **See when you send a message, and hold it back. Kiroshi does not give it the message** before adding the plugin. Kiroshi calls your check while the plugin is on.
 
 ## 2. Answer for each message, and draw the choices
 

@@ -11,7 +11,7 @@ The Kiroshi Controller exposes explicitly registered plugin tools over a Model C
 ## Prerequisites
 
 - A running Kiroshi Controller with OpenID Connect sign-in configured.
-- At least one installed, trusted, bound, enabled, and user-granted plugin whose backend operation declares a `tool: { name, target }` object.
+- At least one installed, trusted, bound and enabled legacy plugin whose backend operation declares a `tool: { name, target }` object.
 
 ## Call `/mcp` directly over HTTP
 

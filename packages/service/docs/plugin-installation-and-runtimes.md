@@ -1,6 +1,6 @@
 # Kiroshi plugin installation, trust controls and backend runtimes
 
-This guide covers how Kiroshi installs, validates, trusts and pins [plugin packages](../../../docs/specifications/plugin-packages.yml), how owner trust differs from per-user permission grants, what operating system privileges each backend runtime can reach on every target, and how both JavaScript and standalone WebAssembly backends execute.
+This guide covers how Kiroshi installs, validates, trusts and pins [plugin packages](../../../docs/specifications/plugin-packages.yml), how a service owner accepts the declared uses, what operating system privileges each backend runtime can reach on every target, and how both JavaScript and standalone WebAssembly backends execute.
 
 ## Package sources and disabled lifecycle scripts
 
@@ -17,7 +17,7 @@ Kiroshi disables every npm lifecycle script (`preinstall`, `install`, `postinsta
 
 With the owner session and `Kiroshi-Api-Version: 1.2` header, call `GET /api/plugin-catalog` to list plugins whose latest release has a valid Kiroshi manifest and the `kiroshi-plugin` keyword. Add `?query=` to search by words or enter an exact package name to find a package without the keyword. Each result shows its npm scope or maintainers. A repository link appears when npm has provenance that matches the published release and its SHA-512 digest. If npm refuses the request or the Controller cannot reach it, the source state is `unreachable`. The Controller page says “npm is not available right now” and offers **Try again**. Installed plugins continue working.
 
-Send the result's `source`, `packageName` and `version` to `POST /api/plugins/stage` with the same header. The Controller checks that release without running its code and returns the permissions, target choices and exposure for review. For these npm packages, metadata requests take no redirects and tarball requests can take up to three HTTPS redirects within `registry.npmjs.org`.
+Send the result's `source`, `packageName` and `version` to `POST /api/plugins/stage` with the same header. The Controller checks that release without running its code and returns the declared uses, target choices and exposure for review. For these npm packages, metadata requests take no redirects and tarball requests can take up to three HTTPS redirects within `registry.npmjs.org`.
 
 ## Plugins of a GitHub organization
 
@@ -61,21 +61,20 @@ An answer of 401 or 403 to the token, or of 404 to the listing, makes the source
 
 ### Adding and updating in one request
 
-`POST /api/plugins/add` and `POST /api/plugins/update` ([`src/extensions/adding.mjs`](../src/extensions/adding.mjs)) each make one change of what trusting, placing, publishing a team base and approving permissions do separately. An update places the plugin anew and publishes a team base only when the request says so, and approves the required permissions that the version adds. The Controller decides with the contract's `addPlugin` or `updatePlugin`, loads the backend in a disposable worker, and decides again on the records as they are then.
+`POST /api/plugins/add` and `POST /api/plugins/update` ([`src/extensions/adding.mjs`](../src/extensions/adding.mjs)) accept the declared uses when trusting and placing a version. An update changes placement or publishes a team base only when the request says so. The Controller decides with the contract's `addPlugin` or `updatePlugin`, loads the backend in a disposable worker, and decides again on the records as they are then.
 
-The change replaces `plugins.json`, `grants.json`, `configuration.json` and `agents.json`, or those of them that it changes. The Controller first keeps the package's tarballs and writes what each file held to `<state>/controller/adding.json`. Then it writes the files without a pause, the placement last, and only after the last one does the change hold in memory. So a save that fails changes nothing: the Controller puts the files back, answers with an error, and the version that ran runs on. When the disk does not even take that, the files go back before the next such change or at the next start. When the Controller finds `adding.json` at startup, it puts back every file that still holds what the change wrote, before it reads any of them. The placement goes back first, because its history says whether the change was finished, and `adding.json` stays until every file is back. The change's entry in the history keeps the result under the owner's request ID. It answers a repeated request, and tells a change that was finished from one that was not.
+The change replaces `plugins.json`, `configuration.json` and `agents.json`, or those of them that it changes. The Controller first keeps the package's tarballs and writes what each file held to `<state>/controller/adding.json`. Then it writes the files without a pause, the placement last, and only after the last one does the change hold in memory. So a save that fails changes nothing: the Controller puts the files back, answers with an error, and the version that ran runs on. When the disk does not even take that, the files go back before the next such change or at the next start. When the Controller finds `adding.json` at startup, it puts back every file that still holds what the change wrote, before it reads any of them. The placement goes back first, because its history says whether the change was finished, and `adding.json` stays until every file is back. The change's entry in the history keeps the result under the owner's request ID. It answers a repeated request, and tells a change that was finished from one that was not.
 
 Removing a plugin works the same way, with `plugins.json`, `configuration.json` when an owner decided something for the plugin, and `agents.json`. So a plugin is installed with its placement, requirement, locks and owner settings, or all of them are gone.
 
 A plugin with only a browser bundle has a placement like any other, which decides who loads the bundle. No code of it runs on a target, so placing it exposes nothing, an Agent receives no package for it, and only its host API range counts as a runtime requirement.
 
-## Owner trust, user grants and actual OS account access
+## Owner trust and actual OS account access
 
-Owner package trust, layered configuration enablement and user permission grants are three distinct controls:
+Adding or updating a plugin accepts its declared uses. Kiroshi checks the installed manifest on every host operation.
 
-- **Owner trust** binds a specific `(pluginId, version, integrity, runtime)` release. Only a service owner can trust, pin, upgrade, remove or revoke trust. Owner trust grants no user any runtime permission.
-- **Configuration enablement** (`enabled: true` in base or personal layers) controls whether a user wants to use a plugin. Enabling a plugin grants no permission and assigns no target.
-- **User permission grants** (`grantUserAccess`, `revokeUserAccess`) record the declared `required` and `optional` access names a user approved for one plugin. Revoking a user's grant takes effect immediately and interrupts their in-flight invocations of that plugin as `interrupted` (`access_revoked`) without revoking owner trust or affecting other users.
+- **Owner trust** binds a specific `(pluginId, version, integrity, runtime)` release. Only a service owner can trust, pin, upgrade, remove or revoke trust.
+- **Configuration enablement** (`enabled: true` in base or personal layers) controls whether a user wants to use a plugin. An owner can require a plugin for everyone. Enabling it assigns no target.
 
 ### Ambient operating system privileges by target
 

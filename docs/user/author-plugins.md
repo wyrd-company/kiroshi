@@ -10,7 +10,7 @@ A Kiroshi plugin is a standard npm-format package carrying a `kiroshi` manifest 
 
 ## 1. Declare the `package.json` manifest
 
-Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and optional `frontend.module`. To give users settings, add `configuration`, as [Add settings to a plugin](plugin-settings.md) describes:
+Declare `kiroshi.pluginId`, `hostApi`, `uses`, `backend`, and optional `frontend.module`. To give users settings, add `configuration`, as [Add settings to a plugin](plugin-settings.md) describes:
 
 ```json
 {
@@ -20,25 +20,21 @@ Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and option
   "kiroshi": {
     "pluginId": "example.notes",
     "hostApi": "^1.0.0",
-    "access": {
-      "required": ["state.read"],
-      "optional": ["state.write"]
-    },
+    "uses": ["state.read", "state.write"],
     "frontend": {
       "module": "frontend.mjs"
     },
     "backend": {
       "runtime": "javascript",
       "module": "backend.mjs",
-      "backendContract": "1.0",
+      "backendContract": "1.6",
       "operations": [
         {
           "name": "example.notes/v1/read",
           "input": { "type": "object", "required": ["key"], "properties": { "key": { "type": "string" } } },
           "result": { "type": "object", "required": ["value"], "properties": { "value": { "type": "string" } } },
           "access": ["state.read"],
-          "thread": "none",
-          "tool": { "name": "read-note", "target": "controller" }
+          "thread": "none"
         }
       ]
     }
@@ -46,7 +42,9 @@ Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and option
 }
 ```
 
-Including a `tool: { name, target }` block exposes the operation over `/mcp` as `example.notes__read-note`. Operations without `tool` stay callable from UI widgets, clients, background jobs, and server-side event triggers without being exposed to MCP clients.
+List each host capability once in `uses`. Each operation’s `access` must be a subset. Kiroshi refuses undeclared host operations, including from jobs, triggers and nested calls. A service owner accepts the list when adding or updating your package. A frontend-only package needs no backend contract. A backend with `uses` needs contract `1.6`. Do not combine `uses` with the legacy operation field `tool` or the old top-level `access`.
+
+For a 0.6 package Kiroshi combines `access.required` and `access.optional`. A name must appear only once. JSON Schema checks overlap between the lists for built-in names. It cannot compare arbitrary strings across arrays, so the Controller checks custom and scoped names too. A backend declaring `config.read` or a trigger needs at least contract `1.1`. A frontend alone can declare `config.read` without a backend.
 
 To react automatically when a new thread is created on a T3 Code server that Kiroshi is connected to (for example, to prepare something for the thread on that server's Agent), declare `backend.triggers` under `backendContract` `1.1`:
 
@@ -176,7 +174,7 @@ Before `1.6` there is no `owner`, and every value is the person's. A package tha
 
 The `shared.*` operations keep entries for the team that every user of your plugin on the same Controller can list, read, change and delete, each with a revision, so that nobody overwrites a change they have not seen. They work the same on the Controller and on an Agent.
 
-Request `shared.read` to list and read, and `shared.write` to write and delete, and declare a backend with `backendContract` `1.2`. A package without a backend cannot request them. Each user approves both separately from `state.read` and `state.write`, so they know that your plugin shares data.
+Request `shared.read` to list and read, and `shared.write` to write and delete, and declare a backend with `backendContract` `1.2`. A package without a backend cannot request them. Declare them separately from `state.read` and `state.write` so the owner can see that your plugin shares data.
 
 | Operation | Input | Result |
 | --- | --- | --- |
@@ -348,4 +346,4 @@ Pack a `CHANGELOG.md` with a heading for each version. Before an update, an owne
 
 The version can stand in brackets, after a `v`, or before a date, as in `## [1.1.0] - 2026-12-27`. Headings, lists, bold text, code and `https` links are drawn. Everything else shows as you wrote it.
 
-An update changes the plugin for everyone at once and has no way back, so a new version has to read the data that earlier ones stored. A new required permission stops the plugin for each user until they approve it.
+An update changes the plugin for everyone at once and has no way back, so a new version has to read the data that earlier ones stored. The owner sees new uses before installing the update for everyone.

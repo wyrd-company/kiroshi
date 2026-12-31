@@ -20,18 +20,14 @@ To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.
 
 ## 1. Add a plugin
 
-![Adding the plugin Issue Links from the list: choosing Add plugin, then View, then Add Issue Links, until it runs on the Controller and one server](assets/controller-add-plugin.gif)
-
-The recording chooses **Add plugin** on an empty start page, **View** beside Issue Links in the list, and **Add Issue Links**. The plugin's page then shows it running on the Kiroshi Controller and on the server studio.
-
 1. On **Plugins**, choose **Add plugin**. The page lists the plugins published on npm and those of the [GitHub organizations you added](#list-the-plugins-of-a-github-organization), with who published each and which repository it was built from. A plugin that says **Nothing proves where its code comes from** could have been built from anything. Type in the search box to narrow the list, or type the exact name of a package that is not in it.
 2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
-3. Read **What it can do**: the permissions each user is asked for, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it once to check it, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
+3. Read **What it can do**: the operations the plugin declares, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it once to check it, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
-5. Choose who uses it. **On for everyone** turns it on for each user until they turn it off. When the plugin runs on servers, T3 Code then also [connects Kiroshi](use-plugins.md#plugins-that-run-on-your-t3-code-servers) to those servers for each of them. **Required** turns it on for everyone and starts with the settings the plugin suggests. You can [choose what people must fill in](#require-a-plugin-and-check-who-has-finished) on the plugin's **People** view once you add it. **People turn it on** leaves it off until a user turns it on.
-6. Choose **Add**. This also approves the plugin's required permissions for you. Every other user approves them in T3 Code, under **Settings → Plugins**.
+5. Choose who uses it. **Optional** is selected to start with. People turn it on for themselves. **On by default** turns it on for everyone who has no personal choice. They can turn it off. **Required** keeps it on for everyone. You can [choose what people must fill in](#require-a-plugin-and-check-who-has-finished) on the **People** tab.
+6. Choose **Add**. You accept what the package declares for everyone who uses the plugin. Nobody has to approve it again.
 
-![The Add plugin screen with Required selected, showing which settings people will be asked for](assets/controller-add-plugin.png)
+![Adding Link Titles with Optional selected and a list of what it can do](assets/controller-add-plugin.png)
 
 When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
 
@@ -66,7 +62,7 @@ To remove an organization, choose the cross beside its name. Its plugins leave t
 
 ### See whether a plugin works and change where it runs
 
-![The start page with three installed plugins, who uses each and whether it works](assets/controller-plugins.png)
+![Link Titles on by default and working for both people](assets/controller-plugins.png)
 
 **Plugins** shows for each plugin how many people use it and whether it works. Choose a plugin to see each place it runs:
 
@@ -107,18 +103,14 @@ Kiroshi asks such a plugin what is left by itself, once it runs on a server and 
 
 ### Require a plugin and check who has finished
 
-![Requiring Commit Identity, adding SSH public key to the required settings, putting setup first and seeing who still needs to set up the plugin](assets/controller-plugin-people.gif)
-
-The recording adds Commit Identity as **Required** using the suggested settings. On **People**, it adds **SSH public key**, chooses **Put it before everything else**, and saves. The table shows who has finished and what each person still needs.
-
 1. On **Plugins**, open the plugin and choose **People**. You can also follow **Choose which ones are required** from **Each person's own** in **Settings**.
 2. In **Who uses it**, choose **Required**. In **What each person must fill in**, select the settings every person needs to provide. Kiroshi starts with the plugin's suggestions and shows how many people your choices would ask to set up the plugin.
-3. Leave **Remind them** selected if people can work while they finish setup. Choose **Put it before everything else** to show only sign-in and the required setup in T3 Code with Kiroshi until they finish. Running work continues underneath. The bundled frontend, the mobile app and other clients never show this screen. The guide for users shows [the screen and what helps when they cannot finish](use-plugins.md#when-the-setup-comes-before-everything-else).
-4. Choose **Save**. Kiroshi tells you who is asked and when. The **People** table shows who has finished and which settings or permissions are still missing. Return to the page to see updated progress.
+3. Select **Remind them** if people can work while they finish setup. Choose **Put it before everything else** to show only sign-in and the required setup in T3 Code with Kiroshi until they finish. Running work continues underneath. The bundled frontend, the mobile app and other clients never show this screen. The guide for users shows [the screen and what helps when they cannot finish](use-plugins.md#when-the-setup-comes-before-everything-else).
+4. Choose **Save**. Kiroshi tells you who is asked and when. The **People** table shows who has finished and which settings are still missing. Return to the page to see updated progress.
 
 When you put a setup before everything else by mistake, open this page in a browser, choose **Remind them** and then **Save**. The windows of people who are signed in are free at once. One that waits for somebody to sign in follows when it comes to the front, and after a minute at the latest.
 
-![The People view for Commit Identity, showing what the owner requires and each person's setup progress](assets/controller-plugin-people.png)
+![The People tab with On by default selected and both people using Link Titles](assets/controller-plugin-people.png)
 
 ### Set a plugin's values for everyone
 
@@ -162,10 +154,6 @@ A plugin can have Kiroshi sign the calls of a connection. The service then learn
 
 ### Update a plugin
 
-![Updating the plugin Issue Links: choosing Update to 1.3.0 on the start page, reading what is new, and choosing Update to 1.3.0, until the new version runs on the Controller and two servers](assets/controller-update-plugin.gif)
-
-The recording chooses **Update to 1.3.0** beside Issue Links on the start page, reads what is new and what the new version can do, and chooses **Update to 1.3.0** below it. The plugin's page then shows the new version running on the Kiroshi Controller and on two servers.
-
 Kiroshi looks for a newer version of each plugin that came from npm or from one of your GitHub organizations when it starts, every six hours, and when a service owner opens the start page. When npm or GitHub asks Kiroshi to wait, it waits for as long as they say. Only service owners are told.
 
 In T3 Code, choose **Review update** in the sidebar, in **Settings → Plugins**, or beside the version on the plugin’s page. A sign-in or required setup takes priority in the sidebar. When several updates are available, **Review updates** opens the Controller’s start page so you can pick one. If you’re already signed in at your identity provider, the browser takes you straight to the page you opened. When the update is installed, its notice clears in every open T3 Code window.
@@ -173,10 +161,10 @@ In T3 Code, choose **Review update** in the sidebar, in **Settings → Plugins**
 ![The start page saying that three updates are available, with a button for each](assets/controller-updates.png)
 
 1. On **Plugins**, choose **Update to** with the version beside the plugin.
-2. Read **What's new**, which the plugin's author wrote, and **What it can do**. It also names each server that the new version starts on. A new permission is asked of each user who uses the plugin. The plugin waits for each of them until they approve it, and updating approves it for you.
+2. Read **What's new**, which the plugin's author wrote, and **What it can do**. It also names each server that the new version starts on. Updating accepts new uses for everyone who has the plugin on.
 3. Choose **Update to** with the version. Each place installs the new version, and calls that are running finish on the old one. There is no way back to the version before.
 
-![The page for an update, with what is new, a new permission and what the code can read](assets/controller-update-plugin.png)
+![The update to Link Titles adds the ability to read data it saved for you](assets/controller-update-plugin.png)
 
 When the new version does not fit your setup, the page says so and nothing changes until you decide:
 
@@ -190,11 +178,13 @@ To install a package from a local folder or another registry, or a newer version
 
 ### Add a plugin through the API
 
+Use `Kiroshi-Api-Version: 1.6` to read `uses` and the optional `icon` on each published plugin, on the `plugin` in a staged package and on each installed plugin. The installed plugin also says how it is offered in `use`. Older staged replies list the uses as required and leave optional access empty. An old client trying to grant or revoke permission gets HTTP 410.
+
 Kiroshi disables all npm lifecycle scripts during staging, packing, Controller installation, and registry-free Agent sync.
 
 1. **Find a published plugin (`GET /api/plugin-catalog`):** lists the npm packages with the keyword `kiroshi-plugin`, with who published each. Add `?query=<words>` to search, or give an exact package name. With `Kiroshi-Api-Version: 1.3` it also lists the plugins of the GitHub organizations you added, and `&source=github:<organization>` or `&source=npm` asks one source alone. The full name of a package of one of your organizations goes to GitHub, and to npm only when GitHub has no such package. Each source has a state: `listed`, `unreachable`, or `refused` when GitHub does not accept its token.
 2. **Stage the package (`POST /api/plugins/stage`):** send the `source`, `packageName` and `version` of a listed plugin. For a package that is not listed, name a public registry, private registry (with in-memory Bearer auth and redirects refused), or local directory. Kiroshi fetches or packs the package, checks SHA-512 integrity, validates the `kiroshi` manifest, and executes none of its code. The answer's `places` say whether the plugin can run on the Controller and on each approved Agent, and `exposure` says what its code can read there.
-3. **Add it (`POST /api/plugins/add`):** trusts and pins the version, runs it in the places you choose, sets who uses it, and approves its required permissions for you, as one change. Before anything changes, Kiroshi checks dependencies and target compatibility and loads the backend once in a disposable worker on the Controller.
+3. **Add it (`POST /api/plugins/add`):** trusts and pins the version, runs it in the places you choose, and sets who uses it in one change. Before anything changes, Kiroshi checks dependencies and target compatibility and loads the backend once in a disposable worker on the Controller.
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
@@ -223,11 +213,11 @@ curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
 | `requestId` | An ID you choose. Send the same request again when you got no answer: it returns the first result and adds nothing |
 | `stagedId` | The staged package's ID. Restarting the Controller drops staged packages |
 | `places` | `"everywhere"` for each place it can run, also on Agents you approve later, or a list of `{ "kind": "controller" }` and `{ "kind": "agent", "agentId": "<agent-id>" }` |
-| `use` | `"on"` turns it on for everyone until a user turns it off. `"off"` leaves it off until a user turns it on. `"required"`, with `Kiroshi-Api-Version: 1.3`, turns it on for everyone and lets nobody turn it off, and asks each user for the settings that the plugin suggests. The team base records your choice |
+| `use` | `"on"` turns it on for everyone until a user turns it off. `"off"` leaves it off until a user turns it on. `"required"`, with `Kiroshi-Api-Version: 1.3`, turns it on for everyone and lets nobody turn it off. The team base records your choice |
 | `confirm` | The `exposure` of each place you chose, and of each place marked `byPolicy` because one of your own policies runs the plugin there, in the order of `places`. Leave out places without one |
 | `expectedRevision`, `expectedBaseRevision` | The `revision` and `baseRevision` of the staging answer |
 
-When an Agent joined or anything else changed what the plugin exposes, Kiroshi refuses with `exposure_unconfirmed` and answers with the list as it is. When only the assignment or the team base changed, it refuses with `revision_conflict`. Stage the package again, and review it. Users who are signed in get the plugin at once, and each of them approves its permissions.
+When an Agent joined or anything else changed what the plugin exposes, Kiroshi refuses with `exposure_unconfirmed` and answers with the list as it is. When only the assignment or the team base changed, it refuses with `revision_conflict`. Stage the package again, and review it. Users who are signed in get the plugin at once.
 
 To install a newer version of a plugin, [update it](#update-a-plugin-through-the-api), which leaves alone who uses it and what you require. Adding it again sets both anew. A plugin that is required already keeps the settings you ask for and whether they come first, when you send `"required"` again and in any request with an API version before `1.3`. With `1.3`, `"on"` and `"off"` lift the requirement.
 
@@ -252,8 +242,8 @@ Kiroshi refuses with `source_refused` when GitHub knows no such organization or 
 
 `GET /api/plugins` gives a service owner the `update` of each plugin, the newer version and when it was published, or `null`. On the event WebSocket, an API `1.3` connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when a newer version is found.
 
-1. **Stage the version (`POST /api/plugins/stage`):** send `{"pluginId":"<plugin-id>","version":"<version>"}` with `Kiroshi-Api-Version: 1.3`. Kiroshi fetches it from where the plugin came from and runs none of its code. The answer holds the notes from the package's changelog, the permissions it adds and removes, how many people have to approve something, what its code can read, the places it has to leave as `blocked`, and the team settings it does not accept as `conflicts`. Its `offer` holds the `places` and `confirm` to send when you leave everything as Kiroshi suggests, and names each place that the update starts the plugin on.
-2. **Install it (`POST /api/plugins/update`):** send the members of the table. The version is trusted and pinned, and its added required permissions are approved for you, as one change.
+1. **Stage the version (`POST /api/plugins/stage`):** send `{"pluginId":"<plugin-id>","version":"<version>"}` with `Kiroshi-Api-Version: 1.6`. Kiroshi fetches it from where the plugin came from and runs none of its code. The answer holds the notes from the package's changelog, the new version’s `plugin.uses` to compare with the installed list, what its code can read, the places it has to leave as `blocked`, and the team settings it does not accept as `conflicts`. Its `offer` holds the `places` and `confirm` to send when you leave everything as Kiroshi suggests, and names each place that the update starts the plugin on.
+2. **Install it (`POST /api/plugins/update`):** send the members of the table. The version is trusted and pinned with all its declared uses in one change.
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/update \
@@ -314,7 +304,7 @@ For the Controller itself, send `{ "kind": "controller" }` as the target. Kirosh
 ### Versions Kiroshi refuses
 
 - **An older version than the pinned one,** whichever request brings it (`incompatible_upgrade`, naming the pinned version). None of its code is loaded, and the working version stays.
-- **A version from somewhere else than the installed plugin,** also under **Advanced** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#4-replace-a-faulty-version-or-remove-a-plugin) and add it again. Then set again what you required of people, what you locked, the owner settings, and where it runs. What people set, allowed and saved comes back.
+- **A version from somewhere else than the installed plugin,** also under **Advanced** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#4-replace-a-faulty-version-or-remove-a-plugin) and add it again. Then set again what you required of people, what you locked, the owner settings, and where it runs. What people set and saved comes back.
 - **A version that a place it runs on cannot run,** also while that Agent is offline (`incompatible_upgrade`, naming the Agent).
 - **A version that is not meant for a place it runs on,** such as one for the Controller alone while the plugin also runs on servers (`incompatible_upgrade`, naming each Agent). Choose where the plugin runs first, or update it on its page, which asks you.
 - **A version whose settings schema contradicts the latest team base** (`incompatible_upgrade`): a setting with another type, no `enum` value left in common, limits no value can meet, or a value the team base sets that the version refuses. The answer names the conflict.
@@ -382,16 +372,16 @@ T3 Code asks each user who has not filled in everything, once on each computer a
 
 They apply to everyone at once, also to a user whose own settings conflict with the base. Kiroshi keeps what a user chose, and uses it again when you lift the requirement or the lock. Send each member whole, with every plugin in it. A member that you leave out stays as it was, and `null` clears it. Kiroshi refuses a base that requires, locks or sets something the installed plugin does not have (`invalid_schema`).
 
-`GET /api/plugins/<plugin-id>/people` with `Kiroshi-Api-Version: 1.3` lists each user with what is `missing`: settings by name and permissions, never a value. `unset` also names the settings of their own that you do not require.
+`GET /api/plugins/<plugin-id>/people` with `Kiroshi-Api-Version: 1.3` lists each user with what is `missing`: settings by name, never a value. `unset` also names the settings of their own that you do not require.
 
 ### When a base conflicts with a user's settings
 
-If a base update conflicts with a user's personal layers, Kiroshi keeps that user on their last valid revision and reports the exact conflicting layer, plugin, and setting. If a plugin upgrade refuses a value the user saved and no earlier settings of theirs are valid, only that plugin falls back to its team base entry, or turns off, and the user's other plugins keep their settings. Enabling a plugin in configuration grants no permission and assigns no target.
+If a base update conflicts with a user's personal layers, Kiroshi keeps that user on their last valid revision and reports the exact conflicting layer, plugin, and setting. If a plugin upgrade refuses a value the user saved and no earlier settings of theirs are valid, only that plugin falls back to its team base entry, or turns off, and the user's other plugins keep their settings. Enabling a plugin in configuration assigns no target.
 
 ## 4. Replace a faulty version or remove a plugin
 
 - **Versions only go forward:** there is no way back to an earlier version. When a new version is faulty, turn the plugin off or remove it until its author publishes a fixed one.
-- **Removal:** choose **Versions** on the plugin's page, then **Remove**. `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first. Kiroshi also clears what you required, locked and set as owner settings for the plugin, and where it runs. When you add the plugin again, set these again. What people set, allowed and saved comes back, and so do the other values that you set for everyone.
+- **Removal:** choose **Versions** on the plugin's page, then **Remove**. `DELETE /api/plugins/<plugin-id>` removes a plugin from every place it runs. Kiroshi refuses while one of your own policies includes it (`plugin_in_policy`) or another installed plugin depends on it (`incompatible_upgrade`). Change that policy or remove the dependent first. Kiroshi also clears what you required, locked and set as owner settings for the plugin, and where it runs. When you add the plugin again, set these again. What people set and saved comes back, and so do the other values that you set for everyone.
 
 ## Verify the setup
 

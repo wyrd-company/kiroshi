@@ -12,7 +12,7 @@ This page builds one small package, `@example/identity`, that does all three. It
 
 ## 1. Declare the settings
 
-Add `configuration` to the `kiroshi` manifest. The backend below reads the settings, so the package also asks for the `config.read` permission and declares `backendContract` `1.1`:
+Add `configuration` to the `kiroshi` manifest. The backend below reads the settings, so the package lists `config.read` in `uses` and declares `backendContract` `1.6`:
 
 ```json
 {
@@ -22,7 +22,7 @@ Add `configuration` to the `kiroshi` manifest. The backend below reads the setti
   "kiroshi": {
     "pluginId": "example.identity",
     "hostApi": "^1.0.0",
-    "access": { "required": ["config.read"] },
+    "uses": ["config.read"],
     "configuration": {
       "title": "Git identity",
       "description": "Chooses who your agents commit as.",
@@ -50,7 +50,7 @@ Add `configuration` to the `kiroshi` manifest. The backend below reads the setti
     "backend": {
       "runtime": "javascript",
       "module": "backend.mjs",
-      "backendContract": "1.1",
+      "backendContract": "1.6",
       "operations": [
         {
           "name": "example.identity/v1/discover",
@@ -65,7 +65,7 @@ Add `configuration` to the `kiroshi` manifest. The backend below reads the setti
 }
 ```
 
-A plugin with no `frontend` gets the same page. The settings stay editable while the plugin is off, lacks a permission or has no target online.
+A plugin with no `frontend` gets the same page. The settings stay editable while the plugin is off or has no target online.
 
 ### Setting types
 
@@ -264,7 +264,7 @@ Both resolve to `{ ok: true, settings }` or `{ ok: false, code, message, conflic
 
 Save user choices this way and not with `state.write`. Settings saved here follow the team's defaults and limits, show where they came from, and can be reset.
 
-The panel shows only while the plugin is on, has its required permissions and has a target that can run it. Kiroshi shows the reason in its place otherwise.
+The panel shows only while the plugin is on and has a target that can run it. Kiroshi shows the reason in its place otherwise.
 
 ## 4. Change the schema in a later version
 
@@ -275,7 +275,7 @@ The panel shows only while the plugin is on, has its required permissions and ha
 
 ## Check it
 
-1. Stage and trust the package on a development Controller, then bind it to an online Agent that supports backend contract `1.1`, as [Manage plugins, policies, and layered configuration](manage-plugins-and-policies.md) describes. The panel asks Agents only, so bound to the Controller alone it stays empty.
+1. Stage and trust the package on a development Controller, then bind it to an online Agent that supports backend contract `1.6`, as [Manage plugins, policies, and layered configuration](manage-plugins-and-policies.md) describes. The panel asks Agents only, so bound to the Controller alone it stays empty.
 2. Add that Agent's T3 Code server to Desktop, if it is not Desktop's own. [Enroll and manage Kiroshi Agents](manage-agents.md) covers enrolling and checking the Agent.
-3. Open **Settings → Plugins** in Desktop, turn the plugin on and approve its permission. T3 Code connects the server, and the panel lists the identities.
+3. Open **Settings → Plugins** in Desktop, turn the plugin on. T3 Code connects the server, and the panel lists the identities.
 4. Change a setting and choose an identity. Both show your personal layer as their source, and `GET /api/configuration` lists them under `effective`.
