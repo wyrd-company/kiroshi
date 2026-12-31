@@ -4,12 +4,13 @@ import {
   THREAD_DETAILS_PANEL_ICON_ACTION_CLASS,
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_ROW_CLASS,
+  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "../../components/chat/threadDetailsPanelStyles";
 import { CheckIcon } from "lucide-react";
 import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSub, MenuSubPopup, MenuSubTrigger } from "../../components/ui/menu";
 import { Popover, PopoverPopup } from "../../components/ui/popover";
 import { cn } from "../../lib/utils";
-import type { MenuAction, MenuItem as Entry, ViewParts } from "../frontend-extensions/index.ts";
+import type { MenuAction, MenuItem as Entry, RowOptions, ViewParts } from "../frontend-extensions/index.ts";
 import { iconMask } from "./composer-buttons.ts";
 
 const control = "flex shrink-0 cursor-pointer items-center border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
@@ -37,6 +38,60 @@ function button(doc: Document, activate: () => void, signal: AbortSignal) {
   return node;
 }
 
+function makeRow(doc: Document, signal: AbortSignal, options: RowOptions) {
+  const { action, details, expanded, menu, icon, label, value, tone } = options;
+  const color = tone === "warning" ? "text-warning-foreground" : tone === "error" ? "text-destructive-foreground" : undefined;
+  const arrow = menu || details !== undefined || expanded !== undefined;
+  const body = details && doc.createElement("div");
+  const activate = body ? () => {
+    body.hidden = !body.hidden;
+    row.ariaExpanded = String(!body.hidden);
+  } : options.activate;
+  const row = activate ? button(doc, activate, signal) : doc.createElement("div");
+  row.className = cn(
+    activate ? [control, THREAD_DETAILS_PANEL_ROW_CLASS] : ["flex items-center", THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS],
+    "group/row",
+    !action && "empty:hidden",
+    arrow && "pe-0",
+    action && !arrow && "pe-8",
+    !activate && "[&>button:last-child]:-me-[calc(--spacing(1.5)+1px)]",
+  );
+  if (icon) row.append(glyph(doc, icon, cn(THREAD_DETAILS_PANEL_ICON_CLASS, color)));
+  if (label !== undefined) row.append(text(doc, label, cn("min-w-0 flex-1 truncate", value === undefined && color)));
+  if (value !== undefined) row.append(text(doc, value, cn("ms-auto max-w-1/2 truncate text-xs font-normal text-muted-foreground", color)));
+  if (arrow) {
+    if (menu) row.ariaHasPopup = "menu";
+    row.ariaExpanded = String(expanded ?? false);
+    // Match ThreadDetailsControl's select-icon column, including its transparent end border.
+    const slot = doc.createElement("span");
+    slot.className = cn("order-last -me-px ms-auto flex w-8 shrink-0 justify-center", action && "ms-6");
+    slot.append(glyph(doc, down, cn(
+      THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+      !menu && "-rotate-90 transition-transform group-aria-expanded/row:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/row:rotate-90",
+    )));
+    row.append(slot);
+  }
+
+  // The action sits over its reserved space in the primary control, as a sibling button.
+  const block = action || body ? doc.createElement("div") : row;
+  block.dataset.kiroshiRow = "";
+  if (block !== row) {
+    block.className = "relative";
+    block.append(row);
+  }
+  if (action) {
+    action.className = cn(action.className, "absolute top-1", arrow ? "end-8" : "end-1");
+    block.append(action);
+  }
+  if (body && details) {
+    body.hidden = !expanded;
+    body.className = cn("mx-px px-2.5 py-1 text-xs text-muted-foreground", icon && "ps-9");
+    body.append(details);
+    block.append(body);
+  }
+  return block;
+}
+
 function menuLabel(item: Entry) {
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -57,6 +112,12 @@ function menuAction(item: MenuAction, index: number, close: () => void) {
     : <MenuCheckboxItem key={index} checked={item.checked} indicatorPlacement="end" onClick={activate}>{menuLabel(item)}</MenuCheckboxItem>;
 }
 
+type OpenChange = (open: boolean, details: { event: Event; reason: string; cancel(): void }) => void;
+
+function primaryControl(target: HTMLElement) {
+  return target.querySelector<HTMLElement>(":scope[data-kiroshi-row] > button:first-child") ?? target;
+}
+
 function anchorName(anchor: HTMLElement) {
   return anchor.ariaLabel || anchor.textContent || anchor.title;
 }
@@ -66,44 +127,39 @@ export function useViewParts() {
   const [overlay, setOverlay] = useState<ReactElement | null>(null);
 
   function createParts(doc: Document, signal: AbortSignal): ViewParts {
-    let dismiss: (() => void) | undefined;
-    function show(anchor: HTMLElement, render: (close: () => void) => ReactElement) {
+    let active: { anchor: HTMLElement; close: () => void } | undefined;
+    function show(anchor: HTMLElement, render: (close: () => void, onChange: OpenChange) => ReactElement) {
       if (signal.aborted) return () => {};
-      dismiss?.();
+      const toggle = active?.anchor === anchor;
+      active?.close();
+      if (toggle) return () => {};
       const close = () => {
-        if (dismiss !== close) return;
-        dismiss = undefined;
+        if (active?.close !== close) return;
+        active = undefined;
         signal.removeEventListener("abort", close);
         if (anchor.ariaHasPopup) anchor.ariaExpanded = "false";
         setOverlay(null);
       };
-      dismiss = close;
+      active = { anchor, close };
       signal.addEventListener("abort", close, { once: true });
       if (anchor.ariaHasPopup) anchor.ariaExpanded = "true";
-      setOverlay(render(close));
+      setOverlay(render(close, (open, details) => {
+        if (open) return;
+        // Let the trigger's click toggle the overlay after pointerdown and focus move.
+        const event = details.event;
+        const target = /^(focus|blur)/.test(event.type) ? (event as FocusEvent).relatedTarget : event.target;
+        if ((details.reason === "outside-press" || details.reason === "focus-out") &&
+            target instanceof doc.defaultView!.Node && anchor.contains(target)) {
+          details.cancel();
+          return;
+        }
+        close();
+      }));
       return close;
     }
 
     return {
-      row(options = {}) {
-        const { activate, expanded, menu, icon, label, value } = options;
-        const row = activate ? button(doc, activate, signal) : doc.createElement("div");
-        row.dataset.kiroshiRow = "";
-        row.className = cn(control, THREAD_DETAILS_PANEL_ROW_CLASS, "group/row empty:hidden", !activate && "cursor-default");
-        if (icon) row.append(glyph(doc, icon, THREAD_DETAILS_PANEL_ICON_CLASS));
-        if (label !== undefined) row.append(text(doc, label, "min-w-0 flex-1 truncate"));
-        if (value !== undefined) row.append(text(doc, value, "ms-auto max-w-1/2 truncate text-xs font-normal text-muted-foreground"));
-        if (menu || expanded !== undefined) {
-          if (menu) row.ariaHasPopup = "menu";
-          row.ariaExpanded = String(expanded ?? false);
-          row.append(glyph(doc, down, cn(
-            THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-            "order-last ms-auto",
-            !menu && "-rotate-90 transition-transform group-aria-expanded/row:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/row:rotate-90",
-          )));
-        }
-        return row;
-      },
+      row: (options = {}) => makeRow(doc, signal, options),
       iconButton(title, icon, activate) {
         const action = button(doc, activate, signal);
         action.className = cn(control, THREAD_DETAILS_PANEL_ICON_ACTION_CLASS);
@@ -111,9 +167,10 @@ export function useViewParts() {
         action.append(glyph(doc, icon, THREAD_DETAILS_PANEL_ICON_CLASS));
         return action;
       },
-      menu(anchor, items) {
-        return show(anchor, (close) => (
-          <Menu open onOpenChange={(open) => { if (!open) close(); }}>
+      menu(target, items) {
+        const anchor = primaryControl(target);
+        return show(anchor, (close, onChange) => (
+          <Menu open modal={false} onOpenChange={onChange}>
             <MenuPopup aria-label={anchorName(anchor)} anchor={anchor} align="start" finalFocus={() => anchor}>
               {items.map((item, index) => item.items ? (
                 <MenuSub key={index}>
@@ -125,11 +182,21 @@ export function useViewParts() {
           </Menu>
         ));
       },
-      popup(anchor, content) {
-        return show(anchor, (close) => (
-          <Popover open onOpenChange={(open) => { if (!open) close(); }}>
-            <PopoverPopup aria-label={anchorName(anchor)} anchor={anchor} finalFocus={() => anchor} padding="compact" className="max-w-[calc(100vw-2rem)]">
-              <div className="max-h-(--available-height) overflow-auto" ref={(node) => { node?.append(content); }} />
+      popup(target, content) {
+        const anchor = primaryControl(target);
+        return show(anchor, (_, onChange) => (
+          <Popover open onOpenChange={onChange}>
+            <PopoverPopup
+              aria-label={anchorName(anchor)}
+              anchor={anchor}
+              finalFocus={() => anchor}
+              padding="compact"
+              className="max-w-[calc(100vw-2rem)] text-sm has-[input:focus-visible]:border-ring"
+            >
+              <div
+                className="[&_input:is(:not([type]),[type=text],[type=search])]:h-6.5 [&_input:is(:not([type]),[type=text],[type=search])]:border-0 [&_input:is(:not([type]),[type=text],[type=search])]:bg-transparent [&_input:is(:not([type]),[type=text],[type=search])]:outline-none"
+                ref={(node) => { node?.append(content); }}
+              />
             </PopoverPopup>
           </Popover>
         ));

@@ -1,9 +1,10 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { beforeEach, afterEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import { setKiroshiDefinitions } from "./registry-store.ts";
-import { budget, choose, details } from "./details.fixture.tsx";
+import { budget, center, choose, details } from "./details.fixture.tsx";
 
+beforeEach(async () => { await page.viewport(1024, 720); });
 afterEach(() => setKiroshiDefinitions([]));
 
 it("gives custom content both stock edges and removes all space when it empties, including shadow DOM", async () => {
@@ -35,7 +36,7 @@ it("aligns both ends of a long disclosure, preserves its value and turns only it
   const stock = screen.getByTestId("workspace").element();
   const row = screen.getByRole("button", { name: /very long/u }).element() as HTMLElement;
   const label = row.querySelector<HTMLElement>("[title]")!;
-  const arrow = row.lastElementChild!;
+  const arrow = row.lastElementChild!.firstElementChild!;
   const box = (node: Element) => {
     const { left, right, height } = node.getBoundingClientRect();
     return [left, right, height];
@@ -44,13 +45,16 @@ it("aligns both ends of a long disclosure, preserves its value and turns only it
   expect(box(row.firstElementChild!)).toEqual(box(stock.firstElementChild!));
   expect(label.title).toBe(name);
   expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
-  expect(arrow.getBoundingClientRect().right).toBe(stock.getBoundingClientRect().right - stock.clientLeft - parseFloat(getComputedStyle(stock).paddingRight));
+  const branch = screen.getByTestId("branch").element();
+  expect(center(arrow)).toBe(center(branch.querySelector("[data-slot=select-icon] svg")!));
   expect(row.ariaExpanded).toBe("false");
   expect(getComputedStyle(arrow).rotate).toBe("-90deg");
   row.focus();
   await userEvent.keyboard("{Enter}");
   expect(row.ariaExpanded).toBe("true");
-  await expect.element(screen.getByText("Resets Friday at noon")).toBeVisible();
+  const detailsText = screen.getByText("Resets Friday at noon");
+  await expect.element(detailsText).toBeVisible();
+  expect(detailsText.element().getBoundingClientRect().left).toBe(label.getBoundingClientRect().left);
   await vi.waitFor(() => expect(getComputedStyle(arrow).rotate).toBe("0deg"));
 });
 
@@ -59,16 +63,25 @@ it("opens a stock menu, keeps its arrow down and returns focus on Escape", async
   const trigger = screen.container.querySelector<HTMLElement>("[aria-haspopup=menu]")!;
   trigger.focus();
   await userEvent.keyboard("{Enter}");
-  const item = page.getByRole("menuitem", { name: "Billing" });
+  const item = page.getByRole("menuitemcheckbox", { name: "Billing" });
   await expect.element(item).toBeVisible();
   expect(trigger.ariaExpanded).toBe("true");
-  expect(getComputedStyle(trigger.lastElementChild!).rotate).toBe("none");
+  expect(getComputedStyle(trigger.lastElementChild!.firstElementChild!).rotate).toBe("none");
+  await vi.waitFor(() => expect(page.getByRole("menu").element().getBoundingClientRect().left).toBe(trigger.getBoundingClientRect().left));
+  expect(getComputedStyle(item.element()).fontSize).toBe("14px");
+  expect(item.element().getBoundingClientRect().height).toBe(28);
   await userEvent.keyboard("{Escape}");
   await expect.element(item).not.toBeInTheDocument();
   expect(trigger.ariaExpanded).toBe("false");
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
-  await userEvent.keyboard("{Enter}{ArrowDown}{Enter}");
-  await expect.element(screen.getByText(/Billing|Upkeep/u)).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(item).toBeVisible();
+  await page.getByRole("menuitem", { name: "Storefront" }).hover();
+  const selected = page.getByRole("menuitemcheckbox", { name: "Checkout" });
+  await expect.element(selected).toBeVisible();
+  expect(selected.element().getAttribute("aria-checked")).toBe("true");
+  await page.getByRole("menuitemcheckbox", { name: "Shipping" }).click();
+  await expect.element(screen.getByText("Shipping")).toBeVisible();
 });
 
 it("restores focus from a popup, closes on disposal and ignores a stale opener", async () => {
@@ -104,11 +117,69 @@ it("insets the host's loading notice and collapses the block when a slow mount d
 });
 
 it("keeps a retry action separate from the text and operable by keyboard", async () => {
-  await using screen = await details(budget("Checkout", true));
+  await using screen = await details(budget("Checkout", "error"));
   const retry = screen.getByRole("button", { name: "Try again" }).element() as HTMLButtonElement;
   expect(retry.title).toBe("Try again");
   expect(retry.parentElement!.closest("button")).toBeNull();
+  expect(center(retry)).toBe(center(screen.getByTestId("branch").element().querySelector("[data-slot=select-icon] svg")!));
+  const label = screen.getByText("Budget not saved");
+  await label.hover();
+  expect(getComputedStyle(label.element().parentElement!).backgroundColor).toBe("rgba(0, 0, 0, 0)");
   retry.focus();
   await userEvent.keyboard(" ");
   await expect.element(screen.getByText("Checkout")).toBeVisible();
+});
+
+it("keeps a disclosure's action beside its primary button, before the arrow", async () => {
+  await using screen = await details(budget("Checkout", "action"));
+  const trigger = screen.getByRole("button", { name: "Checkout" });
+  const action = screen.getByRole("button", { name: "Pin budget" });
+  expect(trigger.element().parentElement).toBe(action.element().parentElement);
+  expect(center(action.element())).toBeLessThan(center(trigger.element().lastElementChild!));
+  await trigger.click();
+  await expect.element(screen.getByText("Resets Friday at noon")).toBeVisible();
+  await action.click();
+  await expect.element(action).not.toBeInTheDocument();
+});
+
+it("toggles each overlay closed on a second pointer press on the anchor", async () => {
+  await using screen = await details(choose, ({ element, host }) => {
+    const anchor = host.parts!.row({ label: "Search", activate() { host.parts!.popup(anchor, document.createElement("input")); } });
+    element.append(anchor);
+  });
+  for (const [name, role] of [["Choose budget", "menu"], ["Search", "textbox"]] as const) {
+    const trigger = screen.getByRole("button", { name });
+    await trigger.click();
+    const overlay = page.getByRole(role);
+    await expect.element(overlay).toBeVisible();
+    if (role === "textbox") {
+      const style = getComputedStyle(overlay.element());
+      expect([style.fontSize, style.borderTopWidth, style.outlineStyle]).toEqual(["14px", "0px", "none"]);
+    }
+    await trigger.click();
+    await expect.element(overlay).not.toBeInTheDocument();
+  }
+});
+
+it("uses the semantic tone for the icon and the value or failure message", async () => {
+  await using screen = await details(budget("Checkout", "warning"), budget("Checkout", "error"));
+  const colors = ["Held until Fri", "Budget not saved"].map((title) => {
+    const text = screen.getByText(title).element();
+    const icon = text.parentElement!.firstElementChild!;
+    const color = getComputedStyle(text).color;
+    expect(getComputedStyle(icon).color).toBe(color);
+    expect(color).not.toBe(getComputedStyle(text.parentElement!).color);
+    return color;
+  });
+  expect(colors[0]).not.toBe(colors[1]);
+});
+
+it("aligns an icon button appended to a static row with the branch arrow", async () => {
+  await using screen = await details(({ element, host }) => {
+    const row = host.parts!.row({ label: "Not saved" });
+    row.append(host.parts!.iconButton("Retry", "<svg/>", () => {}));
+    element.append(row);
+  });
+  const retry = screen.getByRole("button", { name: "Retry" }).element();
+  expect(center(retry)).toBe(center(screen.getByTestId("branch").element().querySelector("[data-slot=select-icon] svg")!));
 });
