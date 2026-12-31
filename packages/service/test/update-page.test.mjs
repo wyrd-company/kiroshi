@@ -46,7 +46,8 @@ test("an owner sees on the start page that an update is there, reads what it cha
   await window.says("Link Titles has no update", "You have 1.0.0, and Kiroshi knows no newer version.");
 
   await released(setup, window, directory, { daysAgo: 1, repository: "https://github.com/example/links" });
-  await window.says("1 update is available", "Link Titles 1.1.0", "Update Link Titles to 1.1.0");
+  await window.says("Update Link Titles to 1.1.0");
+  assert.doesNotMatch(window.text(), /1 update is available|Link Titles 1\.1\.0/u);
   await window.go(`/controller/plugins/${PLUGIN}`);
   await window.says("1.1.0 is available", "You have 1.0.0.");
   await window.follow("Versions");

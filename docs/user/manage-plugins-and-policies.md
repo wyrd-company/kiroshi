@@ -163,7 +163,7 @@ Kiroshi looks for a newer version of each plugin that came from npm or from one 
 
 In T3 Code, choose **Review update** in the sidebar, in **Settings → Plugins**, or beside the version on the plugin’s page. A sign-in or required setup takes priority in the sidebar. When several updates are available, **Review updates** opens the Controller’s start page so you can pick one. If you’re already signed in at your identity provider, the browser takes you straight to the page you opened. When the update is installed, its notice clears in every open T3 Code window.
 
-![The start page saying that three updates are available, with a button for each](assets/controller-updates.png)
+![The Plugins page with an Update to button on each row that has a newer version](assets/controller-updates.png)
 
 1. On **Plugins**, choose **Update to** with the version beside the plugin.
 2. Read **What's new**, which the plugin's author wrote, and **What it uses**. **New** marks each use the installed version did not declare. The page names the places where the plugin starts or stops running. Even when it runs only on servers, the Controller loads its backend to check it during installation and can run setup checks there. During these checks, JavaScript can read what the Controller can read. Updating accepts new uses for everyone who has the plugin on.

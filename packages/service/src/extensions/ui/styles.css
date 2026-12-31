@@ -961,11 +961,11 @@ img.mark {
   cursor: pointer;
 }
 
-.server-details > summary::-webkit-details-marker {
+:is(.server-details, .server-setup) > summary::-webkit-details-marker {
   display: none;
 }
 
-.item-server:has(.server-details[open]) > .icon {
+.item-server:has(.server-details[open]) > .icon, .server-setup[open] > summary > .icon {
   transform: rotate(90deg);
 }
 
@@ -993,6 +993,17 @@ img.mark {
 
 .replacement-warning {
   display: block;
+}
+
+.server-setup > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.server-setup > summary > .icon {
+  color: var(--text-muted);
 }
 
 .server-setup summary + p {

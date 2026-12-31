@@ -45,7 +45,7 @@ function serverSetup(firstServer) {
   ];
   return firstServer
     ? h("section", { class: "panel server-setup" }, h("h2", {}, "No servers yet"), steps)
-    : h("details", { class: "panel server-setup" }, h("summary", {}, "How to add a server"), steps);
+    : h("details", { class: "panel server-setup" }, h("summary", {}, "How to add a server", icon("next")), steps);
 }
 
 export function createManagementPages({ page, api, configuration, showToast, showWaiting }) {

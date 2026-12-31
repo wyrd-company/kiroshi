@@ -395,8 +395,9 @@ async function updates(world, ana) {
   world.release("acme.host-monitor", "0.2.0", { node: ">=26.10", notes: "## 0.2.0\n\n- Shows the temperature of each processor.\n" });
   world.release("northwind.deploy-status", "2.1.0", { settings: { place: { type: "string", title: "Where it shows", enum: ["sidebar", "footer"] } }, notes: "## 2.1.0\n\n- Moves from the header to the sidebar or the footer.\n" });
 
-  await go("/controller", "3 updates are available");
-  record("an open page says that updates are there without a reload", true);
+  const updateCount = () => ana.evaluate(`document.querySelectorAll('.item-installed a[href$="/update"]').length`);
+  await go("/controller", "to 1.3.0");
+  record("each update appears on its own plugin row without a summary", await updateCount() === 3 && await ana.evaluate('!document.body.innerText.includes("updates are available")'));
   await ana.shoot("start-updates");
   record("the plugin row opens the plugin and its update link opens the update", await ana.evaluate(`(() => {
     const row = document.querySelector(".item-installed");
@@ -418,7 +419,7 @@ async function updates(world, ana) {
   await ana.press("button", "Try again", "Closed issues are struck through.");
   record("the update names the new use before installation", await ana.evaluate(`document.querySelector(".changes").innerText.includes("New: Read the thread it runs in")`));
   await ana.shoot("update");
-  await recordWalk(ana, "updating", [`${origin}/controller`, "3 updates are available"], async (press) => {
+  await recordWalk(ana, "updating", [`${origin}/controller`, "to 1.3.0"], async (press) => {
     await press('a[href$="northwind.issue-links/update"]', "What's new");
     await pause(2000);
     await ana.ab("scroll", "down", "400");
@@ -428,7 +429,8 @@ async function updates(world, ana) {
   record("the new version runs on the Controller and both servers", (await places()).match(/Running/gu)?.length === 3, await places());
   await ana.shoot("plugin-updated");
 
-  await go("/controller", "2 updates are available");
+  await go("/controller", "to 0.2.0");
+  record("only the two outstanding updates remain", await updateCount() === 2);
   await byKeyboard(ana, "Update Host Monitor to 0.2.0");
   await ana.settled("0.2.0 cannot run on build box");
   // The heading has the focus, with its ring, after a page is opened with the keyboard.

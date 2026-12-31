@@ -233,7 +233,6 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const what = "A plugin adds something to T3 Code for everyone who signs in here, such as a panel, an action or a tool for agents.";
       return h("div", { class: "panel empty" }, h("h2", {}, "No plugins yet"), h("p", {}, owner ? what : `${what} A service owner adds them.`), owner && add());
     };
-    const updates = owner ? plugins.filter(({ update }) => update) : [];
     fill(
       "Plugins",
       h("div", { class: "page-head" }, h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, "Plugins"), !owner && h("p", {}, "Service owners manage the plugins here. Your own settings are in T3 Code, under Settings, Plugins.")), h("div", { class: "actions" }, owner && plugins.length > 0 && add(), teamMenu({ configuration, plugins, request, showToast }))),
@@ -241,7 +240,6 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         "div",
         { class: "stack" },
         lost && unreachable(),
-        updates.length > 0 && box("info", updates.length === 1 ? "1 update is available" : `${updates.length} updates are available`, listed(updates.map((plugin) => `${nameOf(plugin)} ${plugin.update.version}`)), null, "update"),
         content(),
       ),
     );
