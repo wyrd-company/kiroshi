@@ -300,7 +300,9 @@ function threadLabels() {
 }
 
 it("uses the clicked thread, and captures the threads of a group on opening", async () => {
-  await using _app = await openTeamApp({ plugins: [menus], threads, settings: { threadGroupsEnabled: true } });
+  await using _app = await openTeamApp({ threads, settings: { threadGroupsEnabled: true } });
+  const signIn = new AbortController().signal;
+  setKiroshiDefinitions([{ source: "menus", definition: menus, signInSignal: signIn }]);
   picked.mockClear();
   await threadMenu();
   await expect.element(item("Use my Git identity")).toBeVisible();
@@ -308,7 +310,7 @@ it("uses the clicked thread, and captures the threads of a group on opening", as
   await item("Set budget").hover();
   await expect.element(page.getByRole("menuitemradio", { name: "Small" })).toBeChecked();
   await page.getByRole("menuitemradio", { name: "Small" }).click();
-  await vi.waitFor(() => expect(picked).toHaveBeenCalledWith(expect.objectContaining({ threadId: "address" }), expect.objectContaining({ aborted: true }), expect.objectContaining({ aborted: false })));
+  await vi.waitFor(() => expect(picked).toHaveBeenCalledWith(expect.objectContaining({ threadId: "address" }), expect.objectContaining({ aborted: true }), signIn));
   (groupMenu().element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(item("Set budget for the group")).toBeVisible();
@@ -319,9 +321,9 @@ it("uses the clicked thread, and captures the threads of a group on opening", as
   expect(picked.mock.calls[1]![0].groupId).toBe("shop");
   expect(picked.mock.calls[1]![0].threads.map((thread: { threadId: string }) => thread.threadId).sort()).toEqual(["address", "shipping"]);
   expect(picked.mock.calls[1]![1].aborted).toBe(true);
-  // Both menus are in the same sign-in, which outlives them.
-  expect(picked.mock.calls[0]![2]).toBeInstanceOf(AbortSignal);
-  expect(picked.mock.calls[1]![2]).toBe(picked.mock.calls[0]![2]);
+  // The sign-in outlives both menus.
+  expect(picked.mock.calls.map(([, , signal]) => signal === signIn)).toEqual([true, true]);
+  expect(signIn.aborted).toBe(false);
 });
 
 function tooltip() {
