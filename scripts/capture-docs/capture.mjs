@@ -241,7 +241,9 @@ export async function signInFromSettings(page, team, who) {
 /** The row of a plugin in the list, once it says what state the plugin is in. */
 export async function listed(page, id, state) {
   const row = page.locator(`[data-kiroshi-plugin="${id}"]`);
-  await row.getByText(state, { exact: true }).waitFor().catch(async (error) => {
+  // The whole row opens the page. A working plugin has no status label.
+  const match = state === "On" ? row.filter({ hasNot: page.locator("[data-kiroshi-status]") }) : row.getByText(state, { exact: true });
+  await match.waitFor().catch(async (error) => {
     throw new Error(`The list never said that ${id} is “${state}”:\n${await page.locator("[data-settings-page-scroll]").innerText()}`, { cause: error });
   });
   return row;
@@ -265,7 +267,7 @@ async function main() {
   const click = await showPointer(page);
   await record(page, join(assets, "settings-plugins.gif"), async () => {
     await sleep(1_600);
-    await click(notes.getByRole("link"));
+    await click(notes);
     const toggle = page.getByRole("switch", { name: "Use Standup Notes" });
     await click(toggle);
     await page.getByRole("switch", { name: "Use Standup Notes", checked: true }).waitFor();
@@ -279,7 +281,7 @@ async function main() {
   await team.install({ id: GIT_IDENTITY, directory: () => resolve(values["git-identity"]), on: ["studio"] });
   await team.publish();
   await team.saveOwn("ben", GIT_IDENTITY, DETAILS);
-  await (await listed(page, GIT_IDENTITY, "On")).getByRole("link").click();
+  await (await listed(page, GIT_IDENTITY, "On")).click();
   await page.locator('[data-kiroshi-setting="sshPublicKey"]').getByText("Changed by you").waitFor();
   await page.evaluate(() => {
     document.activeElement?.blur();

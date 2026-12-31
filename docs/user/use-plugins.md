@@ -49,6 +49,8 @@ Type the code only in a T3 Code window where you started signing in yourself. If
 
 Choose a row in **Settings → Plugins** to open that plugin. Look for its icon or, for a plugin without one, its initial. A row normally says what the plugin does. When something goes wrong, it says what happened instead. Plugins with settings to repair come first.
 
+![The plugin list with four icons and Quick Prompts turned off](assets/settings-plugins.png)
+
 If you own the service, **Update** marks a plugin with a newer version. Open its page and choose **Review update** under **About** to see what changed on the Controller.
 
 | State | Meaning | What to do |
@@ -192,7 +194,7 @@ In a thread that was stopped at a limit, a plugin's choices can stand where T3 C
 
 ## Change a setting
 
-![The page of Git Identity, with its switch and Ben's details: a name, a default email, another email for one owner, and an SSH public key](assets/settings-plugin.png)
+![Git Identity is required by the team. Ana can change when to check, while the team sets when to sign.](assets/settings-plugin.png)
 
 Most changes save at once. For a setting only you can set, the plugin may start with your name or email **From your sign-in.** Review or edit those details and choose **Save changes** to keep them.
 
