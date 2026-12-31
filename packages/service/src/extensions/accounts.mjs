@@ -53,14 +53,13 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
 
   return {
     /** Finds or creates the account for an issuer and subject and opens a new session for it, for the Controller's page when `client` is "page". */
-    signIn({ issuer, subject, name, sharedName = null, email, isEmailVerified = true }, { client } = {}) {
+    signIn({ issuer, subject, name, sharedName = null, email, verifiedEmail = null }, { client } = {}) {
       let user = Object.values(users).find((candidate) => candidate.issuer === issuer && candidate.subject === subject);
       if (!user) {
         user = { userId: `user-${randomUUID()}`, issuer, subject, createdAt: new Date(clock()).toISOString() };
         users[user.userId] = user;
       }
-      Object.assign(user, { name: name ?? user.name ?? null, sharedName, email: email ?? user.email ?? null });
-      if (email) user.isEmailVerified = isEmailVerified;
+      Object.assign(user, { name: name ?? user.name ?? null, sharedName, email: email ?? user.email ?? null, verifiedEmail });
       writeRecord(usersFile, users);
       const token = `${SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const now = clock();
@@ -160,10 +159,16 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       return users[userId] ? publicUser(users[userId]) : null;
     },
 
-    /** The person's email, unless their provider says that it did not verify it. Then anybody could have entered it. */
+    /**
+     * The email that says who a person is, from their latest sign-in at the configured provider, or `null`. An
+     * account from before this was kept has none until its person signs in again. Neither does one whose address
+     * somebody else signs in with as well, because it does not tell the two apart.
+     */
     verifiedEmail(userId) {
-      const { email, isEmailVerified } = users[userId] ?? {};
-      return (isEmailVerified !== false && email) || null;
+      const emailOf = (user) => (issuer && user?.issuer === issuer && user.verifiedEmail) || null;
+      const email = emailOf(users[userId]);
+      const isShared = Object.values(sessions).some((session) => session.userId !== userId && isLive(session) && emailOf(users[session.userId])?.toLowerCase() === email?.toLowerCase());
+      return isShared ? null : email;
     },
 
     /** The name other users may see, or `null` when the provider gave none at the user's latest sign-in. */

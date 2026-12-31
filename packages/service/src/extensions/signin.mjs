@@ -71,6 +71,12 @@ const unavailable = (message, reason, retryAfter) => new SignInError(503, "unava
  * - `accounts` opens a session for the issuer and subject the provider confirms.
  * - `discover(oidc)` returns the provider's configuration; tests may replace it.
  */
+/** The email of an ID token when it can say who somebody is, or `null`. A provider can leave out whether it verified it, and then the owner's choice of the provider counts. */
+function verifiedEmailOf({ email, email_verified: verified }) {
+  const isVerified = verified === undefined || verified === true || (typeof verified === "string" && verified.toLowerCase() === "true");
+  return isVerified && typeof email === "string" ? email.trim() || null : null;
+}
+
 export function createSignIn({
   oidc: settings,
   origin = new URL(settings.redirectUri),
@@ -318,8 +324,7 @@ export function createSignIn({
           // email address as the name, so neither stands in for a name here.
           sharedName: claims.name && claims.name !== claims.email ? claims.name : null,
           email: claims.email ?? null,
-          // Many providers say nothing about it. Some send the word instead of the value.
-          isEmailVerified: ![false, "false"].includes(claims.email_verified),
+          verifiedEmail: verifiedEmailOf(claims),
         };
         return returnedWith(attempt, now);
       } catch (error) {

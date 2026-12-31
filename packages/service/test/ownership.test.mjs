@@ -269,18 +269,40 @@ describe("a thread that two people and an agent work in", () => {
         assert.deepEqual([none.error.code, none.error.reason], ["denied", "grant_missing"]);
       }
 
-      // A provider that lets people enter any address says that it did not check this one.
-      provider.setUser({ sub: "member-1", name: "Ben", email: "Ana@example.com" });
+      // The latest sign-in counts, and only an address that the provider stands for.
       try {
-        for (const [claim, email] of [[false, null], ["false", null], [true, "Ana@example.com"], [undefined, "Ana@example.com"]]) {
-          provider.state.tamper = { email_verified: claim };
+        const address = "ben@home.example";
+        provider.setUser({ sub: "member-1", name: "Ben", email: address });
+        for (const [claims, email] of [
+          ...[true, "true", "True", undefined].map((claim) => [{ email_verified: claim }, address]),
+          ...[false, "false", "False", null, 0, 1, "0", "", "unverified", " true "].map((claim) => [{ email_verified: claim }, null]),
+          [{ email: "  ben@home.example " }, address],
+          ...["   ", "", 12345, null, undefined, ["ben@home.example"]].map((claim) => [{ email: claim }, null]),
+          // Ana signs in with it too.
+          [{ email: "ANA@example.com" }, null],
+        ]) {
+          provider.state.tamper = claims;
           const session = (await signIn(controller, provider)).done.body.session;
-          const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `verified-${claim}-${typeof claim}`, operation: RUN, target: PLACES["the Controller"], input: { steps: [ask] } } });
-          assert.deepEqual(answersOf({ result: body }), [{ result: { email } }], `${typeof claim} ${claim}`);
+          const { body } = await controller.v1("calls", { method: "POST", session, body: { callId: `verified-${(calls += 1)}`, operation: RUN, target: PLACES["the Controller"], input: { steps: [ask] } } });
+          assert.deepEqual(answersOf({ result: body }), [{ result: { email } }], JSON.stringify(claims));
         }
       } finally {
         provider.state.tamper = null;
       }
+    });
+
+    test("a plugin that does not say that it uses the sign-in's email does not get it", async () => {
+      const pluginId = "example.curious";
+      const operation = { name: `${pluginId}/v1/run`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" };
+      const code = 'export const invoke = () => [1, { operation: "account.read", input: {} }];\nexport const resume = (outcome) => [0, outcome];\n';
+      await installLocalPlugin(controller, people.Ana, writePluginPackage(join(scratch, "curious"), { name: "@example/curious", version: "1.0.0", type: "module", kiroshi: { pluginId, hostApi: "^1.0.0", uses: ["config.read"], backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.6", operations: [operation] } } }, { "backend.mjs": code }));
+      await applyOwnerChange(controller, people.Ana, { kind: "policy.put", policy: "curious", plugins: [pluginId] });
+      await applyOwnerChange(controller, people.Ana, { kind: "binding.create", policy: "curious", selector: { kind: "controller" } });
+      await setPersonalPluginEnabled(controller, people.Ana, { [PLUGIN]: true, [pluginId]: true });
+      const { status, body } = await controller.v1("calls", { method: "POST", session: people.Ana, body: { callId: "curious", operation: operation.name, target: PLACES["the Controller"], input: {} } });
+      assert.notEqual(status, 200);
+      assert.deepEqual([body.error.code, body.error.reason], ["interrupted", "access_revoked"]);
+      assert.doesNotMatch(JSON.stringify(body), /@example\.com/u);
     });
 
     test("a value names its owner, and only owners that the call has", async () => {

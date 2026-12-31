@@ -42,7 +42,7 @@ export function createHostOperations({
   sharedUserName = () => null,
   identity,
   accountOf,
-  verifiedEmail,
+  verifiedEmail = () => null,
   clock = Date.now,
   maxNestingDepth = MAX_NESTING_DEPTH,
   log = () => {},

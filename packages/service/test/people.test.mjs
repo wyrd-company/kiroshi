@@ -1,7 +1,7 @@
 // The people a service owner sees and signs out: who has an account, when each was last seen, and what
 // ends when a person is signed out everywhere.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -185,4 +185,38 @@ test("when a person was last seen is kept to the minute and survives a restart",
   now += 1;
   accounts.verify(token);
   assert.equal(createAccounts(options).people()[0].lastSeenAt, "2026-12-27T12:01:00.000Z");
+});
+
+test("an account's verified email is that of its latest sign-in at this provider, and says who one person is", () => {
+  let now = Date.parse("2026-12-27T12:00:00Z");
+  const issuer = "https://id.example.com";
+  const dir = mkdtempSync(join(scratch, "verified-"));
+  const before = { userId: "user-before", issuer, subject: "before", email: "before@example.com", createdAt: "2026-12-01T00:00:00Z" };
+  writeFileSync(join(dir, "users.json"), JSON.stringify({ [before.userId]: before }), { mode: 0o600 });
+  const accounts = createAccounts({ dir, issuer, ttlMs: MONTH, clock: () => now });
+  const emailAfter = (subject, verifiedEmail, more = {}) => accounts.verifiedEmail(accounts.signIn({ issuer, subject, email: verifiedEmail, verifiedEmail, ...more }).user.userId);
+
+  assert.equal(accounts.verifiedEmail(before.userId), null, "nobody knows whether this one was verified");
+  assert.equal(emailAfter("before", "before@example.com"), "before@example.com");
+  assert.equal(accounts.verifiedEmail("nobody"), null);
+
+  // Changed, not verified any more, and removed. What people see may stay.
+  assert.equal(emailAfter("ana", "ana@example.com"), "ana@example.com");
+  assert.equal(emailAfter("ana", "ana@new.example"), "ana@new.example");
+  assert.equal(emailAfter("ana", null, { email: "ben@example.com" }), null);
+  assert.equal(emailAfter("ana", "ana@example.com"), "ana@example.com");
+  assert.equal(emailAfter("ana", null, { email: null }), null);
+  assert.equal(accounts.people().find(({ user }) => user.subject === "ana").user.email, "ana@example.com");
+
+  // Another person with the same address, for as long as their sign-in counts.
+  emailAfter("ana", "ana@example.com");
+  const [ana] = accounts.people().filter(({ user }) => user.subject === "ana").map(({ user }) => user.userId);
+  assert.equal(emailAfter("twin", "ANA@example.com"), null);
+  assert.equal(accounts.verifiedEmail(ana), null);
+  now += MONTH + 1;
+  assert.equal(emailAfter("ana", "ana@example.com"), "ana@example.com");
+
+  // An account of the provider from before says nothing about people at this one.
+  assert.equal(emailAfter("ana", "carol@example.com", { issuer: "https://old.example.com" }), null);
+  assert.equal(emailAfter("carol", "carol@example.com"), "carol@example.com");
 });

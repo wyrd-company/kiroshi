@@ -224,7 +224,7 @@ Sign-in and pairing keep their state in `<state>/controller/`, a folder only the
 
 | File | Holds |
 | --- | --- |
-| `users.json` | Each account's issuer, subject, name, email and when it was last seen |
+| `users.json` | Each account's issuer, subject, name, email, the email that its latest sign-in verified and when it was last seen |
 | `sessions.json` | The SHA-256 digest of each Kiroshi session, its user and its expiry and revocation time; never the session itself. Ended sessions are kept a day so a caller learns why one stopped working. |
 | `pairings.json` | Each pairing's user, environment, server address, stock session ID and last known token expiry; no credential |
 | `credentials/<pairing>.json` | One pairing's access token and proof key, in a folder with mode 700 |
