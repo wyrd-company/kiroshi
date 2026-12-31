@@ -28,6 +28,13 @@ import {
   whyNot,
 } from "./words.js";
 
+function usesList({ uses, pluginId }) {
+  if (!uses.length) return h("p", { class: "muted" }, "It declares no access.");
+  return h("ul", { class: "uses" }, uses.map((name) => h("li", {}, icon("added"), h("span", {}, accessText(name, pluginId)))));
+}
+
+const usesPanel = (plugin) => h("section", { class: "panel plugin-uses" }, h("h2", {}, "What it uses"), usesList(plugin));
+
 /**
  * Where a plugin runs: everywhere it can, or the places chosen. Answers the form's part and what is chosen,
  * and calls `changed` when that changes.
@@ -235,9 +242,10 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const added = installed.plugins.some((other) => other.pluginId === plugin.pluginId && isListedAs(other, plugin));
       return h(
         "li",
-        { class: "item" },
+        { class: "item item-catalog" },
         mark(plugin),
         h("div", {}, h("h2", {}, name), plugin.description && h("p", {}, plugin.description), by(plugin)),
+        usesList(plugin),
         h("div", { class: "item-end" }, added ? tone("neutral", "Added", "added") : h("a", { class: "btn", id: `view-${plugin.source}-${plugin.packageName}`, href: listedAddress(plugin) }, "View", h("span", { class: "visually-hidden" }, ` ${name}`))),
       );
     };
@@ -398,7 +406,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
     function makeForm() {
       const code = h("div", {});
-      const button = h("button", { type: "submit", id: "add", class: "btn btn-primary btn-wide" }, `Add ${nameOf(plugin)}`);
+      const button = h("button", { type: "submit", id: "add", class: "btn btn-primary" }, `Add ${nameOf(plugin)}`);
       // Beside the button, where the person who pressed it looks.
       const problem = h("div", {}, notice);
       const places = placesChoice({ ...staged, start: chosen.places, changed: update });
@@ -437,30 +445,23 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         document.getElementById("add")?.focus();
       }
 
-      const { uses } = staged.plugin;
       const { element: users } = useChoices(chosen.use, (use) => { chosen.use = use; });
-      const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access, plugin.pluginId))));
       return h(
         "form",
-        { class: "columns", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void add(); } },
-        h(
-          "div",
-          { class: "stack" },
-          h("section", { class: "panel" }, places.element),
-          h("section", { class: "panel" }, users),
-        ),
+        { class: "stack plugin-add", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void add(); } },
+        usesPanel(plugin),
+        h("section", { class: "panel" }, users),
+        h("section", { class: "panel" }, places.element),
         h(
           "section",
           { class: "panel" },
-          h("h2", {}, "What it can do"),
-          uses.length > 0 ? permissions(uses) : h("p", {}, "It declares no access."),
-          h("h3", {}, "What its code can read"),
+          h("h2", {}, "What its code can read"),
           code,
           h("p", {}, `Add it only if you trust ${publisherOf(plugin)}.`),
           !plugin.repository && box("warning", "Look before you add it", organization === undefined ? "npm cannot show which source this package was built from. Anyone can publish there." : `GitHub does not show which source this package was built from. Everyone who may publish for ${organization} can publish there.`),
-          problem,
-          button,
         ),
+        problem,
+        h("div", { class: "actions" }, h("a", { class: "btn", href: ADD }, "Cancel"), button),
       );
     }
 
@@ -645,6 +646,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version${plugin.update ? "" : " under Advanced"}.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
         where(plugin),
+        usesPanel(plugin),
         h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text}${plugin.setup?.first && configuration().base.latest.required?.[pluginId]?.settings.length > 0 ? " Until they have, T3 Code shows them nothing else." : ""} `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "Change who uses it"), ".")),
       ];
     });

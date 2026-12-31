@@ -38,14 +38,20 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   const member = await here.session(controller, "member-1", "Ben");
   await here.agent(controller, owner, "a");
   await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } });
-  publish(npm, here, {}, { daysAgo: 2, weekly: 1240, repository: "https://github.com/example/links" });
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg"><circle fill="#c0ffee" r="4"/></svg>';
+  publish(npm, here, { manifest: { icon, access: undefined, uses: ["config.read", "agent.tools"] }, backend: { backendContract: "1.6" } }, { daysAgo: 2, weekly: 1240, repository: "https://github.com/example/links" });
 
   const window = await openWindow(t, controller, owner);
   await window.says("No plugins yet");
   await window.follow("Add plugin");
   await window.says("Link Titles", "Shows what a link leads to.", "example", "Built from github.com/example/links", "1.0.0, 2 days ago", "1,240 downloads a week");
+  const checkImage = () => assert.equal(window.find("img", "").attributes.src, `data:image/svg+xml,${encodeURIComponent(icon)}`);
+  await window.says("Gives agents tools", "Read team and personal settings for this plugin");
+  checkImage();
   await window.follow("View");
-  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read your settings for this plugin", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
+  await window.says("What it uses", "Gives agents tools");
+  checkImage();
+  await window.says("Everywhere it can run", "Kiroshi Controller and server-a, and servers you add later", "Read team and personal settings for this plugin", "On the Kiroshi Controller's machine and server-a, its code can read everything that the account Kiroshi runs under can read there.", "Everything Kiroshi stores", "On server-a:", "Add it only if you trust example.");
   assert.doesNotMatch(window.text(), /In T3 Code, it can/u, "it has no part there");
 
   assert.ok(window.byId("use-off").checked);
@@ -64,6 +70,8 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   assert.deepEqual([lastBody(window, "plugins/add").places, lastBody(window, "plugins/add").use], ["everywhere", "on"]);
   await waitFor(async () => (await window.refresh(), window.text().split("Running").length === 3), { label: "it runs in both places" });
   await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On by default. 2 of 2 people use it.");
+  await window.says("What it uses", "Gives agents tools");
+  checkImage();
   assert.doesNotMatch(window.said.join("\n"), /not installed/u, "the page never says that what was just added is missing");
 
   await window.follow("Versions");

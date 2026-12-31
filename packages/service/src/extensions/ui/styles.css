@@ -955,17 +955,23 @@ textarea {
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: 2.5rem;
-  block-size: 2.5rem;
+  inline-size: 36px;
+  block-size: 36px;
   border-radius: var(--radius);
   background: var(--surface-subtle);
   color: var(--text);
   font-weight: 700;
 }
 
+img.mark {
+  background: transparent;
+  border-radius: 0;
+  object-fit: contain;
+}
+
 .mark-large {
-  inline-size: 3.25rem;
-  block-size: 3.25rem;
+  inline-size: 44px;
+  block-size: 44px;
   font-size: 1.25rem;
 }
 
@@ -1232,6 +1238,53 @@ textarea {
 
 .item-detail {
   grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.item-catalog {
+  grid-template-columns: auto minmax(0, 270px) minmax(0, 1fr) auto;
+}
+
+.item-catalog .by, .item-catalog .uses {
+  font-size: 0.8125rem;
+}
+
+.uses {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.uses li {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.uses .icon {
+  position: relative;
+  top: 2px;
+  inline-size: 15px;
+  block-size: 15px;
+}
+
+.plugin-add {
+  gap: 16px;
+}
+
+.plugin-add .actions {
+  justify-content: flex-end;
+}
+
+.plugin-add .panel, .plugin-uses {
+  padding: 16px 18px;
+}
+
+.plugin-add :is(h2, legend), .plugin-uses h2 {
+  font-size: 1rem;
+  margin-block-end: 8px;
 }
 
 .item-installed {

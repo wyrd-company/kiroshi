@@ -47,26 +47,28 @@ export function sourceName(source) {
   return origin === NPM ? "npm" : host;
 }
 
-// The same words as T3 Code's Settings page.
+// Describe the host operations a package can declare, including those without a person.
 const ACCESS = {
   "agent.tools": "Gives agents tools",
-  "config.read": "Read your settings for this plugin",
-  "state.read": "Read what it saved for you",
-  "state.write": "Save data for you",
-  "shared.read": "Read data shared by everyone who uses this plugin here, including who last changed it",
-  "shared.write": "Add, change and delete data shared by everyone who uses this plugin here, shown with your name",
+  "config.read": "Read team and personal settings for this plugin",
+  "state.read": "Read data it saved for a thread, the team or a person",
+  "state.write": "Save data for a thread, the team or a person",
+  "shared.read": "Read shared data and who last changed it",
+  "shared.write": "Add, change and delete shared data",
   "thread.read": "Read the thread you use it in",
   "thread.command": "Act in the thread you use it in",
   "message.check": "See when you send a message, and hold it back. Kiroshi does not give it the message",
   "connection.call": "Call an external service",
   "plugin.invoke": "Run another plugin",
+  "shared.list": "List shared entries",
+  "shared.delete": "Delete shared entries",
 };
 
 export function accessText(access, pluginId) {
   if (access === `plugin.invoke:${pluginId}`) return "Run another part of this plugin";
   if (access === "plugin.invoke") return "Run any plugin you use";
   const [name, ...scope] = access.split(":");
-  return `${ACCESS[name] ?? name}${scope.length > 0 ? ` (${scope.join(":")})` : ""}`;
+  return `${ACCESS[name] ?? `Uses a capability named “${name}”`}${scope.length > 0 ? ` (${scope.join(":")})` : ""}`;
 }
 
 export const targetKey = (target) => (target.kind === "controller" ? "controller" : target.agentId);

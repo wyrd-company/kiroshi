@@ -139,7 +139,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     return h(
       "section",
       { class: "panel" },
-      h("h2", {}, "What it can do"),
+      h("h2", {}, "What it uses"),
       changes.length > 0 ? h("ul", { class: "changes" }, changes) : h("p", {}, `The same as ${before}. Nobody has to do anything.`),
       h("h3", {}, "What its code can read"),
       more.length > 0 && box("warning", "More than before", more.join(" ")),
@@ -232,7 +232,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     fill(
       `Update ${name}`,
       link,
-      h("div", { class: "page-head plugin-head" }, mark(plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, `Update ${name} to ${version}`), h("p", {}, `You have ${plugin.version}.`), staged && by(staged.plugin))),
+      h("div", { class: "page-head plugin-head" }, mark(staged?.plugin ?? plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, `Update ${name} to ${version}`), h("p", {}, `You have ${plugin.version}.`), staged && by(staged.plugin))),
       h("div", { class: "stack narrow" }, staged ? (form ??= makeForm(plugin)) : (notice ?? h("p", { class: "muted", role: "status" }, "Fetching the new version and checking it…"))),
     );
   }
