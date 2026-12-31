@@ -35,6 +35,7 @@ const PROMPTS = "wyrd.quick-prompts";
 const BROAM = "wyrd.broam";
 const DESK = "example.desk";
 const TOOLBOX = "example.toolbox";
+const LAMP = "example.lamp";
 const CONTROLLER = { kind: "controller" };
 const DELEGATED = `thread:delegated-task:${encodeURIComponent("command:mcp:one:delegate-task:two")}`;
 const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampleEx ben@example.com";
@@ -46,6 +47,8 @@ const SERVERS = Array.from({ length: 15 }, (_, index) => ({ name: `server-${inde
 const [FIRST] = SERVERS;
 const SIXTH = SERVERS[5];
 const APPROVED = SERVERS.slice(0, 13);
+/** It is off while the Controller is updated. */
+const AWAY = APPROVED[11];
 const [WAITING, REJECTED] = SERVERS.slice(13);
 
 /** A plugin of a team's own, with what the released ones do not use: jobs, a tool, a trigger, owner settings and a credential. */
@@ -79,10 +82,10 @@ export const resume = (outcome) => { outcomes.push(outcome); return next(); };
 }
 
 /** A plugin that says nothing about where it runs. Its only reason to run beside a server is the tool, whose operation its window calls too. */
-function toolboxPlugin(scratch) {
-  return writePluginPackage(join(scratch, "toolbox"), {
-    name: "@example/kiroshi-toolbox", version: "1.0.0", type: "module",
-    kiroshi: { pluginId: TOOLBOX, hostApi: "^1.0.0", access: { required: [] }, backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.5", operations: [{ name: `${TOOLBOX}/v1/where`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "required", tool: { name: "where", description: "Says where.", target: "thread-server" } }] } },
+function toolboxPlugin(scratch, pluginId, name) {
+  return writePluginPackage(join(scratch, pluginId), {
+    name, version: "1.0.0", type: "module",
+    kiroshi: { pluginId, hostApi: "^1.0.0", access: { required: [] }, backend: { runtime: "javascript", module: "backend.mjs", backendContract: "1.5", operations: [{ name: `${pluginId}/v1/where`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "required", tool: { name: "where", description: "Says where.", target: "thread-server" } }] } },
   }, { "backend.mjs": "export const invoke = ({ target }) => [0, { kind: target.kind }];\nexport const resume = (outcome) => [0, outcome];\n" });
 }
 
@@ -133,9 +136,10 @@ function client(origin, version) {
       const { latest } = (await ok("configuration", { session })).base;
       return ok("configuration/base", { method: "POST", session, body: { expectedRevision: latest.revision, layer: latest.layer, ...change } });
     },
-    async save(session, plugins) {
+    /** Saves a person's layers, the strongest last. */
+    async save(session, ...layers) {
       const { personal } = await ok("configuration", { session });
-      return ok("configuration/personal", { method: "PUT", session, body: { expectedRevision: personal.revision, layers: [{ id: "personal", name: "Personal", plugins }] } });
+      return ok("configuration/personal", { method: "PUT", session, body: { expectedRevision: personal.revision, layers: layers.map((plugins, index) => ({ id: `layer-${index + 1}`, name: `Layer ${index + 1}`, plugins })) } });
     },
   };
 }
@@ -152,7 +156,8 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
   const npm = await startNpm(t);
   for (const name of ["git-identity", "quick-prompts", "broam"]) npm.publish(installed("plugins", `kiroshi-plugin-${name}`));
   npm.publish(deskPlugin(scratch));
-  npm.publish(toolboxPlugin(scratch));
+  npm.publish(toolboxPlugin(scratch, TOOLBOX, "@example/kiroshi-toolbox"));
+  npm.publish(toolboxPlugin(scratch, LAMP, "@example/kiroshi-lamp"));
   const outside = await outsideService(t);
   const servers = createFakeServers();
   for (const { url, environmentId, name } of SERVERS) servers.add(url, environmentId, { label: name });
@@ -199,9 +204,9 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
     assert.ok(done.body.session, JSON.stringify(done.body));
     return done.body.session;
   };
-  const everyoneIsBack = (controller, session) => waitFor(async () => {
+  const everyoneIsBack = (controller, session, those = APPROVED) => waitFor(async () => {
     const { agents: listed } = await controller.ok("v1/agents", { session });
-    return APPROVED.every(({ environmentId }) => listed.some(({ server, connected, ready }) => server.environmentId === environmentId && connected && ready));
+    return those.every(({ environmentId }) => listed.some(({ server, connected, ready }) => server.environmentId === environmentId && connected && ready));
   }, { label: "all approved Agents are connected and ready", timeoutMs: 15_000 });
   const agentsRunPlugins = (controller, session, ids) => waitFor(async () => {
     const { targets } = await controller.ok("v1/assignment", { session });
@@ -234,17 +239,19 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
   await add("@wyrd-company/kiroshi-plugin-broam", "0.1.1", "on");
   await add("@example/kiroshi-desk", "1.0.0", "on");
   await add("@example/kiroshi-toolbox", "1.0.0", "on");
+  // It has the same tool for servers, and the owner wants it on the Controller alone.
+  await add("@example/kiroshi-lamp", "1.0.0", "on", [CONTROLLER]);
   await controller.ok(`plugins/${BROAM}/connections/service`, { method: "PUT", session: ana, body: { url: outside.url } });
   await controller.ok(`plugins/${DESK}/connections/tickets`, { method: "PUT", session: ana, body: { url: outside.url, credential: { value: "ticket-secret" } } });
   await controller.publish(ana, {
     summary: "What the team decided",
-    layer: { id: "base", name: "Team base", plugins: { [IDENTITY]: { enabled: true, settings: { autoApplyMode: "on-thread-created" } }, [PROMPTS]: { enabled: false }, [BROAM]: { enabled: true }, [TOOLBOX]: { enabled: true }, [DESK]: { enabled: true, settings: { color: "red" } } } },
+    layer: { id: "base", name: "Team base", plugins: { [IDENTITY]: { enabled: true, settings: { autoApplyMode: "on-thread-created" } }, [PROMPTS]: { enabled: false }, [BROAM]: { enabled: true }, [TOOLBOX]: { enabled: true }, [LAMP]: { enabled: true }, [DESK]: { enabled: true, settings: { color: "red" } } } },
     required: { [IDENTITY]: { settings: ["name", "defaultEmail"], first: false } },
     locked: { [IDENTITY]: ["autoApplyMode"] },
     owner: { [DESK]: { project: "KIR" } },
   });
-  // Ben uses everything, Cleo turned prompts on and allowed nothing yet, and Dev never touched a plugin.
-  await controller.save(ben, { [IDENTITY]: { enabled: true, settings: { name: "Ben", defaultEmail: "ben@example.com", sshPublicKey: KEY } }, [PROMPTS]: { enabled: true, settings: {} }, [DESK]: { enabled: true, settings: { color: "blue", nickname: "B" } } });
+  // Ben uses everything and has two layers that disagree, Cleo turned prompts on and allowed nothing yet, and Dev never touched a plugin.
+  await controller.save(ben, { [IDENTITY]: { enabled: true, settings: { name: "Ben", defaultEmail: "ben@example.com", sshPublicKey: KEY } }, [PROMPTS]: { enabled: true, settings: {} }, [DESK]: { enabled: true, settings: { color: "red", nickname: "B" } } }, { [DESK]: { enabled: true, settings: { color: "blue" } } });
   await controller.save(cleo, { [PROMPTS]: { enabled: true, settings: {} }, [BROAM]: { enabled: false, settings: {} } });
   for (const session of [ana, ben]) for (const [id, access] of Object.entries({ [IDENTITY]: ["config.read"], [PROMPTS]: ["state.read", "state.write", "shared.read", "shared.write"], [BROAM]: [`connection.call:${BROAM}.service`], [DESK]: ["config.read", "state.read", "state.write", "shared.read", "shared.write", `connection.call:${DESK}.tickets`] })) {
     await controller.ok(`plugins/${id}/grants`, { method: "POST", session, body: { access } });
@@ -282,7 +289,7 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
       broam: await at.call(ben, `${BROAM}/v1/call`, { action: "overview", payload: {} }),
       identities: [await at.call(ben, `${IDENTITY}/v1/get-thread-identity`, {}, threadAt(FIRST, "ordinary-1")), await at.call(ben, `${IDENTITY}/v1/get-thread-identity`, {}, threadAt(SIXTH, DELEGATED))],
       toolbox: await at.call(ben, `${TOOLBOX}/v1/where`, {}, threadAt(FIRST, "ordinary-1")),
-      jobs: (await at.ok("jobs", { session: ben }).catch((error) => String(error))),
+      jobs: [await at.ok("jobs", { session: ben }), await at.ok("jobs", { session: ana })],
     };
   }
   /** What plugins do by themselves for a new thread and at a job's time, on `server`. */
@@ -298,7 +305,7 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
     await waitFor(() => plugins.every((id) => triggered().some(({ pluginId }) => pluginId === id)), { label: "the triggers of a new thread" });
     await controller.extensions.triggers.whenIdle();
     const { bound } = await controller.call(ben, `${IDENTITY}/v1/get-thread-identity`, {}, threadAt(server, threadId));
-    return { jobs: { own: own.at(-1), shared: shared.at(-1), beside: beside.at(-1), runs: own.length }, triggers: [...new Set(triggered().map(({ pluginId, outcome, reason }) => `${pluginId} ${reason ?? outcome}`))].sort(), bound };
+    return { jobs: { own, shared, beside }, triggers: [...new Set(triggered().map(({ pluginId, outcome, reason }) => `${pluginId} ${reason ?? outcome}`))].sort(), bound };
   }
   const promptsOf = (session) => controller.call(session, `${PROMPTS}/v1/list`, { scope: "team" });
   const statesOf = async (...of) => {
@@ -307,9 +314,10 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
   };
   const RAN = [`${DESK} result`, `${IDENTITY} result`];
   assert.equal((await promptsOf(cleo)).refused, "grant_missing");
-  assert.deepEqual(await byThemselves(SIXTH, "created-0.6.1"), { jobs: { own: "completed", shared: "completed", beside: "completed", runs: 1 }, triggers: RAN, bound: true });
+  assert.deepEqual(await byThemselves(SIXTH, "created-0.6.1"), { jobs: { own: ["completed"], shared: ["completed"], beside: ["completed"] }, triggers: RAN, bound: true });
   const before = await readEverything(controller);
-  assert.deepEqual([before.credential, before.desk[0].value, before.toolbox, before.prompts.map(({ length }) => length), before.identities.map(({ bound }) => bound), before.broam], ["Bearer ticket-secret", { text: "kept" }, { kind: "agent" }, [1, 1], [true, true], { result: { providers: [] } }], "0.6.1 did all of this");
+  assert.deepEqual([before.credential, before.desk[0].value, before.toolbox, before.prompts.map(({ length }) => length), before.identities.map(({ bound }) => bound), before.broam, before.plugins.find(({ pluginId }) => pluginId === LAMP).on, before.ben.effective[DESK].settings], ["Bearer ticket-secret", { text: "kept" }, { kind: "agent" }, [1, 1], [true, true], { result: { providers: [] } }, ["controller active"], { color: "blue", nickname: "B" }], "0.6.1 did all of this");
+  await stop(agents.get(AWAY.name));
   await stop(controller);
   const backup = join(scratch, "backup");
   cpSync(state, backup, { recursive: true });
@@ -321,7 +329,11 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
 
   // --- The Controller first ---
   controller = await startController(NEXT);
-  await t.test("each approved server is back with its Agent of 0.6", async () => {
+  await t.test("each approved server is back with its Agent of 0.6, and one that was off once it is on again", async () => {
+    await everyoneIsBack(controller, ana, APPROVED.filter((server) => server !== AWAY));
+    const { agents: listed } = await controller.ok("v1/agents", { session: ana });
+    assert.deepEqual(listed.filter(({ state: approval, connected }) => approval === "approved" && !connected).map(({ name }) => name), [AWAY.name]);
+    await startAgentOf(V061, AWAY);
     await everyoneIsBack(controller, ana);
     await agentsRunPlugins(controller, ana, [IDENTITY, DESK, TOOLBOX]);
   });
@@ -333,7 +345,7 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
   await t.test("a request of a 0.6 window to allow something is answered as gone", async () => assert.equal((await controller.api(`plugins/${PROMPTS}/grants`, { method: "POST", session: cleo, body: { access: ["state.read"] }, headers: {} })).status, 410));
   await t.test("the released plugins ask nobody for a setup, whatever is missing", async () => {
     const { plugins } = await controller.ok("plugins", { session: cleo });
-    assert.deepEqual([plugins.length, plugins.filter(({ setup }) => setup?.ready !== true)], [5, []]);
+    assert.deepEqual([plugins.length, plugins.filter(({ setup }) => setup?.ready !== true)], [6, []]);
     assert.equal(plugins.find(({ pluginId }) => pluginId === IDENTITY).use, "required");
   });
   await t.test("what somebody hid stays hidden", async () => {
@@ -359,7 +371,7 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
   });
   await t.test("on an Agent of 0.6, what has no person does not run", async () => {
     const found = await byThemselves(SIXTH, "created-0.7.0");
-    assert.deepEqual(found, { jobs: { own: "completed", shared: "completed", beside: "unavailable incompatible", runs: 2 }, triggers: [`${DESK} incompatible`, `${IDENTITY} incompatible`], bound: false });
+    assert.deepEqual(found, { jobs: { own: Array(2).fill("completed"), shared: Array(2).fill("completed"), beside: ["completed", "unavailable incompatible"] }, triggers: [`${DESK} incompatible`, `${IDENTITY} incompatible`], bound: false });
   });
   await t.test("a server that waited still waits and one that was rejected stays out, until an owner decides", async () => {
     assert.deepEqual(await statesOf(WAITING, REJECTED), ["pending", "revoked"]);
@@ -381,11 +393,20 @@ test("a team of fifteen servers goes from 0.6.1 to this version", async (t) => {
     npm.publish(deskPlugin(scratch, "2.0.0"));
     const { blocked } = await controller.ok("plugins/stage", { method: "POST", session: ana, body: { pluginId: DESK, version: "2.0.0" } });
     assert.deepEqual(blocked.map(({ target, reason }) => `${target.environmentId} ${reason}`).sort(), APPROVED.filter((server) => ![FIRST, SIXTH].includes(server)).map(({ environmentId }) => `${environmentId} incompatible`).sort());
+    const { version, assignedTargets } = (await controller.ok("plugins", { session: ana })).plugins.find(({ pluginId }) => pluginId === DESK);
+    assert.equal(version, "1.0.0");
+    assert.deepEqual(APPROVED.filter(({ environmentId }) => !assignedTargets.some(({ target, status }) => target.environmentId === environmentId && status === "active")), []);
+  });
+  await t.test("each server keeps its name, its groups and its approval when its Agent is updated", async () => {
+    const { agents: listed } = await controller.ok("v1/agents", { session: ana });
+    const now = listed.map(({ agentId, name, state: approval, tags, server }) => ({ agentId, name, approval, tags, server }));
+    assert.deepEqual(now, before.agents.map((agent) => (agent.server.environmentId === WAITING.environmentId ? { ...agent, approval: "approved" } : agent)));
+    assert.deepEqual(now.find(({ name }) => name === SIXTH.name).tags, ["studio"]);
   });
   await isTheSame("with updated and older Agents", { except: ["agents", "plugins", "revision", "jobs"] });
-  await t.test("on an updated Agent, what has no person runs again, and Git Identity 0.3.0 finds no person to bind", async () => {
+  await t.test("on an updated Agent, what has no person runs again without the missed run, and Git Identity 0.3.0 finds no person to bind", async () => {
     const found = await byThemselves(SIXTH, "created-later");
-    assert.deepEqual(found, { jobs: { own: "completed", shared: "completed", beside: "completed", runs: 3 }, triggers: RAN, bound: false });
+    assert.deepEqual(found, { jobs: { own: Array(3).fill("completed"), shared: Array(3).fill("completed"), beside: ["completed", "unavailable incompatible", "completed"] }, triggers: RAN, bound: false });
   });
 
   await t.test("without the setting that lets a server bind at creation, Git Identity 0.3.0 tells its window to bind", async () => {
