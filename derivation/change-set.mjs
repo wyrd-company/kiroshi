@@ -113,12 +113,32 @@ export default {
     {
       id: "desktop/version-gate",
       purpose: "runtime",
-      reason: "Checks the Desktop release before importing the stock bootstrap or the extension runtime.",
+      reason: "Offers Reload from the document if the entry module fails to load. The module checks the Desktop release before importing the stock bootstrap or the extension runtime.",
       kind: "edit",
       file: "apps/web/index.html",
       anchor: '    <script type="module" src="/src/bootstrap.ts"></script>\n',
       mode: "replace",
-      text: '    <script type="module" src="/src/kiroshi/host/desktop-start.ts"></script>\n',
+      text: `    <script type="module" src="/src/kiroshi/host/desktop-start.ts"></script>
+    <script>
+      // The module is deferred. Listen before parsing finishes, even when Vite moves it into the head.
+      for (const entry of document.querySelectorAll('script[type="module"][src]')) {
+        entry.addEventListener("error", () => {
+          const shell = document.getElementById("boot-shell");
+          shell.innerHTML = \`
+            <main id="boot-error" data-kiroshi-desktop-recovery aria-labelledby="kiroshi-recovery-heading">
+              <h1 id="kiroshi-recovery-heading" tabindex="-1">Kiroshi failed to start</h1>
+              <p data-reason>Kiroshi couldn’t load its startup files. Reload to try again.</p>
+              <div id="boot-error-actions"><button id="boot-error-reload" type="button">Reload</button></div>
+              <p data-native-recovery><span data-menu-shortcut>Press <kbd>Alt</kbd> to show the menu bar. </span>Choose <strong>View → Restore Bundled Frontend</strong> in the Desktop menu.</p>
+            </main>\`;
+          shell.querySelector("[data-native-recovery]").hidden = !window.desktopBridge && !/^t3code(-dev)?:$/.test(location.protocol);
+          shell.querySelector("[data-menu-shortcut]").hidden = !/^(linux|win|x11)/i.test(navigator.platform);
+          shell.querySelector("button").addEventListener("click", () => location.reload());
+          shell.querySelector("h1").focus();
+        });
+      }
+    </script>
+`,
     },
     {
       id: "desktop/bundled-dev-fixture",

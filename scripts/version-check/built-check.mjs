@@ -26,6 +26,7 @@ const cases = [
   { name: "another Desktop release in dark theme", version: nightlyVersion, keyboard: true, colorScheme: "dark", platform: "MacIntel" },
   { name: "a different release with a matching version prefix", version: nearVersion },
   { name: "a distant Desktop release", version: otherVersion },
+  { name: "Desktop entry and logo interrupted until reload", version, rejectEntry: true, platform: "Linux x86_64" },
   { name: "Desktop bootstrap rejected until reload", version, rejectBootstrap: true, platform: "Linux x86_64" },
   { name: "browser bootstrap rejected until reload", noBridge: true, rejectBootstrap: true },
   { name: "Desktop with no version" },
@@ -66,7 +67,7 @@ async function assertRenderedInter(page) {
   }
 }
 
-async function assertReloadsBootstrap(page, recovery, desktop) {
+async function assertReloadsStartup(page, recovery, desktop) {
   await recovery.getByRole("heading", { name: "Kiroshi failed to start" }).waitFor({ timeout: 8_000 });
   await assertRecoveryFits(page);
   assert.equal(await recovery.locator("[data-reason]").textContent(), "Kiroshi couldn’t load its startup files. Reload to try again.");
@@ -91,18 +92,19 @@ try {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const requested = new Set();
-      let refusedBootstrap = 0;
-      let retryBootstrap = false;
+      let refusedStartup = 0;
+      let retryStartup = false;
       await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== origin) return route.abort();
         const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
         requested.add(file);
+        if (!retryStartup && fixture.rejectEntry && file === "apple-touch-icon.png") return route.abort();
+        if (!retryStartup && ((fixture.rejectEntry && file === entry) || (fixture.rejectBootstrap && file === stock))) {
+          refusedStartup += 1;
+          return route.abort();
+        }
         if (file === stock) {
-          if (fixture.rejectBootstrap && !retryBootstrap) {
-            refusedBootstrap += 1;
-            return route.abort();
-          }
           return route.fulfill({
             contentType: "text/javascript",
             body: 'document.documentElement.dataset.stockBootstrapRan = "true"; export const boot = Promise.resolve();',
@@ -144,12 +146,13 @@ try {
       await page.goto(origin);
 
       const recovery = page.locator(recoverySelector);
-      if (fixture.rejectBootstrap) {
+      if (fixture.rejectBootstrap || fixture.rejectEntry) {
         await recovery.getByRole("heading").waitFor({ timeout: 8_000 });
-        assert.ok(refusedBootstrap > 0, "The first bootstrap request must actually be refused");
-        assert.ok(!requested.has(main), "A rejected bootstrap cannot start the main module");
-        retryBootstrap = true;
-        await assertReloadsBootstrap(page, recovery, !fixture.noBridge);
+        assert.ok(refusedStartup > 0, "The startup request must actually be refused");
+        if (fixture.rejectEntry) assert.ok(!requested.has(stock), "A failed entry cannot start the bootstrap");
+        assert.ok(!requested.has(main), "A startup failure cannot start the main module");
+        retryStartup = true;
+        await assertReloadsStartup(page, recovery, !fixture.noBridge);
       } else if (fixture.starts) {
         if (!fixture.noBridge) {
           await page.waitForFunction(() => typeof window.resolveVersionRead === "function");
