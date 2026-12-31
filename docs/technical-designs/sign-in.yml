@@ -29,7 +29,7 @@ proposed-design:
   finishing: >-
     A client finishes with `POST /api/auth/sign-in/<attemptId>` and `{ secret, returnValue }` or `{ secret, typedCode }`. The Controller checks the secret first and answers an unknown attempt and a wrong secret alike. When the value belongs to the attempt, it creates the session, forgets the attempt and answers with the session, its end and the account. The same request without a value answers `pending`, also while a value waits to be used, or `failed` with `cancelled`, `provider_refused` or `expired`. The provider's own message goes to the Controller's log only. A wrong value counts only after the right secret. It is answered `wrong_value` with the number of tries left, and the fifth ends the attempt.
   returning-to-desktop: >-
-    For an attempt that Desktop started, the callback page names the account and opens `t3code://pair?pairingUrl=kiroshi-signin:<attemptId>.<returnValue>` once, with a button that opens it again. Desktop gives the link to the frontend in its main window. The Kiroshi derivation recognises `kiroshi-signin:` in `DesktopWebLinkCoordinator.tsx` before the stock pairing code reads the link. The frontend finishes the sign-in when the attempt ID is the pending one. For any other attempt it sends nothing, changes nothing and says that no sign-in is waiting there. The window stays on its thread throughout.
+    For an attempt that Desktop started, the callback page names the account and opens `t3code://pair?pairingUrl=kiroshi-signin:<attemptId>.<returnValue>` once, with a button that opens it again. Desktop gives the link to the frontend in its main window. The Kiroshi derivation recognises `kiroshi-signin:` in `DesktopWebLinkCoordinator.tsx` before the stock pairing code reads the link. The frontend finishes the sign-in when the attempt ID is the pending one. For any other attempt it sends nothing and changes nothing. The window stays on its thread throughout.
   typed-code: >-
     The callback page for Desktop also shows the typed code, for a browser on another computer and for a system that does not open the link. The person types it into the T3 Code window that waits for it. The page asks people to type it only where they started signing in themselves, and to close the page when someone else asks for it.
   returning-to-the-page: >-
@@ -49,7 +49,7 @@ proposed-design:
     | The person cancels at the provider | The client says that nothing changed |
     | The link opens nothing | The page shows the code, and Desktop has a box for it |
     | The attempt expired or was replaced | The client says so and offers to start again |
-    | A link arrives with no attempt pending | Desktop says that no sign-in is waiting there |
+    | A link arrives with no attempt pending | Nothing changes. A window without a session shows the sign-in screen |
     | The session ends | The sign-in screen covers T3 Code and the frontend ends the plugin sign-in context |
 design-challenges:
   a-link-from-someone-else: >-

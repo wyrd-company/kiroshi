@@ -42,7 +42,6 @@ Type the code only in a T3 Code window where you started signing in yourself. If
 | T3 Code says | What to do |
 | --- | --- |
 | The sign-in took too long, or has ended | Choose **Sign in** again. A sign-in waits for five minutes, and the code works for two |
-| No sign-in is waiting here | The link belongs to another sign-in. If you are not signed in, choose **Sign in** |
 | The identity provider or the Kiroshi Controller cannot be reached | Try again in a few minutes. To work without Kiroshi, choose **Use the standard T3 Code** |
 
 ## Find out what a plugin needs

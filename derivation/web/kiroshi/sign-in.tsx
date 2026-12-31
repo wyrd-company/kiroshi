@@ -44,10 +44,6 @@ export function receiveSignInLink(text: string): boolean {
     .finishSignIn(attemptId, returnValue)
     .then((taken) => {
       if (taken) greet();
-      else
-        toastManager.add(
-          stackedThreadToast({ type: "error", title: "No sign-in is waiting here", description: "The link belongs to another sign-in or to one that ended. If you are not signed in to Kiroshi, start again from this window." }),
-        );
     });
   return true;
 }
