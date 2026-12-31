@@ -134,24 +134,25 @@ export function createOperationDispatcher({
     };
   };
 
-  const sharedReads = new Map(); // what is asked -> { running, next }
+  const sharedReads = new Map(); // what is asked -> { hasRead, running, next }
 
   /**
-   * Answers everybody who asks the same from one run at a time. A run that has started may have read
-   * before a write that its caller knows of, so a later caller waits for the next run and never gets an
-   * older answer. However many ask at once, two runs answer them.
+   * Answers everybody who asks the same from one run at a time. A caller joins a run that has not read
+   * anything yet. A later one can know of a write that this run missed, so it waits for the next run and
+   * never gets an older answer. However many ask at once, two runs at most answer them.
    */
   const sharedRead = (asked, run) => {
     const start = () => {
-      const entry = {};
+      const entry = { hasRead: false };
       sharedReads.set(asked, entry);
-      entry.running = run().finally(() => {
+      entry.running = run(() => (entry.hasRead = true)).finally(() => {
         if (!entry.next) sharedReads.delete(asked);
       });
       return entry.running;
     };
     const current = sharedReads.get(asked);
-    return current ? (current.next ??= current.running.then(start, start)) : start();
+    if (!current) return start();
+    return current.hasRead ? (current.next ??= current.running.then(start, start)) : current.running;
   };
 
   const interruptMatching = (predicate, reason) => {
@@ -231,6 +232,7 @@ export function createOperationDispatcher({
     recordId = undefined,
     onAccepted = null,
     onInvocationStarted = null,
+    onHostOperation = null,
   }) {
     const callerModel = buildCallerModel(caller);
     const now = clock();
@@ -470,6 +472,7 @@ export function createOperationDispatcher({
       const recheckAccess = async (stage, details) => {
         const baseCheck = recheckInvocationAuthority();
         if (!baseCheck.ok) return baseCheck;
+        if (stage === "host_operation") onHostOperation?.();
         if (stage === "host_operation" && !declaresHostOperation(details.operation, details.input, manifest.uses)) {
           return { ok: false, reason: "access_revoked" };
         }
@@ -553,12 +556,13 @@ export function createOperationDispatcher({
         if (isPersons && manifest.backend.sharedReads?.includes(operation.name)) {
           const { deadlineMs, input } = request;
           const answer = await Promise.race([
-            sharedRead(JSON.stringify([plugin, operation.name, target, verifiedThread, input]), () => executeAuthorized({
+            sharedRead(JSON.stringify([plugin, operation.name, target, verifiedThread, input]), (onHostOperation) => executeAuthorized({
               caller: verifiedThread ? { kind: "trigger", thread: verifiedThread } : { kind: "job" },
               rawRequest: { callId: `shared-${randomUUID()}`, operation: operation.name, target: targetNamed, input, ...(deadlineMs !== undefined && { deadlineMs }) },
               apiVersion,
               admitInLedger: false,
               parentBegun: { origin: () => null },
+              onHostOperation,
             })),
             once(abortController.signal, "abort").then(() => null),
           ]);

@@ -158,7 +158,9 @@ describe("a thread that two people and an agent work in", () => {
       const body = (callId) => ({ callId, operation: `${PLUGIN}/v1/look`, target: PLACES["the server's Agent"], thread: THREAD, input: { steps: [read("thread", "seen")] } });
       const answers = await Promise.all(["Ana", "Ben", "Ana", "Ben"].map((name, index) => controller.v1("calls", { method: "POST", session: people[name], body: body(`look-${index}`) })));
       for (const [index, { body: answer }] of answers.entries()) assert.deepEqual([answer.callId, values(answersOf({ result: answer }))], [`look-${index}`, ["by all"]]);
-      assert.deepEqual(dispatched().slice(before).map(({ caller, thread }) => [caller, thread]), Array(2).fill([{ owner: "thread", origin: "trigger" }, THREAD]));
+      const runs = dispatched().slice(before);
+      assert.ok(runs.length >= 1 && runs.length <= 2, `${runs.length} runs`);
+      for (const { caller, thread } of runs) assert.deepEqual([caller, thread], [{ owner: "thread", origin: "trigger" }, THREAD]);
     });
 
     test("everyone in a thread has the same data, and another thread has its own", async () => {
