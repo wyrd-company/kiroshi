@@ -12,6 +12,7 @@ const links: PublishedPlugin = {
   publishedAt: "2026-12-20T09:30:00.000Z",
   pluginId: "example.links",
   title: "Links",
+  uses: ["config.read", "connection.call:issues"],
   description: "Turns issue numbers into links.",
   owner: { kind: "scope", name: "example" },
   repository: "https://github.com/example/kiroshi-links",
@@ -21,7 +22,7 @@ const release: PluginRelease = { version: "1.2.0", runtime: "javascript", requir
 
 /** The list when npm answers and when npm is unavailable. */
 export const catalogs: readonly (readonly [name: string, catalog: PluginCatalog])[] = [
-  ["npm lists a package with proof of its source and one without", { sources: [{ source: "npm", state: "listed" }], plugins: [links, { source: "npm", packageName: "kiroshi-standup", version: "0.0.9", publishedAt: "2026-08-01T00:00:00Z", pluginId: "standup", owner: { kind: "maintainers", names: ["mira"] } }] }],
+  ["npm lists a package with proof of its source and one without", { sources: [{ source: "npm", state: "listed" }], plugins: [links, { source: "npm", packageName: "kiroshi-standup", version: "0.0.9", publishedAt: "2026-08-01T00:00:00Z", pluginId: "standup", uses: [], owner: { kind: "maintainers", names: ["mira"] } }] }],
   ["npm is not available right now", { sources: [{ source: "npm", state: "unreachable" }], plugins: [] }],
 ];
 
@@ -97,7 +98,6 @@ export const stageRequest = { source: "npm", packageName: links.packageName, ver
 export const stagedPlugin: StagedPlugin = {
   stagedId: "stage-1",
   plugin: links,
-  access: { required: ["config.read"], optional: ["connection.call:issues"] },
   hasFrontend: true,
   controllerReach: { kind: "account", stores: ["controller"] },
   placeKinds: ["controller", "server"],
@@ -107,7 +107,6 @@ export const stagedPlugin: StagedPlugin = {
 };
 
 /** The same package when it suggests what each person fills in, which an owner reads since API 1.3. */
-export const stagedRequirable: StagedPlugin = { ...stagedPlugin, suggestedRequired: [{ key: "name", title: "Name" }, { key: "email" }] };
 
 /**
  * What a staged plugin lists is what adding it compares: for every choice of its places, the

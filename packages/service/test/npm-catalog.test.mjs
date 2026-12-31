@@ -173,6 +173,7 @@ test("owners can list and statically stage npm releases through API 1.2", async 
     assert.deepEqual(body.plugins.map(({ packageName }) => packageName), [NAME, "standup"]);
     const [scoped, plain] = body.plugins;
     assert.equal(scoped.version, VERSION);
+    assert.deepEqual(scoped.uses, ["state.read", "state.write"]);
     assert.equal(scoped.publishedAt, PUBLISHED);
     assert.equal(scoped.weeklyDownloads, 17);
     assert.equal(scoped.description.length, 500);
@@ -217,7 +218,8 @@ test("owners can list and statically stage npm releases through API 1.2", async 
     assert.equal(status, 201, JSON.stringify(body));
     assert.ok(isApiValue("StagedPlugin", body));
     assert.equal(body.plugin.repository, "https://github.com/example/links");
-    assert.deepEqual(body.access, { required: ["state.read"], optional: ["state.write"] });
+    assert.deepEqual(body.plugin.uses, ["state.read", "state.write"]);
+    assert.equal("access" in body || "suggestedRequired" in body, false);
     assert.equal(body.hasFrontend, false);
     assert.deepEqual(body.controllerReach, { kind: "account", stores: ["controller"] });
     assert.deepEqual(body.placeKinds, ["controller"]);

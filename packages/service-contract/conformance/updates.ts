@@ -101,11 +101,9 @@ export const offerReleases: readonly PluginRelease[] = [newer, narrower, withdra
 export const updateStageRequest = { pluginId: "example.links", version: "1.3.0" } as const;
 export const stagedUpdate: StagedUpdate = {
   stagedId: "stage-2",
-  plugin: { source: "npm", packageName: "@example/kiroshi-links", version: "1.3.0", publishedAt: "2026-12-27T08:00:00Z", pluginId: "example.links", title: "Links", owner: { kind: "scope", name: "example" }, repository: "https://github.com/example/kiroshi-links" },
+  plugin: { uses: ["config.read", "thread.command"], source: "npm", packageName: "@example/kiroshi-links", version: "1.3.0", publishedAt: "2026-12-27T08:00:00Z", pluginId: "example.links", title: "Links", owner: { kind: "scope", name: "example" }, repository: "https://github.com/example/kiroshi-links" },
   installed: "1.2.0",
   notes: [{ version: "1.3.0", text: "- Links work in every conversation.\n" }, { version: "1.2.1", text: "- Closed issues are struck through.\n" }],
-  access: { required: ["thread.command"], optional: [], removed: ["connection.call:issues"] },
-  peopleToAsk: 3,
   settings: [{ key: "handle", title: "Your name at the tracker" }],
   configuration: { settings: { handle: { type: "string", title: "Your name at the tracker", own: true } } },
   conflicts,
@@ -120,7 +118,7 @@ export const stagedUpdate: StagedUpdate = {
   baseRevision: 3,
 };
 /** The least a staged update holds: the same as before, for a package without a changelog. */
-export const quietUpdate: StagedUpdate = { stagedId: "stage-3", plugin: stagedUpdate.plugin, installed: "1.2.0", notes: [], access: { required: [], optional: [], removed: [] }, peopleToAsk: 0, settings: [], conflicts: [], hasFrontend: false, grows: [], blocked: [], offer: { adds: [], confirm: [] }, placeKinds: ["controller"], places: [], revision: 9, baseRevision: 3 };
+export const quietUpdate: StagedUpdate = { stagedId: "stage-3", plugin: stagedUpdate.plugin, installed: "1.2.0", notes: [], settings: [], conflicts: [], hasFrontend: false, grows: [], blocked: [], offer: { adds: [], confirm: [] }, placeKinds: ["controller"], places: [], revision: 9, baseRevision: 3 };
 
 /** What staging a newer version is refused with, beside what staging a listed package is. */
 export const updateStageRefusals = [

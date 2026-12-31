@@ -231,9 +231,9 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
     /** What a staged newer version changes, for an owner to read before the update. */
     reviewUpdate(user, stagedId) {
       const { manifest, stageDir } = plugins.staged(stagedId);
-      const { pluginId, version, uses } = manifest;
+      const { pluginId, version } = manifest;
       const { version: installed, pinned } = plugins.getInstalledPlugin(pluginId);
-      const { nextRuntime, runtimeChanged, addedUses } = assessTrustChange(pinned.manifest, manifest);
+      const { nextRuntime, runtimeChanged } = assessTrustChange(pinned.manifest, manifest);
       const changelog = join(stageDir, "CHANGELOG.md");
       const before = pinned.manifest.configuration?.settings ?? {};
       const own = Object.entries(manifest.configuration?.settings ?? {}).filter(([key, { own: isOwn }]) => isOwn && !before[key]?.own);
@@ -242,8 +242,6 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
       return {
         installed,
         notes: existsSync(changelog) ? releaseNotes(readFileSync(changelog, "utf8"), installed, version) : [],
-        access: { required: addedUses, optional: [], removed: pinned.manifest.uses.filter((name) => !uses.includes(name)) },
-        peopleToAsk: 0,
         settings: own.map(([key, { title }]) => ({ key, ...(title && { title }) })),
         ...(schema && { configuration: schema }),
         conflicts: configuration.untrustedConflicts(manifest),

@@ -233,11 +233,15 @@ test("an owner reads what a newer version changes and installs it as one change 
   assert.equal(answered.status, 201, JSON.stringify(answered.body));
   const staged = answered.body;
   assert.ok(isApiValue("StagedUpdate", staged), JSON.stringify(staged));
-  const { plugin, installed: from, notes, access, peopleToAsk, settings, configuration, conflicts, hasFrontend, grows, blocked, places, revision } = staged;
+  const { plugin, installed: from, notes, settings, configuration, conflicts, hasFrontend, grows, blocked, places, revision } = staged;
   assert.deepEqual([plugin.version, plugin.repository, from], ["2.0.0", "https://github.com/example/links", "1.0.0"]);
   assert.deepEqual(notes, [{ version: "2.0.0", text: "### Breaking\n\n- Links open in a **panel**." }, { version: "1.1.0", text: "- Titles load faster." }]);
-  assert.deepEqual(access, { required: ["thread.read"], optional: [], removed: ["state.write"] });
-  assert.equal(peopleToAsk, 0);
+  assert.deepEqual(plugin.uses, ["config.read", "state.read", "thread.read"]);
+  assert.equal("access" in staged || "peopleToAsk" in staged, false);
+  const older = await stageUpdate(controller, owner, "2.0.0", { headers: { "Kiroshi-Api-Version": "1.5" } });
+  assert.ok(isApiValue("StagedUpdate", older.body, "1.5"), JSON.stringify(older.body));
+  assert.deepEqual(older.body.access, { required: ["thread.read"], optional: [], removed: ["state.write"] });
+  assert.equal(older.body.peopleToAsk, 0);
   assert.deepEqual([settings, configuration.settings.handle.own, conflicts, hasFrontend, grows, blocked], [[{ key: "handle", title: "Your handle" }], true, [], true, ["browser-bundle"], []]);
   assert.deepEqual(places.map(({ target, exposure }) => [target.label ?? target.kind, exposure.version]), [["controller", "2.0.0"], ["server-a", "2.0.0"]]);
 

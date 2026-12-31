@@ -71,12 +71,12 @@ test("a caller of API 1.2 that adds a newer version leaves what the team require
     assert.equal(plugin.version, version);
     return [base.latest.required?.[PLUGIN], base.latest.locked, plugin.setup];
   };
-  assert.deepEqual((await update("1.0.0", "required", "1.3"))[0], { settings: ["name"], first: false });
+  assert.deepEqual((await update("1.0.0", "required", "1.3"))[0], { settings: [], first: true });
   const [required, locked] = [{ settings: ["name", "email"], first: true }, { [PLUGIN]: ["label"] }];
   const { layer } = (await controller.api("configuration", { session: owner })).body.base.latest;
   assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 1, layer, required: { [PLUGIN]: required }, locked } })).status, 201);
 
-  const setup = { first: true, finished: false, missing: { settings: ["name", "email"], access: ["config.read"] } };
+  const setup = { first: true, finished: false, missing: { settings: ["name", "email"], access: [] } };
   for (const [version, use, apiVersion] of [["1.1.0", "on", "1.2"], ["1.2.0", "off", "1.2"], ["1.3.0", "required", "1.3"]]) {
     assert.deepEqual(await update(version, use, apiVersion), [required, locked, setup], `${use} from API ${apiVersion}`);
   }

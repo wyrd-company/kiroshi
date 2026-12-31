@@ -63,7 +63,6 @@ import {
   signOutState,
   placeOptionCases,
   stagedPlugin,
-  stagedRequirable,
   stageRefusals,
   stageRequest,
 } from "../conformance/index.ts";
@@ -253,7 +252,6 @@ describe("values from API 1.3", () => {
     apiValue("PluginUpdate", { version: "1.3.0", publishedAt: "2026-12-27T08:00:00Z" });
     apiValue("PluginUpdateStageRequest", updateStageRequest);
     for (const staged of [stagedUpdate, quietUpdate]) apiValue("StagedUpdate", staged);
-    apiValue("StagedPlugin", stagedRequirable);
     for (const { expect } of blockedCases) for (const target of expect) apiValue("BlockedTarget", target);
     for (const [name, definition, value] of malformedUpdates) {
       assert.equal(isApiValue(definition, value), false, name);
@@ -274,8 +272,9 @@ describe("values from API 1.3", () => {
     for (const [, error] of sourceRefusals) apiValue("ErrorResponse", { error: withMessage(error) });
     for (const [reason, earlier] of earlierReasons) for (const each of [reason, earlier]) apiValue(reason === "secrets_unreachable" ? "UnavailableReason" : "RefusalReason", each);
     for (const { catalog, staged } of earlierPluginsCases) {
-      apiValue("PluginCatalog", catalog);
-      apiValue("StagedPlugin", staged);
+      assert.ok(isApiValue("PluginCatalog", catalog, "1.5"));
+      apiValue("EarlierStagedPlugin", staged);
+      assert.equal(isApiValue("StagedPlugin", staged), false);
     }
     for (const [, request] of earlierRequests) apiValue("stagedId" in request ? "PluginAddRequest" : "source" in request ? "PluginStageRequest" : "PluginUpdateStageRequest", request);
   });

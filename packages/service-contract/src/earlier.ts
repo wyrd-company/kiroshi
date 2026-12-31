@@ -5,7 +5,7 @@
 import { isEverywhereBinding } from "./assignment.ts";
 import { acceptsVersion } from "./versions.ts";
 import type { ControllerModel } from "./model.ts";
-import type { ApiError, AssignmentView, BindingId, LabeledTarget, PluginAddRequest, PluginCatalog, PluginConnection, PluginStageRequest, PluginUpdateStageRequest, PolicyList, StagedPlugin } from "./schema.generated.ts";
+import type { ApiError, AssignmentView, EarlierPublishedPlugin, EarlierStagedPlugin, EarlierStagedUpdate, PublishedPlugin, StagedUpdate, BindingId, LabeledTarget, PluginAddRequest, PluginCatalog, PluginConnection, PluginStageRequest, PluginUpdateStageRequest, PolicyList, StagedPlugin } from "./schema.generated.ts";
 
 /** Every policy and binding, as the declared API version defines them. */
 export function policyList(state: ControllerModel, apiVersion: string): PolicyList {
@@ -38,15 +38,28 @@ export function assignmentIn(view: AssignmentView, apiVersion: string): Assignme
   };
 }
 
-/** The published plugins as the declared API version defines them. */
-export function catalogIn(catalog: PluginCatalog, apiVersion: string): PluginCatalog {
-  if (acceptsVersion(apiVersion, "1.3")) return catalog;
-  return { sources: catalog.sources.filter(({ source }) => source === "npm"), plugins: catalog.plugins.filter(({ source }) => source === "npm") };
+function earlierPlugin({ uses: _uses, icon: _icon, ...plugin }: PublishedPlugin): EarlierPublishedPlugin {
+  return plugin;
 }
 
-/** A staged package as the declared API version defines it. */
-export function stagedPluginIn({ suggestedRequired, ...staged }: StagedPlugin, apiVersion: string): StagedPlugin {
-  return acceptsVersion(apiVersion, "1.3") && suggestedRequired !== undefined ? { ...staged, suggestedRequired } : staged;
+/** The published plugins as the declared API version defines them. */
+export function catalogIn(catalog: PluginCatalog, apiVersion: string): Pick<PluginCatalog, "sources"> & { readonly plugins: readonly EarlierPublishedPlugin[] } {
+  if (acceptsVersion(apiVersion, "1.6")) return catalog;
+  const visible = ({ source }: { source: string }) => acceptsVersion(apiVersion, "1.3") || source === "npm";
+  return { sources: catalog.sources.filter(visible), plugins: catalog.plugins.filter(visible).map(earlierPlugin) };
+}
+
+/** Earlier callers see all uses as required and no suggestions or requests for approval. */
+export function stagedPluginIn(staged: StagedPlugin, apiVersion: string): StagedPlugin | EarlierStagedPlugin {
+  if (acceptsVersion(apiVersion, "1.6")) return staged;
+  return { ...staged, plugin: earlierPlugin(staged.plugin), access: { required: staged.plugin.uses, optional: [] }, ...(acceptsVersion(apiVersion, "1.3") && { suggestedRequired: [] }) };
+}
+
+export function stagedUpdateIn(staged: StagedUpdate, installed: readonly string[], apiVersion: string): StagedUpdate | EarlierStagedUpdate {
+  if (acceptsVersion(apiVersion, "1.6")) return staged;
+  const { uses } = staged.plugin;
+  const access = { required: uses.filter((name) => !installed.includes(name)), optional: [], removed: installed.filter((name) => !uses.includes(name)) };
+  return { ...staged, plugin: earlierPlugin(staged.plugin), access, peopleToAsk: 0 };
 }
 
 /** A plugin's connection as the declared API version defines it. */

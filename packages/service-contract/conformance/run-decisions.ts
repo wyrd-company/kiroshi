@@ -52,6 +52,8 @@ import type {
   PluginConnection,
   PluginStageRequest,
   PluginUpdateStageRequest,
+  EarlierPublishedPlugin,
+  EarlierStagedPlugin,
   StagedPlugin,
   UpdateContext,
   SetupInput,
@@ -60,7 +62,7 @@ import type {
   UpdateOffer,
 } from "../src/index.ts";
 import { emptyLedger } from "../src/index.ts";
-import { addCases, addContext, confirmationStates, placeOptionCases, stagedRequirable } from "./adding.ts";
+import { addCases, addContext, confirmationStates, placeOptionCases, stagedPlugin } from "./adding.ts";
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
@@ -89,8 +91,8 @@ export interface DecisionRules {
   applyChange(state: ControllerModel, actor: ChangeActor, request: ChangeRequest, options?: { readonly apiVersion: string }): ChangeOutcome;
   policyList(state: ControllerModel, apiVersion: string): PolicyList;
   assignmentIn(view: AssignmentView, apiVersion: string): AssignmentView;
-  catalogIn(catalog: PluginCatalog, apiVersion: string): PluginCatalog;
-  stagedPluginIn(staged: StagedPlugin, apiVersion: string): StagedPlugin;
+  catalogIn(catalog: PluginCatalog, apiVersion: string): Pick<PluginCatalog, "sources"> & { plugins: readonly EarlierPublishedPlugin[] };
+  stagedPluginIn(staged: StagedPlugin, apiVersion: string): StagedPlugin | EarlierStagedPlugin;
   pluginConnectionIn(connection: PluginConnection, apiVersion: string): PluginConnection;
   errorIn(error: ApiError, apiVersion: string): ApiError;
   definesPluginRequest(apiVersion: string, request: PluginStageRequest | PluginUpdateStageRequest | PluginAddRequest): boolean;
@@ -161,7 +163,7 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
   for (const entry of earlierPluginsCases) {
     register(`earlier version: ${entry.name}`, () => {
       assert.deepEqual(implementation.catalogIn(teamCatalog, entry.apiVersion), entry.catalog);
-      assert.deepEqual(implementation.stagedPluginIn(stagedRequirable, entry.apiVersion), entry.staged);
+      assert.deepEqual(implementation.stagedPluginIn(stagedPlugin, entry.apiVersion), entry.staged);
     });
   }
   for (const [apiVersion, connection] of earlierConnectionCases) {

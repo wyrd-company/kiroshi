@@ -253,17 +253,12 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return result.outcome === "published" ? { base: result.base, conflicts: [] } : { conflicts: result.conflicts };
     },
 
-    /**
-     * The next team base revision with an added plugin as the owner chose who uses it: `on`, `off` or
-     * `required`, which asks each person for what the plugin suggests and reminds them. A plugin that
-     * is required already keeps its requirement when the owner chose that again, and when their
-     * program is from before API 1.3, which cannot say anything about it. It is not published yet.
-     */
+    /** An earlier client that cannot choose required leaves an existing requirement in place. */
     withPlugin(user, manifest, use, apiVersion) {
-      const { pluginId, version, configuration } = manifest;
+      const { pluginId, version } = manifest;
       const { layer, required } = latestBase();
       const { [pluginId]: before, ...others } = required ?? {};
-      const requirement = use === "required" ? (before ?? { settings: configuration?.suggestedRequired ?? [], first: false }) : acceptsVersion(apiVersion, "1.3") ? undefined : before;
+      const requirement = use === "required" ? (before ?? { settings: [], first: true }) : acceptsVersion(apiVersion, "1.3") ? undefined : before;
       const result = propose(user, manifest, {
         summary: `Added ${pluginId} ${version}, ${USES[use]}`,
         layer: { ...layer, plugins: { ...layer.plugins, [pluginId]: { ...layer.plugins[pluginId], enabled: use !== "off" } } },
@@ -336,6 +331,11 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     },
 
     /** What the team requires of each person for a plugin, or undefined. */
+    use(pluginId) {
+      const { layer, required = {} } = latestBase();
+      return Object.hasOwn(required, pluginId) ? "required" : layer.plugins[pluginId]?.enabled ? "on" : "off";
+    },
+
     requirement(pluginId) {
       const { required = {} } = latestBase();
       return Object.hasOwn(required, pluginId) ? required[pluginId] : undefined;

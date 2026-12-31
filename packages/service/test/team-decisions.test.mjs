@@ -58,11 +58,14 @@ test("a plugin added as required is on for everyone, and each person and the own
   npm.publish(identity(here.scratch, { keywords: ["kiroshi-plugin"] }));
   const staged = await stage(controller, ana, { source: "npm", packageName: "@example/kiroshi-identity", version: "1.0.0" });
   assert.ok(isApiValue("StagedPlugin", staged), JSON.stringify(staged));
-  assert.deepEqual(staged.suggestedRequired, [{ key: "name", title: "Name" }]);
+  assert.equal("suggestedRequired" in staged, false);
   const added = await add(controller, ana, requestFor(staged, "add-1", "everywhere", "required"));
   assert.deepEqual([added.status, added.body.baseRevision], [201, 1], JSON.stringify(added.body));
   const { latest } = (await read(ben)).base;
-  assert.deepEqual([latest.revision, latest.required, latest.layer.plugins], [1, { [IDENTITY]: { settings: ["name"], first: false } }, { [IDENTITY]: { enabled: true } }], "one revision holds everything");
+  assert.deepEqual([latest.revision, latest.required, latest.layer.plugins], [1, { [IDENTITY]: { settings: [], first: true } }, { [IDENTITY]: { enabled: true } }], "one revision holds everything");
+
+  assert.equal((await plugin(ben)).use, "required");
+  await publish({ required: { [IDENTITY]: { settings: ["name"], first: false } } });
 
   // Turning it off changes nothing until it is not required any more.
   assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { email: "ben@secret.example" } } })).status, 200);
@@ -102,7 +105,7 @@ test("a plugin added as required is on for everyone, and each person and the own
   assert.deepEqual([(await read(ben)).effective.plugins[IDENTITY].enabled, (await read(eva)).effective.plugins[IDENTITY].enabled], [false, true]);
   assert.equal((await plugin(ben)).setup, undefined);
   assert.equal((await call(ben)).error.reason, "plugin_disabled");
-  assert.deepEqual((await call(eva)).result, { baseRevision: 2, personalRevision: 0, settings: {}, owner: {} });
+  assert.deepEqual((await call(eva)).result, { baseRevision: 3, personalRevision: 0, settings: {}, owner: {} });
 });
 
 test("a lock, a requirement and owner values reach a person whose configuration is rolled back, and the backend alone reads owner values", async (t) => {
@@ -157,7 +160,7 @@ test("the signed configuration says whether signing in comes first, and a remove
   const staged = await stage(controller, ana, { kind: "local", directory: identity(here.scratch) });
   await add(controller, ana, requestFor(staged, "add-1", "everywhere", "required"));
   const { read, publish } = requests(controller, ana);
-  assert.equal((await asset()).signInRequired, false, "people are reminded");
+  assert.equal((await asset()).signInRequired, true, "required from the start");
   await publish({ required: { [IDENTITY]: { settings: ["name"], first: true } }, locked: { [IDENTITY]: ["style"] }, owner: { [IDENTITY]: { project: "KIR" } }, layer: { id: "base", name: "Team base", plugins: { [IDENTITY]: { enabled: true, settings: { style: "plain" } } } } });
   const required = await asset();
   assert.ok(isApiValue("ServiceConfiguration", required), JSON.stringify(required));
@@ -238,4 +241,32 @@ test("turning a plugin off for one person leaves another person's views, tools a
   assert.deepEqual((await plugin(ben, "example.digest")).setup, { first: false, finished: true, missing: { settings: [], access: [] } });
   await publish({ required: null });
   assert.deepEqual(await has(), [off, works]);
+});
+
+test("the catalog, staged package and installed plugin disclose the same icon and uses without approval controls", async (t) => {
+  const here = await world(t);
+  const npm = await startNpm(t);
+  const controller = await here.start();
+  const session = await here.session(controller, "owner-1", "Ana");
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  const uses = ["config.read"];
+  npm.publish(writePlugin(here.scratch, "1.0.0", { keywords: ["kiroshi-plugin"], manifest: { access: undefined, icon, uses }, backend: { backendContract: "1.6" } }));
+  const body = { source: "npm", packageName: "@example/kiroshi-links", version: "1.0.0" };
+  const headers = { "Kiroshi-Api-Version": "1.6" };
+  const catalog = await controller.api("plugin-catalog", { session, headers });
+  const earlier = await controller.api("plugins/stage", { method: "POST", session, headers: { "Kiroshi-Api-Version": "1.5" }, body });
+  assert.deepEqual(earlier.body.access, { required: uses, optional: [] });
+  assert.deepEqual(earlier.body.suggestedRequired, []);
+  const staged = await stage(controller, session, body);
+  assert.equal("access" in staged, false);
+  assert.equal((await add(controller, session, requestFor(staged, "add-1", "everywhere", "off"))).status, 201);
+  const installed = (await controller.api("plugins", { session, headers })).body.plugins[0];
+  for (const plugin of [catalog.body.plugins[0], staged.plugin, installed]) {
+    assert.deepEqual(plugin.uses, uses);
+    assert.equal(plugin.icon, icon);
+    assert.equal("access" in plugin || "userGrants" in plugin, false);
+  }
+  assert.equal(installed.use, "off");
+  const legacy = (await controller.api("plugins", { session })).body.plugins[0];
+  assert.deepEqual([legacy.access, legacy.userGrants], [{ required: [], optional: [] }, []]);
 });

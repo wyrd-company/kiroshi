@@ -3143,7 +3143,7 @@ export const API_SCHEMA: unknown = {
         }
       ]
     },
-    "PublishedPlugin": {
+    "EarlierPublishedPlugin": {
       "description": "API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest.",
       "type": "object",
       "properties": {
@@ -3197,6 +3197,76 @@ export const API_SCHEMA: unknown = {
         "publishedAt",
         "pluginId",
         "owner"
+      ],
+      "additionalProperties": false
+    },
+    "PublishedPlugin": {
+      "description": "API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest.",
+      "type": "object",
+      "properties": {
+        "uses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AccessName"
+          },
+          "uniqueItems": true
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 8192,
+          "pattern": "http://www\\.w3\\.org/2000/svg"
+        },
+        "source": {
+          "$ref": "#/$defs/PluginSource"
+        },
+        "packageName": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "publishedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When this version was published."
+        },
+        "pluginId": {
+          "$ref": "#/$defs/PluginId"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The title of the plugin's settings schema, when it has one."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "What the plugin does: the description of its settings schema, or else of its package, cut to this length."
+        },
+        "owner": {
+          "$ref": "#/$defs/PackageOwner"
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "The address of the source repository that the provenance of this version proves it was built from. Absent when nothing proves where its code comes from."
+        },
+        "weeklyDownloads": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Absent when the source counts none."
+        }
+      },
+      "required": [
+        "source",
+        "packageName",
+        "version",
+        "publishedAt",
+        "pluginId",
+        "owner",
+        "uses"
       ],
       "additionalProperties": false
     },
@@ -3356,7 +3426,7 @@ export const API_SCHEMA: unknown = {
         }
       ]
     },
-    "StagedPlugin": {
+    "EarlierStagedPlugin": {
       "description": "API 1.2. A staged package from the list: everything an owner reads before adding it. Restarting the Controller drops it.",
       "type": "object",
       "properties": {
@@ -3364,11 +3434,11 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "plugin": {
-          "$ref": "#/$defs/PublishedPlugin"
+          "$ref": "#/$defs/EarlierPublishedPlugin"
         },
         "access": {
           "type": "object",
-          "description": "The permissions each person is asked for.",
+          "description": "Before API 1.6, all uses are required.",
           "properties": {
             "required": {
               "type": "array",
@@ -3396,7 +3466,7 @@ export const API_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/NamedSetting"
           },
-          "description": "API 1.3. The settings that each person is asked for when the plugin is added as `required`."
+          "description": "Empty for API 1.3 through 1.5."
         },
         "hasFrontend": {
           "type": "boolean",
@@ -3443,8 +3513,62 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "StagedPlugin": {
+      "description": "API 1.2. A staged package from the list: everything an owner reads before adding it. Restarting the Controller drops it.",
+      "type": "object",
+      "properties": {
+        "stagedId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PublishedPlugin"
+        },
+        "hasFrontend": {
+          "type": "boolean",
+          "description": "Whether it has a browser bundle, whose code can read what the T3 Code window shows."
+        },
+        "controllerReach": {
+          "$ref": "#/$defs/Reach",
+          "description": "What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend."
+        },
+        "placeKinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/PlaceKind"
+          },
+          "description": "The kinds of target `everywhere` reaches, also for a server that joins later."
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceOption"
+          },
+          "description": "The Controller and every approved Agent, and each Agent waiting for approval on which an owner's own policy places the plugin."
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The assignment revision `places` was read at."
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The latest team base revision."
+        }
+      },
+      "required": [
+        "stagedId",
+        "plugin",
+        "hasFrontend",
+        "placeKinds",
+        "places",
+        "revision",
+        "baseRevision"
+      ],
+      "additionalProperties": false
+    },
     "PluginAddRequest": {
-      "description": "API 1.2. `POST /plugins/add`, for a service owner: trusts and pins a staged package, places it, sets who uses it and approves its required permissions for this owner, as one change. A request with a known `requestId` is answered with the first result and changes nothing.",
+      "description": "API 1.2. `POST /plugins/add`, for a service owner: trusts and pins a staged package, places it, sets who uses it and accepts what it declares, as one change. A request with a known `requestId` is answered with the first result and changes nothing.",
       "type": "object",
       "properties": {
         "requestId": {
@@ -3646,7 +3770,7 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
-    "StagedUpdate": {
+    "EarlierStagedUpdate": {
       "description": "API 1.3. A staged newer version of an installed plugin: everything an owner reads before updating it. Restarting the Controller drops it.",
       "type": "object",
       "properties": {
@@ -3654,7 +3778,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/Identifier"
         },
         "plugin": {
-          "$ref": "#/$defs/PublishedPlugin"
+          "$ref": "#/$defs/EarlierPublishedPlugin"
         },
         "installed": {
           "$ref": "#/$defs/PackageVersion",
@@ -3684,7 +3808,7 @@ export const API_SCHEMA: unknown = {
         },
         "access": {
           "type": "object",
-          "description": "How the permissions each person is asked for change.",
+          "description": "Before API 1.6, changes to what this plugin uses.",
           "properties": {
             "required": {
               "type": "array",
@@ -3692,7 +3816,7 @@ export const API_SCHEMA: unknown = {
               "items": {
                 "$ref": "#/$defs/AccessName"
               },
-              "description": "Newly required. The plugin waits for each person until they approve them."
+              "description": "New uses."
             },
             "optional": {
               "type": "array",
@@ -3700,7 +3824,7 @@ export const API_SCHEMA: unknown = {
               "items": {
                 "$ref": "#/$defs/AccessName"
               },
-              "description": "Newly offered."
+              "description": "Always empty."
             },
             "removed": {
               "type": "array",
@@ -3720,7 +3844,7 @@ export const API_SCHEMA: unknown = {
         "peopleToAsk": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many people who use the plugin have to approve something, besides this owner, for whom the update approves it."
+          "description": "Always zero."
         },
         "settings": {
           "type": "array",
@@ -3801,6 +3925,132 @@ export const API_SCHEMA: unknown = {
         "notes",
         "access",
         "peopleToAsk",
+        "settings",
+        "conflicts",
+        "hasFrontend",
+        "grows",
+        "blocked",
+        "offer",
+        "placeKinds",
+        "places",
+        "revision",
+        "baseRevision"
+      ],
+      "additionalProperties": false
+    },
+    "StagedUpdate": {
+      "description": "API 1.3. A staged newer version of an installed plugin: everything an owner reads before updating it. Restarting the Controller drops it.",
+      "type": "object",
+      "properties": {
+        "stagedId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "plugin": {
+          "$ref": "#/$defs/PublishedPlugin"
+        },
+        "installed": {
+          "$ref": "#/$defs/PackageVersion",
+          "description": "The pinned version. There is no way back to it afterwards."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "$ref": "#/$defs/PackageVersion"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 20000,
+                "description": "Markdown the package's author wrote."
+              }
+            },
+            "required": [
+              "version",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "description": "What is new: the sections of the package's `CHANGELOG.md` after the installed version, up to this one, the newest first. Empty when it has none, and the caller then links to `plugin.repository` or to the package at its source."
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedSetting"
+          },
+          "description": "The settings of each person's own that this version adds."
+        },
+        "configuration": {
+          "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/PluginConfigurationSchema",
+          "description": "This version's settings, as the team base tightens them. Absent when it declares none."
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:wyrd-company:kiroshi:layered-configuration:schema:v1#/$defs/ConfigurationConflict"
+          },
+          "description": "What this version does not accept of the team settings, apart from its patterns: the Controller runs none of a package that nobody has trusted, and checks them with the update. An update with any left is refused."
+        },
+        "hasFrontend": {
+          "type": "boolean",
+          "description": "Whether it has a browser bundle, whose code can read what the T3 Code window shows."
+        },
+        "controllerReach": {
+          "$ref": "#/$defs/Reach",
+          "description": "What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend."
+        },
+        "grows": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "browser-bundle",
+              "javascript"
+            ]
+          },
+          "description": "What lets its code read more than the installed version's: a first browser bundle, or a JavaScript backend in place of WebAssembly or of none."
+        },
+        "blocked": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BlockedTarget"
+          },
+          "description": "Each target that the plugin would leave. With any, an update has to say in `places` where the plugin runs from now on, and one that an owner's own policy keeps refuses the update until that policy changes."
+        },
+        "offer": {
+          "$ref": "#/$defs/UpdateOffer"
+        },
+        "placeKinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/PlaceKind"
+          },
+          "description": "The kinds of target `everywhere` reaches, also for a server that joins later."
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceOption"
+          },
+          "description": "Where this version can run, as for a staged package from the list."
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The assignment revision `places` and `blocked` were read at."
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/Revision",
+          "description": "The latest team base revision, which `conflicts` was read at."
+        }
+      },
+      "required": [
+        "stagedId",
+        "plugin",
+        "installed",
+        "notes",
         "settings",
         "conflicts",
         "hasFrontend",

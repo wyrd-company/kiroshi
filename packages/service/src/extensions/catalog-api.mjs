@@ -1,4 +1,4 @@
-import { acceptsVersion, API_VERSION, API_VERSION_HEADER, comparePackageVersions, definesPluginRequest, isApiValue, stagedPluginIn } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION, API_VERSION_HEADER, comparePackageVersions, definesPluginRequest, isApiValue, catalogIn, stagedPluginIn, stagedUpdateIn } from "@wyrd-company/kiroshi-service-contract";
 
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { wordsOf } from "../plugins/listing.mjs";
@@ -77,10 +77,10 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
 
     const { stagedId, manifest, exposure } = staged;
     // The package is what gets installed, so it says what the plugin is called, whatever its source says of it.
-    const { title: _title, description: _description, ...published } = release.plugin;
-    const plugin = { ...published, ...wordsOf(manifest, release.metadata.description) };
+    const { title: _title, description: _description, uses: _uses, icon: _icon, ...published } = release.plugin;
+    const plugin = { ...published, uses: manifest.uses, ...(manifest.icon && { icon: manifest.icon }), ...wordsOf(manifest, release.metadata.description) };
     const controllerReach = exposure.kind === "account" ? { kind: "account", stores: exposure.stores } : { kind: "host-operations" };
-    return { stagedId, plugin, hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }), access: { required: manifest.uses, optional: [] } };
+    return { stagedId, plugin, hasFrontend: manifest.frontend !== undefined, ...(manifest.backend && { controllerReach }) };
   }
 
   /** The installed plugin that a version is newer than. */
@@ -100,7 +100,7 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
       if (query.length > 250) throw malformed("Search for published plugins using at most 250 characters.");
       // An earlier version knows npm alone, and does not wait for another source.
       const source = acceptsVersion(request.headers[VERSION_HEADER], UPDATE_VERSION) ? (params.get("source") ?? undefined) : "npm";
-      return [200, await sources.list(query, source)];
+      return [200, catalogIn(await sources.list(query, source), request.headers[VERSION_HEADER])];
     },
 
     async stage(request, user, body) {
@@ -111,12 +111,7 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
       }
       if (!definesPluginRequest(request.headers[VERSION_HEADER], body)) throw malformed("Staging a package of a GitHub organization needs Kiroshi API 1.3.");
       const staged = await stageFrom(body.source, user, body.packageName, body.version);
-      const { suggestedRequired = [], settings } = plugins.staged(staged.stagedId).manifest.configuration ?? {};
-      return [201, stagedPluginIn({
-        ...staged,
-        suggestedRequired: suggestedRequired.map((key) => ({ key, ...(settings[key].title !== undefined && { title: settings[key].title }) })),
-        ...adding.review(user, staged.stagedId),
-      }, request.headers[VERSION_HEADER])];
+      return [201, stagedPluginIn({ ...staged, ...adding.review(user, staged.stagedId) }, request.headers[VERSION_HEADER])];
     },
 
     /** Stages a newer version of an installed plugin from where the plugin came from. */
@@ -129,8 +124,8 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
       if (!source) throw refused("unknown_version", [`${body.pluginId}@${body.version}`], "This plugin did not come from a source that Kiroshi lists. Stage its newer version from where it came from.");
       const staged = await stageFrom(source, user, pinned.source.packageName, body.version, body.pluginId);
       // Somebody else can update or remove the plugin while the source answers.
-      updatable(body);
-      return [201, { ...staged, ...adding.reviewUpdate(user, staged.stagedId) }];
+      const installed = updatable(body);
+      return [201, stagedUpdateIn({ ...staged, ...adding.reviewUpdate(user, staged.stagedId) }, installed.pinned.manifest.uses, request.headers[VERSION_HEADER])];
     },
 
     /** Changes where plugins are listed from. The caller has checked for an owner, here and below. */

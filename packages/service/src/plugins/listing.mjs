@@ -59,7 +59,7 @@ export function publishedPlugin(source, name, { metadata, version, owner, publis
   const validated = validatePluginManifest(metadata);
   if (!validated.ok) return undefined;
   const { manifest } = validated;
-  const plugin = { source, packageName: name, version, publishedAt, pluginId: manifest.pluginId, owner };
+  const plugin = { source, packageName: name, version, publishedAt, pluginId: manifest.pluginId, owner, uses: manifest.uses, ...(manifest.icon && { icon: manifest.icon }) };
   if (!isApiValue("PublishedPlugin", plugin)) return undefined;
   return { ...plugin, ...wordsOf(manifest, metadata.description) };
 }

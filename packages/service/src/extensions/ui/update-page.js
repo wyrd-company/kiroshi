@@ -125,12 +125,13 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
 
   /** What changes for people and where the plugin runs, and what the new version's code can read. */
   function changesPanel() {
-    const { installed: before, access, settings, grows, blocked, offer, places } = staged;
+    const { installed: before, plugin: { uses }, settings, grows, blocked, offer, places } = staged;
+    const previous = installed(pluginId).uses;
     const line = (symbol, label, text) => h("li", {}, icon(symbol), h("span", {}, h("b", {}, label), " ", text));
     const changes = [
-      ...access.required.map((permission) => line("add", "New:", accessText(permission, pluginId))),
+      ...uses.filter((name) => !previous.includes(name)).map((permission) => line("add", "New:", accessText(permission, pluginId))),
       ...settings.map(({ key, title }) => line("add", "Each person can fill in:", title ?? key)),
-      ...access.removed.map((permission) => line("remove", "No longer:", accessText(permission, pluginId))),
+      ...previous.filter((name) => !uses.includes(name)).map((permission) => line("remove", "No longer:", accessText(permission, pluginId))),
       ...offer.adds.map((target) => line("add", "Starts to run on:", placeName(target))),
       ...blocked.map(({ target }) => line("remove", "Stops running on:", placeName(target))),
     ];

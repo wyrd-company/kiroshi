@@ -1,8 +1,8 @@
 // Where plugins are listed from and what a plugin connects to, with the secrets an owner enters for
 // both, what an outside service receives in a signed call, and what a caller of an earlier version is
 // given of the published plugins and of a connection.
-import type { PluginAddRequest, PluginCatalog, PluginConnection, PluginStageRequest, PluginUpdateStageRequest, PublishedPlugin, StagedPlugin } from "../src/index.ts";
-import { addCases, catalogs, stagedPlugin, stagedRequirable, stageRequest } from "./adding.ts";
+import type { PluginAddRequest, PluginCatalog, EarlierStagedPlugin, EarlierPublishedPlugin, PluginConnection, PluginStageRequest, PluginUpdateStageRequest, PublishedPlugin } from "../src/index.ts";
+import { addCases, catalogs, stagedPlugin, stageRequest } from "./adding.ts";
 import { updateStageRequest } from "./updates.ts";
 
 /** A made-up token. */
@@ -74,21 +74,23 @@ export const sourceRefusals = [
 ] as const;
 
 const [, { plugins: published }] = catalogs[0]!;
-const teamPlugin: PublishedPlugin = { source: "github:acme-robotics", packageName: "@acme-robotics/kiroshi-links", version: "2.0.0", publishedAt: "2026-12-26T00:00:00Z", pluginId: "acme.links", owner: { kind: "scope", name: "acme-robotics" } };
+const teamPlugin: PublishedPlugin = { uses: [], source: "github:acme-robotics", packageName: "@acme-robotics/kiroshi-links", version: "2.0.0", publishedAt: "2026-12-26T00:00:00Z", pluginId: "acme.links", owner: { kind: "scope", name: "acme-robotics" } };
 /** The list with an organization beside npm, and with one whose token GitHub no longer accepts. */
 export const teamCatalog: PluginCatalog = { sources: [{ source: "npm", state: "listed" }, { source: "github:acme-robotics", state: "listed" }, { source: "github:acme-labs", state: "refused" }], plugins: [teamPlugin, ...published] };
 
 export interface EarlierPluginsCase {
   readonly name: string;
   readonly apiVersion: string;
-  readonly catalog: PluginCatalog;
-  readonly staged: StagedPlugin;
+  readonly catalog: Pick<PluginCatalog, "sources"> & { plugins: readonly EarlierPublishedPlugin[] };
+  readonly staged: EarlierStagedPlugin;
 }
 
 /** What each API version reads of the same list and the same staged package. */
+const oldList = teamCatalog.plugins.map(({ uses: _uses, ...plugin }) => plugin);
+const oldStage = { ...stagedPlugin, plugin: oldList[1]!, access: { required: ["config.read", "connection.call:issues"], optional: [] } };
 export const earlierPluginsCases: readonly EarlierPluginsCase[] = [
-  { name: "API 1.3 reads every source and what people are asked for", apiVersion: "1.3", catalog: teamCatalog, staged: stagedRequirable },
-  { name: "API 1.2 reads the plugins of npm alone", apiVersion: "1.2", catalog: { sources: [{ source: "npm", state: "listed" }], plugins: published }, staged: stagedPlugin },
+  { name: "API 1.3 reads every source and an empty settings hint", apiVersion: "1.3", catalog: { sources: teamCatalog.sources, plugins: oldList }, staged: { ...oldStage, suggestedRequired: [] } },
+  { name: "API 1.2 reads the plugins of npm alone", apiVersion: "1.2", catalog: { sources: [{ source: "npm", state: "listed" }], plugins: oldList.slice(1) }, staged: oldStage },
 ];
 
 /** What each API version reads of a connection that signs and limits its calls. */

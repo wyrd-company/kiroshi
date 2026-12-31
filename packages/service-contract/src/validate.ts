@@ -82,6 +82,7 @@ function resolve(ref: string, base: string, version: string): { readonly schema:
   // reference, also from the Agent protocol into the API schema.
   if (document === API_ID && T3_CODE_IDS.has(name ?? "") && acceptsVersion(version, "1.6")) name = "T3CodeId";
   else if (document === API_ID && name === "ThreadId" && !acceptsVersion(version, "1.5")) name = "Identifier";
+  if (document === API_ID && (name === "PublishedPlugin" || name === "StagedPlugin" || name === "StagedUpdate") && !acceptsVersion(version, "1.6")) name = `Earlier${name}`;
   if (document === AGENT_ID && name === "DispatchCaller") name = acceptsVersion(version, "1.6") ? "InvocationCaller" : "Caller";
   const definitions = root?.$defs as Record<string, Schema> | undefined;
   const schema = name === undefined || definitions === undefined || !own(definitions, name) ? undefined : definitions[name];

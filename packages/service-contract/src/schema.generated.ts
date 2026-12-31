@@ -895,7 +895,28 @@ export type PackageOwner = {
 };
 
 /** API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest. */
+export interface EarlierPublishedPlugin {
+  readonly source: PluginSource;
+  readonly packageName: PackageName;
+  readonly version: PackageVersion;
+  /** When this version was published. */
+  readonly publishedAt: Timestamp;
+  readonly pluginId: PluginId;
+  /** The title of the plugin's settings schema, when it has one. */
+  readonly title?: string;
+  /** What the plugin does: the description of its settings schema, or else of its package, cut to this length. */
+  readonly description?: string;
+  readonly owner: PackageOwner;
+  /** The address of the source repository that the provenance of this version proves it was built from. Absent when nothing proves where its code comes from. */
+  readonly repository?: string;
+  /** Absent when the source counts none. */
+  readonly weeklyDownloads?: number;
+}
+
+/** API 1.2. The latest version of a published package that holds a valid `kiroshi` manifest. */
 export interface PublishedPlugin {
+  readonly uses: readonly AccessName[];
+  readonly icon?: string;
   readonly source: PluginSource;
   readonly packageName: PackageName;
   readonly version: PackageVersion;
@@ -955,15 +976,15 @@ export type PlaceOption = {
 };
 
 /** API 1.2. A staged package from the list: everything an owner reads before adding it. Restarting the Controller drops it. */
-export interface StagedPlugin {
+export interface EarlierStagedPlugin {
   readonly stagedId: Identifier;
-  readonly plugin: PublishedPlugin;
-  /** The permissions each person is asked for. */
+  readonly plugin: EarlierPublishedPlugin;
+  /** Before API 1.6, all uses are required. */
   readonly access: {
     readonly required: readonly AccessName[];
     readonly optional: readonly AccessName[];
   };
-  /** API 1.3. The settings that each person is asked for when the plugin is added as `required`. */
+  /** Empty for API 1.3 through 1.5. */
   readonly suggestedRequired?: readonly NamedSetting[];
   /** Whether it has a browser bundle, whose code can read what the T3 Code window shows. */
   readonly hasFrontend: boolean;
@@ -979,7 +1000,25 @@ export interface StagedPlugin {
   readonly baseRevision: Revision;
 }
 
-/** API 1.2. `POST /plugins/add`, for a service owner: trusts and pins a staged package, places it, sets who uses it and approves its required permissions for this owner, as one change. A request with a known `requestId` is answered with the first result and changes nothing. */
+/** API 1.2. A staged package from the list: everything an owner reads before adding it. Restarting the Controller drops it. */
+export interface StagedPlugin {
+  readonly stagedId: Identifier;
+  readonly plugin: PublishedPlugin;
+  /** Whether it has a browser bundle, whose code can read what the T3 Code window shows. */
+  readonly hasFrontend: boolean;
+  /** What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend. */
+  readonly controllerReach?: Reach;
+  /** The kinds of target `everywhere` reaches, also for a server that joins later. */
+  readonly placeKinds: readonly PlaceKind[];
+  /** The Controller and every approved Agent, and each Agent waiting for approval on which an owner's own policy places the plugin. */
+  readonly places: readonly PlaceOption[];
+  /** The assignment revision `places` was read at. */
+  readonly revision: Revision;
+  /** The latest team base revision. */
+  readonly baseRevision: Revision;
+}
+
+/** API 1.2. `POST /plugins/add`, for a service owner: trusts and pins a staged package, places it, sets who uses it and accepts what it declares, as one change. A request with a known `requestId` is answered with the first result and changes nothing. */
 export interface PluginAddRequest {
   /** Chosen by the caller, unique among its requests to add. */
   readonly requestId: Identifier;
@@ -1049,6 +1088,53 @@ export interface UpdateOffer {
 }
 
 /** API 1.3. A staged newer version of an installed plugin: everything an owner reads before updating it. Restarting the Controller drops it. */
+export interface EarlierStagedUpdate {
+  readonly stagedId: Identifier;
+  readonly plugin: EarlierPublishedPlugin;
+  /** The pinned version. There is no way back to it afterwards. */
+  readonly installed: PackageVersion;
+  /** What is new: the sections of the package's `CHANGELOG.md` after the installed version, up to this one, the newest first. Empty when it has none, and the caller then links to `plugin.repository` or to the package at its source. */
+  readonly notes: readonly {
+    readonly version: PackageVersion;
+    /** Markdown the package's author wrote. */
+    readonly text: string;
+  }[];
+  /** Before API 1.6, changes to what this plugin uses. */
+  readonly access: {
+    /** New uses. */
+    readonly required: readonly AccessName[];
+    /** Always empty. */
+    readonly optional: readonly AccessName[];
+    readonly removed: readonly AccessName[];
+  };
+  /** Always zero. */
+  readonly peopleToAsk: number;
+  /** The settings of each person's own that this version adds. */
+  readonly settings: readonly NamedSetting[];
+  /** This version's settings, as the team base tightens them. Absent when it declares none. */
+  readonly configuration?: PluginConfigurationSchema;
+  /** What this version does not accept of the team settings, apart from its patterns: the Controller runs none of a package that nobody has trusted, and checks them with the update. An update with any left is refused. */
+  readonly conflicts: readonly ConfigurationConflict[];
+  /** Whether it has a browser bundle, whose code can read what the T3 Code window shows. */
+  readonly hasFrontend: boolean;
+  /** What its backend's code can reach on the Controller, which loads it there once to check it, wherever it is placed. Absent without a backend. */
+  readonly controllerReach?: Reach;
+  /** What lets its code read more than the installed version's: a first browser bundle, or a JavaScript backend in place of WebAssembly or of none. */
+  readonly grows: readonly ("browser-bundle" | "javascript")[];
+  /** Each target that the plugin would leave. With any, an update has to say in `places` where the plugin runs from now on, and one that an owner's own policy keeps refuses the update until that policy changes. */
+  readonly blocked: readonly BlockedTarget[];
+  readonly offer: UpdateOffer;
+  /** The kinds of target `everywhere` reaches, also for a server that joins later. */
+  readonly placeKinds: readonly PlaceKind[];
+  /** Where this version can run, as for a staged package from the list. */
+  readonly places: readonly PlaceOption[];
+  /** The assignment revision `places` and `blocked` were read at. */
+  readonly revision: Revision;
+  /** The latest team base revision, which `conflicts` was read at. */
+  readonly baseRevision: Revision;
+}
+
+/** API 1.3. A staged newer version of an installed plugin: everything an owner reads before updating it. Restarting the Controller drops it. */
 export interface StagedUpdate {
   readonly stagedId: Identifier;
   readonly plugin: PublishedPlugin;
@@ -1060,16 +1146,6 @@ export interface StagedUpdate {
     /** Markdown the package's author wrote. */
     readonly text: string;
   }[];
-  /** How the permissions each person is asked for change. */
-  readonly access: {
-    /** Newly required. The plugin waits for each person until they approve them. */
-    readonly required: readonly AccessName[];
-    /** Newly offered. */
-    readonly optional: readonly AccessName[];
-    readonly removed: readonly AccessName[];
-  };
-  /** How many people who use the plugin have to approve something, besides this owner, for whom the update approves it. */
-  readonly peopleToAsk: number;
   /** The settings of each person's own that this version adds. */
   readonly settings: readonly NamedSetting[];
   /** This version's settings, as the team base tightens them. Absent when it declares none. */

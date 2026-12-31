@@ -97,7 +97,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   /** A request, with an answer also when the Controller cannot be reached. */
   async function request(path, options = {}) {
     try {
-      return await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.3" } });
+      return await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.6" } });
     } catch {
       return { ok: false, body: null };
     }
@@ -437,7 +437,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         document.getElementById("add")?.focus();
       }
 
-      const { required } = staged.access;
+      const { uses } = staged.plugin;
       const { element: users } = useChoices(chosen.use, (use) => { chosen.use = use; });
       const permissions = (names) => h("ul", { class: "plain" }, names.map((access) => h("li", {}, accessText(access, plugin.pluginId))));
       return h(
@@ -453,7 +453,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
           "section",
           { class: "panel" },
           h("h2", {}, "What it can do"),
-          required.length > 0 ? permissions(required) : h("p", {}, "It declares no access."),
+          uses.length > 0 ? permissions(uses) : h("p", {}, "It declares no access."),
           h("h3", {}, "What its code can read"),
           code,
           h("p", {}, `Add it only if you trust ${publisherOf(plugin)}.`),

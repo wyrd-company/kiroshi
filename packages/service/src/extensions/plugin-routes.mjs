@@ -227,14 +227,14 @@ export function createPluginRoutes({
             runtime: manifest.backend?.runtime ?? null,
             hasFrontend: Boolean(manifest.frontend),
             requirements: manifest.requirements,
+            use: configuration.use(entry.pluginId),
             uses: manifest.uses,
             ...(manifest.icon && { icon: manifest.icon }),
             // Remove this projection when Settings reads uses. Empty lists hide its old permission controls.
-            access: { required: [], optional: [] },
+            ...(!request.headers[VERSION_HEADER] && { access: { required: [], optional: [] }, userGrants: [] }),
             configuration: manifest.configuration ? visibleConfigurationSchema(manifest.configuration, user.owner === true) : null,
             operations: manifest.backend?.operations ?? [],
             trust: entry.pinned.trust,
-            userGrants: [],
             assignedTargets,
             ...ownSetup(user.userId, entry),
             // What is left to do where it is active, a newer version, the kept ones it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
