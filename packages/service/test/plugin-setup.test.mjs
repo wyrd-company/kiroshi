@@ -115,12 +115,39 @@ test("a silent check preserves one ready person across restart, leaves the other
     assert.deepEqual((await f.plugin(f.ben)).setup, ben.setup);
     assert.deepEqual((await f.plugin(f.ana)).setup, ana.setup);
   }
-  assert.equal((await f.save(f.ben, "public-example")).status, 422, "resubmitting the same value also needs an answer");
+  assert.equal((await f.save(f.ben, "public-example")).status, 200, "no setting changed");
   await f.team("closed");
   assert.deepEqual((await f.retry(f.ben)).body, { ready: false, problem: "Registration is closed" });
   assert.equal((await f.retry(f.ben, { userId: "other" })).status, 400);
   await f.team("broken");
   assert.deepEqual((await f.plugin(f.ben)).setup, ana.setup);
+});
+
+test("a broken check cannot block a switch, an unchanged form or another plugin's settings", async (t) => {
+  const f = await fixture(t);
+  await f.install(check, { use: "on" });
+  const other = "example.other";
+  const directory = writePlugin(f.here.scratch, "1.0.0", { pluginId: other, name: "@example/kiroshi-other" });
+  const staged = await stage(f.controller, f.ana, { kind: "local", directory });
+  assert.equal((await add(f.controller, f.ana, requestFor(staged, "install-other"))).status, 201);
+  assert.equal((await f.save(f.ben, "public-example")).status, 200);
+  await f.team("broken");
+  assert.equal((await f.save(f.ben, "public-new")).status, 422);
+  const { layers } = (await f.read(f.ben)).personal;
+  const { plugins } = layers[0];
+  const save = async (expectedRevision) => {
+    const result = await f.controller.api("configuration/personal", { session: f.ben, method: "PUT", body: { expectedRevision, layers } });
+    assert.equal(result.status, 200, JSON.stringify(result.body.error));
+    return result.body.configuration.effective.plugins;
+  };
+  await save(1);
+  plugins[PLUGIN].enabled = false;
+  assert.equal((await save(2))[PLUGIN].enabled, false);
+  plugins[other] = { enabled: true, settings: { label: "My label" } };
+  assert.equal((await save(3))[other].settings.label, "My label");
+  plugins[PLUGIN].enabled = true;
+  assert.equal((await save(4))[PLUGIN].enabled, true);
+  assert.equal((await f.save(f.ben, "public-new")).status, 422);
 });
 
 test("a plugin with no check is ready even with a legacy list and a reminder stored", async (t) => {

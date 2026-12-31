@@ -67,7 +67,7 @@ The plugin tells you what it needs. A required plugin that needs nothing opens w
 
 1. Fill in the settings the plugin asks for. Check any name or email suggested from your sign-in.
 2. Choose **Save**. The plugin checks your answers before Kiroshi stores them. If it asks you to correct a setting, your previous values stay in place.
-3. If the plugin does not answer, choose **Try again**. Anyone who had already finished stays ready. An unsuccessful save leaves the previous settings in place.
+3. If the plugin does not answer, choose **Try again**. Anyone who had already finished stays ready. An unsuccessful save leaves the previous settings in place. You can still turn an optional plugin on or off and change the settings of other plugins.
 
 Kiroshi keeps your details across computers. The plugin can ask again when your team changes its settings or installs a new version. Only you see the messages about your settings. Service owners see whether you have finished.
 

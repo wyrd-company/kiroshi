@@ -75,12 +75,11 @@ export function createSetup({ plugins, accounts, configuration, workerHost, even
   // Personal layers replace the whole stack. Check only the plugins edited by this save,
   // so an unfinished optional plugin never prevents setting up another one.
   async function checkDraft(userId, saved, proposed, after, owner) {
-    const values = (layers, id) => layers.flatMap(({ plugins }) => plugins[id]?.settings ? [plugins[id].settings] : []);
-    const resubmitted = isDeepStrictEqual(saved, proposed);
-    const entries = plugins.listInstalledPlugins().filter(({ pluginId }) => {
-      const draft = values(proposed, pluginId);
-      return resubmitted ? draft.length > 0 : !isDeepStrictEqual(values(saved, pluginId), draft);
+    const values = (layers, id) => layers.flatMap(({ plugins }) => {
+      const settings = plugins[id]?.settings;
+      return settings && Object.keys(settings).length ? [settings] : [];
     });
+    const entries = plugins.listInstalledPlugins().filter(({ pluginId }) => !isDeepStrictEqual(values(saved, pluginId), values(proposed, pluginId)));
     const checks = await Promise.all(entries.map(async (entry) => {
       const { pluginId } = entry;
       const previous = current.get(keyOf(userId, pluginId));
