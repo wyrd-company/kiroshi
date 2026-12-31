@@ -82,6 +82,7 @@ export function ContributionView<P extends Point>({
   onStateChange,
   settingsCalls,
   checkCalls,
+  commentCalls,
   quiet = false,
 }: {
   contribution: RegisteredContribution<P>;
@@ -94,6 +95,7 @@ export function ContributionView<P extends Point>({
   settingsCalls?: PluginSettingsHostCalls | undefined;
   /** What only a message check can do with its choices and the kept message. */
   checkCalls?: Pick<HostByPoint["message-check"], "show" | "modelName" | "send"> | undefined;
+  commentCalls?: Pick<HostByPoint["cite-button"], "insertComposerText" | "readComposerText">;
   /** Leaves a failure to the plugin's page in Settings, for what shows without the person opening it. */
   quiet?: boolean;
 }) {
@@ -119,6 +121,7 @@ export function ContributionView<P extends Point>({
         reportError() {},
         ...(onClose === undefined ? {} : { close: onClose }),
         ...settingsCalls,
+        ...commentCalls,
         // Kiroshi gives a plugin that checks messages no call for what they say.
         ...(checkCalls ? { ...checkCalls, readComposerText: undefined, insertComposerText: undefined } : {}),
       } as unknown as HostByPoint[P],

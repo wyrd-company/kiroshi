@@ -7,6 +7,11 @@ const load = (file, names, anchor) => edit(file.split("/").pop().toLowerCase(), 
   `import { ${names} } from "~/kiroshi/host/ConversationPlaces";\n`, "Load the views for this row.");
 
 export const conversationChanges = [
+  edit("cite-import", "chat/AssistantCitationCommentEditor", 'import { ComposerDictationLevel } from "./ComposerSpeechButton";\n',
+    'import { CiteButtons } from "~/kiroshi/host/CiteButtons";\n', "Load the buttons for the citation comment."),
+  edit("cite", "chat/AssistantCitationCommentEditor", '      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">\n',
+    '        {!confirmingDiscard && !speech.freezesEditor ? <CiteButtons textarea={textareaRef} update={updateComment} /> : null}\n',
+    "Use the comment field while the person can edit it, outside dictation and discard confirmation.", "cite-button"),
   load("ChatView", "ConversationScope, AboveComposer, BelowComposer", 'import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\n'),
   edit("scope", "ChatView", "      {content}\n    </FileMetadataThreadProvider>",
     `      <ConversationScope environmentId={activeThread.environmentId} threadId={activeThread.id} projectId={activeThread.projectId} isServerThread={isServerThread} composerRef={composerRef}>

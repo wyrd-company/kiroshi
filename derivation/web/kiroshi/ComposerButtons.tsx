@@ -33,7 +33,7 @@ type FocusRequest = Pick<PanelFocusRequest, "take" | "cancel">;
 type ComposerButton = RegisteredContribution<"composer-button"> | SuspendedContributionNotice;
 
 /** One opening focuses the plugin's content once, unless the user has moved focus elsewhere by then. */
-function requestPopupFocus(region: HTMLElement): FocusRequest {
+export function requestPopupFocus(region: HTMLElement): FocusRequest {
   let pending = true;
   return {
     cancel() {

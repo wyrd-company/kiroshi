@@ -24,6 +24,18 @@ const plugin = {
   pluginId: "example.links",
   contractVersion: "1.4",
   contributions: [
+    { point: "cite-button", id: "prompt", title: "Quick prompts", icon,
+      mount({ element, host }) {
+        const pick = element.ownerDocument.createElement("button");
+        pick.type = "button";
+        pick.textContent = "Explain this";
+        pick.onclick = () => {
+          picked(host.readComposerText!());
+          if (host.insertComposerText!("Explain this").ok) host.close();
+        };
+        element.append(pick);
+        return { focus: () => pick.focus() };
+      } },
     { point: "message-action", id: "save", title: "Save message",
       mount({ element, host, scope: { message, thread } }) {
         const title = message.role === "assistant" ? "Save answer" : "Save question";
@@ -73,4 +85,37 @@ it("puts only applicable actions beside the stock buttons and removes empty moun
   setKiroshiDefinitions([]);
   await vi.waitFor(() => expect(document.querySelector("[data-kiroshi-contribution]")).toBeNull());
   expect(positions()).toEqual(empty);
+});
+
+async function cite() {
+  await page.getByText("Answer 0 for shipping.").tripleClick();
+  await button("Cite selection in composer").click();
+  return page.getByRole("textbox", { name: "Comment on selected text" });
+}
+
+it("keeps inserts in the citation comment and returns to its caret", async () => {
+  await using _app = await openTeamApp({ plugins: [plugin] });
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await userEvent.keyboard("Original draft");
+  const input = await cite();
+  await input.fill("Please again");
+  const draft = editor.element().textContent;
+  (input.element() as HTMLTextAreaElement).setSelectionRange(7, 12);
+  await button("Quick prompts").click();
+  await expect.element(button("Explain this")).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(input).toHaveFocus();
+  await userEvent.keyboard("{Tab}{Enter}");
+  await expect.element(button("Explain this")).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).toHaveFocus();
+  expect(picked).toHaveBeenCalledWith({ ok: true, text: "Please again" });
+  await expect.element(input).toHaveValue("Please Explain this again");
+  expect((input.element() as HTMLTextAreaElement).selectionStart).toBe(20);
+  expect(editor.element().textContent).toBe(draft);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).not.toBeInTheDocument();
+  await button("Edit citation comment").click();
+  await expect.element(input).toHaveValue("Please Explain this again");
 });
