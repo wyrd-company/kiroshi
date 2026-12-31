@@ -12,6 +12,7 @@ import { ENVIRONMENT_ID, type FakeDriver } from "../../../test/fakeEnvironment";
 import type { FieldContext, FieldValue, FrontendPluginDefinition, ThreadRef } from "../frontend-extensions/index.ts";
 import { setKiroshiDefinitions } from "../host/registry-store.ts";
 import { openTeamApp } from "./app.fixture.ts";
+import { expectFooter, footer, icon, icons, names, STOCK_ICONS } from "./footer.fixture.ts";
 import { useFieldView } from "./fields.tsx";
 import { RELEASES, TEAM, teamExample } from "./team.fixture.ts";
 
@@ -25,15 +26,10 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, teamDriver) };
 });
 
-const STOCK_ICONS = ["Settings", "Pull requests", "Usage", "Wrapped 2026"];
 const VIEW_KEY = "kiroshi:thread-fields:v1";
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>';
 const thread = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-const footer = () => document.querySelector<HTMLElement>('[data-sidebar="footer"] [data-sidebar="menu"]')!;
-const icons = () => [...footer().querySelectorAll<HTMLElement>("button")];
-const names = () => icons().map((button) => button.getAttribute("aria-label"));
 const places = () => icons().slice(0, STOCK_ICONS.length).map((button) => button.getBoundingClientRect()).map(({ left, width }) => [left, width]);
-const icon = (name: string) => page.getByRole("button", { name, exact: true });
 const filterButton = () => page.getByRole("combobox", { name: /^Projects/u });
 const section = (name: string) => page.getByRole("button", { name, exact: true });
 /** The chip below the search. Its name goes on with what it filters by, as the stock chip's does. */
@@ -76,7 +72,7 @@ describe("without a plugin that uses them", () => {
   it("leaves the icon row, the filter menu and the storage to T3 Code", async () => {
     await using _app = await openTeamApp({ plugins: [plugin("widgets", [{ point: "sidebar-widget", id: "hello", title: "Hello", mount: ({ element }: { element: HTMLElement }) => void element.append("Hello") }])] });
     await expect.element(page.getByText("Hello")).toBeVisible();
-    expect(names()).toEqual(STOCK_ICONS);
+    await expectFooter();
     await filterButton().click();
     await expect.element(page.getByRole("combobox", { name: "Search projects" })).toBeVisible();
     // With one environment, the stock menu has no section below its projects.
@@ -90,7 +86,7 @@ describe("a plugin's page", () => {
   it("opens from the icon row and only from there, and leaves to the last thread", async () => {
     await using app = await openTeamApp({ plugins: [teamExample().definition] });
     await expect.element(icon("Releases")).toBeVisible();
-    expect(names()).toEqual([...STOCK_ICONS, "Releases"]);
+    await expectFooter("Releases");
     expect([...document.querySelectorAll('[data-sidebar="sidebar"] *')].filter((node) => node.children.length === 0 && node.textContent === "Releases")).toEqual([]);
     const button = icon("Releases").element() as HTMLElement;
     // It takes its size and color from the stock rules, as the icon beside it does.
@@ -107,7 +103,7 @@ describe("a plugin's page", () => {
     await expect.element(page.getByText("Spring: 3 threads")).toBeVisible();
     expect(app.router.state.location.pathname).toBe("/kiroshi/example.releases/plan");
     // The row stays, unlike on a stock page such as Pull requests.
-    expect(names()).toEqual([...STOCK_ICONS, "Releases"]);
+    await expectFooter("Releases");
     await expect.element(icon("Releases")).toHaveAttribute("aria-current", "page");
     await expect.element(icon("Releases")).toHaveAttribute("data-active", "true");
 
@@ -134,13 +130,13 @@ describe("a plugin's page", () => {
 
   it("goes into one menu with the others that do not fit, and moves no stock icon", async () => {
     await using app = await openTeamApp();
-    await vi.waitFor(() => expect(names()).toEqual(STOCK_ICONS));
+    await expectFooter();
     const stock = places();
     const titles = Array.from({ length: 6 }, (_, index) => `Page ${index + 1}`);
     setKiroshiDefinitions([{ source: "many", definition: plugin("many", titles.map((title, index) => pageOf(`p-${index}`, title, { order: index }))) }]);
     await expect.element(icon("Kiroshi plugins")).toBeVisible();
     expect(places()).toEqual(stock);
-    expect(names()).toEqual([...STOCK_ICONS, "Page 1", "Kiroshi plugins"]);
+    await expectFooter("Page 1", "Kiroshi plugins");
     expect(footer().scrollWidth).toBeLessThanOrEqual(footer().clientWidth);
 
     await icon("Kiroshi plugins").click();
@@ -160,9 +156,8 @@ describe("a plugin's page", () => {
     await using _app = await openTeamApp({ plugins: [plugin("many", Array.from({ length: 4 }, (_, index) => pageOf(`p-${index}`, `Page ${index + 1}`)))] });
     const shown = async (width: number, expected: readonly string[]) => {
       setSidebarWidth(width);
-      await vi.waitFor(() => expect(names().slice(STOCK_ICONS.length)).toEqual(expected));
+      await expectFooter(...expected);
       expect(footer().scrollWidth).toBeLessThanOrEqual(footer().clientWidth);
-      expect(names().slice(0, STOCK_ICONS.length)).toEqual(STOCK_ICONS);
     };
     await shown(420, ["Page 1", "Page 2", "Page 3", "Page 4"]);
     await shown(300, ["Page 1", "Page 2", "Kiroshi plugins"]);
@@ -205,7 +200,7 @@ describe("a plugin's page", () => {
 
   it("makes room for what T3 Code adds to the row, and keeps its undo button in reach", async () => {
     await using _app = await openTeamApp({ plugins: [plugin("two", [pageOf("one", "One"), pageOf("two", "Two")])] });
-    await vi.waitFor(() => expect(names()).toEqual([...STOCK_ICONS, "One", "Two"]));
+    await expectFooter("One", "Two");
     useThreadUndoNotice.setState({ notice: { action: "Settled", count: 1 } as never });
     const undo = page.getByRole("button", { name: /undo/iu });
     await expect.element(undo).toBeVisible();
