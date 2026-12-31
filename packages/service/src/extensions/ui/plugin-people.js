@@ -4,14 +4,14 @@ import { hintOf } from "./setting-controls.js";
 import { counted, listed } from "./words.js";
 
 export const USES = {
-  on: ["On by default", "Everyone starts with it on and can turn it off."],
-  required: ["Required", "Nobody can turn it off. If it needs setup, T3 Code asks people to finish it when they open the app."],
-  off: ["Optional", "It stays off until a person turns it on."],
+  required: ["Required", "On for everyone, and nobody can turn it off. When it needs setting up, people do that before they can use Kiroshi."],
+  on: ["On by default", "On for everyone, and each person can turn it off."],
+  off: ["Optional", "Off until a person turns it on."],
 };
 
 export function useChoices(chosen, change) {
   const inputs = new Map();
-  const element = h("fieldset", {}, h("legend", {}, "Who uses it"), Object.entries(USES).map(([use, [label, text]]) => {
+  const element = h("fieldset", { class: "plugin-use" }, h("legend", {}, "Who uses it"), Object.entries(USES).map(([use, [label, text]]) => {
     const row = choice("radio", { id: `use-${use}`, name: "use", checked: chosen === use, onchange: () => change(use) }, label, text);
     inputs.set(use, row.children[0]);
     return row;
@@ -53,7 +53,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     },
   }, controls, newerChoices, problem, h("div", { class: "actions form-actions" }, save, status));
   const roster = h("div", {});
-  const element = h("div", { class: "stack" }, form, h("section", { class: "panel" }, h("h2", {}, "People"), roster));
+  const progress = h("section", { class: "panel" }, h("h2", {}, "People"), roster);
 
   const titleOf = (key) => schema?.settings[key]?.title ?? key;
   const required = ({ use, first, keys }) => use === "required" ? { settings: [...checks.keys()].filter((key) => keys.has(key)), first } : undefined;
@@ -75,7 +75,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     const requirement = latest.required?.[pluginId];
     saved = {
       use: requirement ? "required" : latest.layer.plugins[pluginId]?.enabled ? "on" : "off",
-      first: requirement?.first ?? false,
+      first: requirement?.first ?? true,
       keys: new Set(requirement?.settings ?? schema?.suggestedRequired),
     };
     if (!hadEdits) {
@@ -269,7 +269,8 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
   }
 
   return {
-    element,
+    form,
+    progress,
     read,
     refreshPeople,
     draw() {

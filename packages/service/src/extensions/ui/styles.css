@@ -1278,7 +1278,7 @@ img.mark {
   justify-content: flex-end;
 }
 
-.plugin-add .panel, .plugin-uses {
+.plugin-add .panel, .plugin-uses, .panel:has(.plugin-use) {
   padding: 16px 18px;
 }
 
@@ -1486,6 +1486,28 @@ legend {
   block-size: 1.25rem;
   margin: 0.125rem 0 0;
   accent-color: var(--text);
+}
+
+.plugin-use legend {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.plugin-use .choice {
+  gap: 10px;
+  padding-block: 7px;
+  font-size: 0.8125rem;
+}
+
+.plugin-use .choice b {
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.plugin-use .choice input {
+  inline-size: 13px;
+  block-size: 18px;
+  margin: 0;
 }
 
 .choice:has(:disabled) {

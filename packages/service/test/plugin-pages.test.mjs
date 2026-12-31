@@ -69,7 +69,8 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   assert.equal(location.pathname, `/controller/plugins/${PLUGIN}`);
   assert.deepEqual([lastBody(window, "plugins/add").places, lastBody(window, "plugins/add").use], ["everywhere", "on"]);
   await waitFor(async () => (await window.refresh(), window.text().split("Running").length === 3), { label: "it runs in both places" });
-  await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On by default. 2 of 2 people use it.");
+  await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On by default", "Off until a person turns it on.");
+  assert.ok(window.byId("use-on").checked);
   await window.says("What it uses", "Gives agents tools");
   checkImage();
   assert.doesNotMatch(window.said.join("\n"), /not installed/u, "the page never says that what was just added is missing");
@@ -134,9 +135,19 @@ test("a list that changed while the owner looked is shown again before anything 
   assert.deepEqual((await records(controller, owner)).pins, []);
   assert.equal(window.byId("use-off").attributes.checked, "", "the choice made before is kept");
   window.press("Add Link Titles");
-  await window.says("Link Titles is added", "Optional.");
+  await window.says("Link Titles is added", "Optional");
+  assert.ok(window.byId("use-off").checked);
   const { pins, bindings, base } = await records(controller, owner);
   assert.deepEqual([pins, bindings, base[1]], [[[PLUGIN, "1.0.0", ["config.read"]]], ["managed-1:everywhere"], { [PLUGIN]: false }]);
+
+  window.byId("use-required").choose();
+  assert.ok(window.byId("setup-first").checked);
+  window.byId("save-people").press();
+  await window.says("Saved. It applies to everyone now.");
+  await window.go("/controller");
+  await window.says("Required");
+  await window.follow("Link Titles");
+  assert.ok(window.byId("use-required").checked);
 
   // A package that takes the ID of an installed plugin cannot be mistaken for it.
   npm.publish(writePlugin(here.scratch, "9.0.0", { name: "kiroshi-links-too", keywords: ["kiroshi-plugin"], manifest: TITLES }), { maintainers: ["someone"] });

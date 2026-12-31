@@ -154,7 +154,6 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     if (!lost) installed = { ...plugins.body, ...policies.body };
   }
 
-  const useOf = ({ pluginId, use }) => use ?? (configuration().base.latest.layer.plugins[pluginId]?.enabled === true ? "on" : "off");
   /** Whether an installed plugin is the listed package, and none of the same name from another source. A folder or another registry can hold the same package. */
   const isListedAs = ({ packageName, source }, listing) => packageName === listing.packageName && (sourceOf(source) ?? listing.source) === listing.source;
   const installedPlugin = (pluginId) => installed?.plugins.find((plugin) => plugin.pluginId === pluginId);
@@ -184,7 +183,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         { class: "item item-installed" },
         mark(plugin),
         about,
-        h("div", {}, USES[useOf(plugin)][0], h("span", { class: "muted" }, peopleOf(plugin))),
+        h("div", {}, USES[plugin.use][0], h("span", { class: "muted" }, peopleOf(plugin))),
         h("div", {}, tone(kind, label), detail && h("span", { class: "muted" }, detail)),
         h(
           "div",
@@ -637,17 +636,18 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     }
 
     return pluginPage(pluginId, "", (plugin) => {
-      const [title, text] = USES[useOf(plugin)];
+      const view = peopleView(pluginId);
+      view.draw();
       const busy = plugin.assignedTargets.some(({ reason }) => reason === "reconciling");
-      const next = added === "required" ? USES.required[1] : added === "on" ? "It is on for everyone who is signed in to T3 Code, and each person can turn it off." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
+      const next = added === "required" ? "People are asked to set it up when they open T3 Code." : added === "on" ? "It is on for everyone who is signed in to T3 Code, and each person can turn it off." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
       return [
         added && !busy && box("success", `${nameOf(plugin)} is added`, next, added === "required" && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Review setup")),
         updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, "The places below use it now. A server that is offline gets it when it is back."),
         plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version${plugin.update ? "" : " under Advanced"}.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
         where(plugin),
+        view.form,
         usesPanel(plugin),
-        h("section", { class: "panel" }, h("h2", {}, "Who uses it"), h("p", {}, h("b", {}, `${title}.`), ` ${peopleOf(plugin)}.`), h("p", { class: "muted" }, `${text}${plugin.setup?.first && configuration().base.latest.required?.[pluginId]?.settings.length > 0 ? " Until they have, T3 Code shows them nothing else." : ""} `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "Change who uses it"), ".")),
       ];
     });
   }
@@ -718,10 +718,14 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   }
 
   const peopleViews = new Map();
-  function peoplePage(pluginId) {
+  function peopleView(pluginId) {
     if (!peopleViews.has(pluginId)) peopleViews.set(pluginId, createPeople({ pluginId, configuration, request, errorOf }));
-    const view = peopleViews.get(pluginId);
-    const frame = pluginPage(pluginId, "/people", () => view.element);
+    return peopleViews.get(pluginId);
+  }
+
+  function peoplePage(pluginId) {
+    const view = peopleView(pluginId);
+    const frame = pluginPage(pluginId, "/people", () => [view.form, view.progress]);
     let around = null;
     return {
       async read() {
@@ -731,7 +735,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       draw() {
         const plugin = installedPlugin(pluginId);
         if (plugin) view.draw();
-        const now = JSON.stringify([lost, plugin?.pluginId, plugin?.configuration]);
+        const now = JSON.stringify([lost, plugin?.pluginId, plugin?.configuration, plugin?.icon]);
         if (!plugin || now !== around) frame.draw();
         around = now;
       },
@@ -758,7 +762,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         const plugin = installedPlugin(pluginId);
         if (plugin) view.draw();
         // The page around the form is drawn again only when it changed, so that typing goes on.
-        const now = JSON.stringify([lost, plugin?.pluginId, plugin?.configuration]);
+        const now = JSON.stringify([lost, plugin?.pluginId, plugin?.configuration, plugin?.icon]);
         if (!plugin || now !== around) frame.draw();
         around = now;
       },
