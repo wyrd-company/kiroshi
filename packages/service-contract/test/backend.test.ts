@@ -4,7 +4,7 @@ import { it } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { isAgentValue, isApiValue } from "../src/index.ts";
-import type { CheckSetup, InvocationCaller, PluginManifest, PluginTools, PluginUse, SetupStatus } from "../src/index.ts";
+import type { CheckSetup, InvocationCaller, PluginManifest, PluginTools, PluginUse, SetupStatus, ToolCall, ToolDispatch, ToolResult, ToolSettings } from "../src/index.ts";
 import { readSchemas } from "../tools/generate-contract.ts";
 
 const { api, agent, layered } = readSchemas();
@@ -13,7 +13,7 @@ const ajv = new Ajv2020({ strict: true });
 ajv.addSchema([api, agent, layered, packages]);
 
 function check(name: string, value: unknown, expected = true) {
-  const schema = name === "KiroshiManifest" ? packages : name === "InvocationCaller" || name === "SetupChanged" ? agent : api;
+  const schema = name === "KiroshiManifest" ? packages : ["InvocationCaller", "SetupChanged", "ToolSettings", "ToolCall", "ToolDispatch", "ToolResult"].includes(name) ? agent : api;
   const validate = ajv.getSchema(`${schema.$id}#/$defs/${name}`);
   assert.ok(validate);
   assert.equal(validate(value), expected, `${name} ${JSON.stringify(value)}: ${ajv.errorsText(validate.errors)}`);
@@ -90,4 +90,31 @@ it("validates both direct and settings-dependent JavaScript tool exports", async
     assert.ok(ajv.compile(tool.inputSchema)({ url: "https://example.com" }));
     assert.equal(typeof run, "function");
   }
+});
+
+it("carries an Agent's tool call through a Controller dispatch and back without a person", () => {
+  check("ToolSettings", { enabled: true } satisfies ToolSettings);
+  const request = {
+    type: "tool_call", requestId: "request-1",
+    thread: { environmentId: "dev", threadId: "one" },
+    plugin: { pluginId: manifest.pluginId, version: "1.0.0" },
+    tool: tools[0]!.name, input: { url: "https://example.com" },
+  } satisfies ToolCall;
+  check("ToolCall", request);
+  check("ToolCall", { ...request, userId: "ana" }, false);
+  check("ToolCall", { ...request, thread: { threadId: "one" } }, false);
+  check("ToolCall", { ...request, input: null }, false);
+  const { thread, plugin, tool, input, requestId } = request;
+  const dispatch = {
+    type: "dispatch", invocationId: "invocation-1", agentId: "server-1", environmentId: thread.environmentId,
+    revision: 1, plugin, tool, input, caller: { owner: "thread", origin: "agent" }, thread, deadlineAt: "2026-01-01T00:00:00.000Z",
+  } satisfies ToolDispatch;
+  check("ToolDispatch", dispatch);
+  check("ToolDispatch", { ...dispatch, operation: "bookmarks/v1/add" }, false);
+  check("ToolDispatch", { ...dispatch, caller: { owner: "person", origin: "person", userId: "ana" } }, false);
+  const result = { type: "tool_result", requestId, outcome: { result: "Saved" } } satisfies ToolResult;
+  const error = { code: "unavailable", reason: "not_assigned", message: "Plugin stopped", target: { kind: "server", environmentId: "dev" } } as const;
+  check("ToolResult", result);
+  check("ToolResult", { ...result, outcome: { error } } satisfies ToolResult);
+  check("ToolResult", { ...result, outcome: { error, result: "Saved" } }, false);
 });

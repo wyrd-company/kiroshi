@@ -4777,6 +4777,139 @@ export const AGENT_SCHEMA: unknown = {
         "trigger"
       ]
     },
+    "ToolSettings": {
+      "description": "Protocol 1.6 assigned plugin's effective team settings for listing tools on this server.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue"
+      }
+    },
+    "ToolCall": {
+      "description": "Protocol 1.6. Agent to Controller. Requests one tool on the authenticated Agent's server, for the thread that started the command.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "tool_call"
+        },
+        "requestId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "thread": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef"
+        },
+        "plugin": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion"
+        },
+        "tool": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/OperationName"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "thread",
+        "plugin",
+        "tool",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    "ToolDispatch": {
+      "description": "Protocol 1.6. Controller to Agent. A dispatch of a JavaScript tool export in place of a published operation.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "dispatch"
+        },
+        "invocationId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "agentId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Name"
+        },
+        "environmentId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "revision": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Revision"
+        },
+        "plugin": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion"
+        },
+        "tool": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/OperationName"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue"
+          }
+        },
+        "caller": {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "const": "thread"
+            },
+            "origin": {
+              "const": "agent"
+            }
+          },
+          "required": [
+            "owner",
+            "origin"
+          ],
+          "additionalProperties": false
+        },
+        "thread": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadRef"
+        },
+        "deadlineAt": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "type",
+        "invocationId",
+        "agentId",
+        "environmentId",
+        "revision",
+        "plugin",
+        "tool",
+        "input",
+        "caller",
+        "thread",
+        "deadlineAt"
+      ],
+      "additionalProperties": false
+    },
+    "ToolResult": {
+      "description": "Protocol 1.6. Controller to the requesting Agent on the same connection. Answers one tool_call, including refusal.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "tool_result"
+        },
+        "requestId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "type",
+        "requestId",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
     "SetupChanged": {
       "description": "Backend 1.6 host request to invalidate the calling plugin's setup answer.",
       "type": "object",

@@ -1357,6 +1357,44 @@ export type HostOperationName = (typeof HOST_OPERATIONS)[number];
 export const CALLER_KINDS = ["user", "job", "thread-session", "trigger"] as const;
 export type CallerKind = (typeof CALLER_KINDS)[number];
 
+/** Protocol 1.6 assigned plugin's effective team settings for listing tools on this server. */
+export type ToolSettings = Readonly<Record<string, JsonValue>>;
+
+/** Protocol 1.6. Agent to Controller. Requests one tool on the authenticated Agent's server, for the thread that started the command. */
+export interface ToolCall {
+  readonly type: "tool_call";
+  readonly requestId: Identifier;
+  readonly thread: ThreadRef;
+  readonly plugin: PluginVersion;
+  readonly tool: OperationName;
+  readonly input: Readonly<Record<string, JsonValue>>;
+}
+
+/** Protocol 1.6. Controller to Agent. A dispatch of a JavaScript tool export in place of a published operation. */
+export interface ToolDispatch {
+  readonly type: "dispatch";
+  readonly invocationId: Identifier;
+  readonly agentId: Name;
+  readonly environmentId: Identifier;
+  readonly revision: Revision;
+  readonly plugin: PluginVersion;
+  readonly tool: OperationName;
+  readonly input: Readonly<Record<string, JsonValue>>;
+  readonly caller: {
+    readonly owner: "thread";
+    readonly origin: "agent";
+  };
+  readonly thread: ThreadRef;
+  readonly deadlineAt: Timestamp;
+}
+
+/** Protocol 1.6. Controller to the requesting Agent on the same connection. Answers one tool_call, including refusal. */
+export interface ToolResult {
+  readonly type: "tool_result";
+  readonly requestId: Identifier;
+  readonly outcome: Outcome;
+}
+
 /** Backend 1.6 host request to invalidate the calling plugin's setup answer. */
 export interface SetupChanged {
   readonly operation: "setup.changed";
