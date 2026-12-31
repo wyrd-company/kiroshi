@@ -372,9 +372,9 @@ async function updates(world, ana) {
   };
   const places = () => ana.evaluate(`document.querySelector(".places").innerText`);
   await world.addServer("build box", { node: "24.2.0" });
-  await world.install("northwind.issue-links", ["ana", "ben", "chloe"]);
-  await world.install("northwind.deploy-status", ["ana"]);
-  await world.install("acme.host-monitor", ["ana", "dev"]);
+  await world.install("northwind.issue-links");
+  await world.install("northwind.deploy-status");
+  await world.install("acme.host-monitor");
   await world.setForEveryone("northwind.deploy-status", { place: "header" });
   world.release("northwind.issue-links", "1.3.0", { access: ["config.read", "connection.call", "thread.read"], settings: { handle: { type: "string", title: "Your name at the tracker" } }, notes: NOTES });
   world.release("acme.host-monitor", "0.2.0", { node: ">=26.10", notes: "## 0.2.0\n\n- Shows the temperature of each processor.\n" });
@@ -452,7 +452,7 @@ async function settings(world, ana) {
   };
   const valueOf = (id) => ana.evaluate(`document.getElementById(${JSON.stringify(id)}).value`);
   const team = async () => (await world.configuration("ana")).base.latest;
-  for (const id of [desk, "northwind.commit-identity", "northwind.prompts"]) await world.install(id, ["ana", "dev"]);
+  for (const id of [desk, "northwind.commit-identity", "northwind.prompts"]) await world.install(id);
 
   await go(desk, "Save connection");
   await ana.shoot("settings-empty");
@@ -578,38 +578,39 @@ async function people(world, ana) {
   await ana.settled("What it can do");
   await ana.ab("focus", "#use-on");
   await ana.ab("press", "ArrowDown");
-  await ana.settled("People are asked for Name and Default email.");
+  await ana.settled("If it needs setup, T3 Code asks people to finish it when they open the app.");
   record("the keyboard can choose Required when adding a plugin", await checked("use-required"));
   await ana.shoot("add-required");
 
   await ana.ab("open", `${world.origin}/controller/plugins/add/npm/@acme-robotics/kiroshi-release-train`);
   await ana.settled("What it can do");
   await ana.ab("click", "#use-required");
-  await ana.settled("People are asked to allow what it can do.");
+  await ana.settled("If it needs setup, T3 Code asks people to finish it when they open the app.");
   record("adding a plugin without suggested settings makes no promise about choosing settings",
     !(await ana.evaluate("document.querySelector('main').innerText")).includes("You can choose what people are asked for"));
-  await ana.ab("screenshot", join(out, "add-required-permissions.png"), "--full");
+  await ana.ab("screenshot", join(out, "add-required-no-settings.png"), "--full");
 
   await recordWalk(ana, "requiring", [add, "What it can do"], async (press) => {
-    await press("#use-required", "People are asked for Name and Default email.");
+    await press("#use-required", "If it needs setup, T3 Code asks people to finish it when they open the app.");
     await pause(1200);
     await press("#add", "Commit Identity is added");
     const initial = await requirement();
-    record("adding as Required saves the suggested settings and reminders", initial?.settings.join() === "name,defaultEmail" && initial.first === false, initial);
+    record("adding as Required needs no settings until the owner chooses them", initial?.settings.length === 0 && initial.first === true, initial);
 
     await world.finishSetup(pluginId, "ana", details("ana", { sshPublicKey: "synthetic-public-key-ana" }));
     await world.finishSetup(pluginId, "chloe", details("chloe"));
     await ana.ab("scrollintoview", '.tabs-line a[href$="/people"]');
     await press('.tabs-line a[href$="/people"]', "What each person must fill in");
-    await ana.settled("Needs setup");
-    record("the saved requirement has the suggested settings selected", await checked("require-name") && await checked("require-defaultEmail") && !(await checked("require-sshPublicKey")));
-    record("the table distinguishes finished setup from missing permissions", (await row("chloe")).includes("Finished") && (await row("ben")).includes("Needs setup"));
+    await ana.settled("Finished");
+    record("everyone is finished before settings are required", (await row("chloe")).includes("Finished") && (await row("ben")).includes("Finished"));
+    await press("#require-name", "2 of 4 people will be asked to set it up.");
+    await press("#require-defaultEmail", "2 of 4 people will be asked to set it up.");
     await ana.ab("scrollintoview", "#require-sshPublicKey");
     await press("#require-sshPublicKey", "3 of 4 people will be asked to set it up.");
     const before = await row("chloe");
     record("the preview counts new demands while the saved table stays put", before.includes("Finished") && !before.includes("SSH public key"), before);
     await ana.ab("scrollintoview", "#setup-first");
-    await press("#setup-first", "The bundled frontend, the mobile app and other clients never show it.");
+    record("required setup comes first", await checked("setup-first"));
     await pause(1800);
     await ana.ab("scrollintoview", "#save-people");
     await press("#save-people", "see the setup now, or when they open T3 Code.");
@@ -627,8 +628,8 @@ async function people(world, ana) {
 
   await ana.shoot("plugin-people");
   const oldRow = await row("ben");
-  record("a person still setting up shows separate missing settings and permissions",
-    oldRow.includes("Still needs to fill in Name, Default email") && oldRow.includes("Still needs to allow Read your settings for this plugin"), oldRow);
+  record("a person still setting up shows only missing settings",
+    oldRow.includes("Still needs to fill in Name, Default email") && !oldRow.includes("Still needs to allow"), oldRow);
   await world.finishSetup(pluginId, "ben", details("ben", { sshPublicKey: "synthetic-public-key-ben" }));
   record("the owner does not receive an event when another person finishes", (await row("ben")).includes("Needs setup"));
   const { tabId } = JSON.parse(await ana.ab("tab", "list", "--json")).data.tabs.find(({ active }) => active);
@@ -653,7 +654,7 @@ async function people(world, ana) {
   await world.makeOptional(pluginId, "ben", true);
   await ana.settled("Another owner saved first");
   record("a live save lifting a requirement keeps the unsaved settings and shows the newer choice",
-    (await newerChoices()).includes("On for everyone.") && await checked("use-required") && !(await checked("require-defaultEmail")) && await checked("setup-first"));
+    (await newerChoices()).includes("On by default.") && await checked("use-required") && !(await checked("require-defaultEmail")) && await checked("setup-first"));
   await ana.ab("screenshot", join(out, "plugin-people-concurrent.png"), "--full");
   await ana.press("button", "Save", "see the setup now, or when they open T3 Code.");
   record("the second save publishes the draft and clears the warning", (await requirement()).settings.join() === "name,sshPublicKey" && !(await newerChoices()));
@@ -666,7 +667,7 @@ async function people(world, ana) {
   await world.makeOptional(pluginId, "ben", false);
   await ana.settled("Another owner saved first");
   record("a live save turning the plugin off shows what is in force while keeping the draft",
-    (await newerChoices()).includes("People turn it on.") && await checked("use-required") && await checked("require-sshPublicKey") && await checked("setup-remind"));
+    (await newerChoices()).includes("Optional.") && await checked("use-required") && await checked("require-sshPublicKey") && await checked("setup-remind"));
 
   // Throw away the answer to one successful publication. The page has to read back the result.
   await ana.evaluate(`(() => {
@@ -701,7 +702,7 @@ async function checks(world, ana) {
   };
   const places = () => ana.evaluate(`document.querySelector(".places").innerText`);
   const studio = await world.addMachine("studio");
-  await world.install("northwind.commit-identity", ["ana"]);
+  await world.install("northwind.commit-identity");
 
   await go(page, "One step left");
   record("a server without the program has one step left, and the Controller nothing", /Nothing is left to do here[^]*studio[^]*Install the Git helper[^]*One step left/u.test(await places()), await places());
@@ -737,7 +738,7 @@ async function checks(world, ana) {
   await world.addServer("old mill", { contract: "1.3" });
   await world.addServer("lab-pc", { agentRuntimeOptions: { protocolVersion: "1.3" } });
   await world.addServer("test rig");
-  await world.install("acme.tool-shelf", ["ana"]);
+  await world.install("acme.tool-shelf");
   await go("/controller/plugins/acme.tool-shelf", "has not checked yet");
   for (const [scheme, size] of [["light", "computer"], ["dark", "phone"]]) {
     await ana.look(scheme, size);

@@ -51,7 +51,7 @@ test("the People form keeps concurrent edits and sends a required map only when 
   await save();
   assert.equal(Object.hasOwn(published(), "required"), false);
   await window.refresh();
-  await window.says("Using it");
+  await window.says("Using it", "If it needs setup, T3 Code asks people to finish it when they open the app.");
 
   at("use-required").choose();
   assert.equal(at("require-name").checked, true);

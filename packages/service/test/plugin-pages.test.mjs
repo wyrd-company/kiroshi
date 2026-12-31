@@ -84,6 +84,23 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   assert.equal(others.find("a", "") ?? others.find("button", ""), undefined, "and offers nothing they cannot use");
 });
 
+test("adding a required plugin without required settings leaves everyone finished", async (t) => {
+  const here = await world(t);
+  const npm = await startNpm(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  publish(npm, here);
+  const window = await openWindow(t, controller, owner);
+  await window.go(LISTED);
+  await window.says("Who uses it");
+  window.byId("use-required").choose();
+  window.press("Add Link Titles");
+  await window.says("Link Titles is added", "If it needs setup, T3 Code asks people to finish it when they open the app.");
+  assert.doesNotMatch(window.text(), /Until they have/u);
+  await window.follow("Review setup");
+  await window.says("Finished");
+});
+
 test("a list that changed while the owner looked is shown again before anything is added", async (t) => {
   const here = await world(t);
   const npm = await startNpm(t);

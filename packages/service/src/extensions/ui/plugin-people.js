@@ -5,7 +5,7 @@ import { counted, listed } from "./words.js";
 
 export const USES = {
   on: ["On by default", "Everyone starts with it on and can turn it off."],
-  required: ["Required", "Nobody can turn it off. People are asked to set it up when they open T3 Code."],
+  required: ["Required", "Nobody can turn it off. If it needs setup, T3 Code asks people to finish it when they open the app."],
   off: ["Optional", "It stays off until a person turns it on."],
 };
 

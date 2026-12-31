@@ -247,13 +247,12 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       addMachine,
       pair,
       stop,
-      /** Adds a published plugin everywhere, on for everyone, and lets each of `people` use it. */
-      async install(id, people = []) {
-        const { name, version, access } = PLUGINS.find((plugin) => plugin.id === id);
+      /** Adds a published plugin everywhere, on for everyone. */
+      async install(id) {
+        const { name, version } = PLUGINS.find((plugin) => plugin.id === id);
         const staged = await stage(controller, sessions.ana, { source: "npm", packageName: name, version });
         const { status, body } = await add(controller, sessions.ana, requestFor(staged, `add-${id}`));
         if (status !== 201) throw new Error(`${name} was not added: ${JSON.stringify(body)}`);
-        for (const who of people) await controller.api(`plugins/${id}/grants`, { method: "POST", session: sessions[who], body: { access } });
       },
       /** Publishes a newer version of a plugin, with what is different in it, and lets the Controller ask npm again. */
       release(id, version, changes) {
@@ -262,7 +261,7 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       },
       /** What the Controller tells somebody about the settings. */
       configuration: async (who) => (await controller.api("configuration", { session: sessions[who] })).body,
-      /** Saves a person's own settings and approves the plugin's required permissions. */
+      /** Saves a person's own settings. */
       async finishSetup(id, who, settings) {
         const session = sessions[who];
         const { personal } = (await controller.api("configuration", { session })).body;
@@ -271,9 +270,6 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
           layers: [{ id: "personal", name: "Personal", plugins: { [id]: { enabled: true, settings } } }],
         } });
         if (status !== 200) throw new Error(`Could not save the person's settings: ${JSON.stringify(body)}`);
-        const access = PLUGINS.find((plugin) => plugin.id === id).access;
-        const granted = await controller.api(`plugins/${id}/grants`, { method: "POST", session, body: { access } });
-        if (granted.status !== 200) throw new Error(`Could not approve permissions: ${JSON.stringify(granted.body)}`);
       },
       /** Makes a plugin optional as another owner while the first owner's page is still open. */
       async makeOptional(id, who, enabled) {
