@@ -15,7 +15,8 @@ async function loadActivationHarness(t) {
   const activationMod = await import(pathToFileURL(join(scratch, "host", "activation.ts")).href);
   const fe = await import(pathToFileURL(join(scratch, "frontend-extensions", "index.ts")).href);
   const { fakeContainer } = await import(pathToFileURL(join(scratch, "fake-dom.ts")).href);
-  return { ...activationMod, fe, fakeContainer };
+  const registry = await import(pathToFileURL(join(scratch, "host", "registry-store.ts")).href);
+  return { ...activationMod, ...registry, fe, fakeContainer };
 }
 
 function memoryStorage() {
@@ -755,6 +756,160 @@ test("host retains suspended contribution display metadata on revocation and act
   await new Promise((done) => setImmediate(done));
   assert.equal(probeContainer.fake.textContent, "reply:thr-B", "superseded reply for A must not overwrite B");
   probeView.dispose();
+});
+
+async function signInPlugin(t) {
+  const { createLiveActivation, getKiroshiRegistry, subscribeKiroshiRegistry, fe, fakeContainer } = await loadActivationHarness(t);
+  const pluginId = "example.notes";
+  const plugin = { pluginId, version: "1.0.0", integrity: "notes", activeTargets: [], grants: { granted: ["message.check"] } };
+  const service = { online: true, enabled: true, configured: true, user: { userId: "alice" } };
+  const mounts = [];
+  const settings = [];
+  const contexts = [];
+  // Like the browser module cache, always return the same definition, even after sign-out.
+  const definition = {
+    pluginId, contractVersion: "1.4",
+    contributions: [
+      {
+        point: "thread-details-widget", id: "notes", title: "Notes",
+        mount({ host, signal }) {
+          mounts.push({ host, signal, initial: host.getSettings() });
+          host.onSettingsChange((value) => settings.push(value));
+        },
+      },
+      {
+        point: "thread-field", id: "flag", title: "Flag", valueType: "text", capabilities: ["display"],
+        icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>', singular: "flag", plural: "flags",
+        observe(context) { contexts.push(context); },
+      },
+      {
+        point: "message-check", id: "check", title: "Check", progress: "Checking", mount() {},
+        check(_message, context) { contexts.push(context); return { action: "send" }; },
+      },
+    ],
+  };
+  const activation = createLiveActivation({
+    storage: memoryStorage(), webSocket: fakeSocketFactory().open,
+    loadModule: async () => ({ default: definition }),
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig("https://example.test"));
+      if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user: service.user });
+      if (url.endsWith("/api/auth/sign-out")) return jsonResponse(200, {});
+      if (service.expired) return jsonResponse(401, { error: { code: "unauthenticated" } });
+      if (!service.online) throw new TypeError("offline");
+      if (url.endsWith("/api/frontend/activation")) {
+        return jsonResponse(200, { user: service.user, revision: 1, plugins: service.enabled ? [plugin] : [], suspended: [] });
+      }
+      if (url.endsWith("/api/configuration") && service.configured) {
+        return jsonResponse(200, { effective: { baseRevision: 1, personalRevision: 1, plugins: {} } });
+      }
+      return jsonResponse(503, { error: { code: "unavailable" } });
+    },
+  });
+  let previous;
+  let view;
+  const unsubscribe = subscribeKiroshiRegistry(() => {
+    const [registration] = getKiroshiRegistry().contributions("thread-details-widget");
+    if (registration === previous) return;
+    previous = registration;
+    view?.dispose();
+    if (registration) {
+      view = fe.hostView(registration, {
+        element: fakeContainer().element,
+        scope: fe.createScope("thread-details-widget", { thread: { environmentId: "env", threadId: "thread" }, project: null, isServerThread: true }),
+        host: {
+          getSettings: () => activation.pluginSettings(pluginId),
+          onSettingsChange: (listener) => activation.onPluginSettingsChange(pluginId, listener),
+        },
+      });
+    }
+  });
+  t.after(() => { unsubscribe(); view?.dispose(); activation.close(); });
+  await activation.start();
+  return { activation, service, mounts, settings, contexts, fe, getKiroshiRegistry };
+}
+
+for (const path of ["while reconnecting", "while disabled", "before configuration loads"]) {
+  test(`plugin sign-in ends on sign-out ${path}`, async (t) => {
+    const { activation, service, mounts, settings } = await signInPlugin(t);
+    const early = path === "before configuration loads";
+    service.configured = !early;
+    assert.equal(await activation.setSession("first"), true);
+    const [first] = mounts;
+    assert.equal(first.initial === null, early);
+    if (!early) {
+      service.online = path !== "while reconnecting";
+      service.enabled = false;
+      await activation.refresh();
+      assert.equal(first.signal.aborted, true);
+    }
+    let ends = 0;
+    first.host.signInSignal?.addEventListener("abort", () => ends++);
+    await activation.signOut();
+    const endedAtSignOut = ends;
+    assert.deepEqual(settings, []);
+    assert.equal(first.signal.aborted, true);
+    Object.assign(service, { online: true, enabled: true, configured: true, user: { userId: "bob" } });
+    assert.equal(await activation.setSession("second"), true);
+    const second = mounts.at(-1);
+    assert.ok(second.initial);
+    t.diagnostic(`${path}: settings notifications ${settings.length}, aborts at sign-out ${endedAtSignOut}, distinct signals ${first.host.signInSignal !== second.host.signInSignal}, next mount has settings ${!!second.initial}`);
+    assert.equal(endedAtSignOut, 1);
+    assert.equal(ends, 1);
+    assert.equal(first.host.signInSignal.aborted, true);
+    assert.notEqual(first.host.signInSignal, second.host.signInSignal);
+    assert.equal(second.host.signInSignal.aborted, false);
+  });
+}
+
+test("plugin sign-in survives settings refresh, reconnect and remount across all callbacks", async (t) => {
+  const { activation, service, mounts, settings, contexts, fe, getKiroshiRegistry } = await signInPlugin(t);
+  assert.equal(await activation.setSession("first"), true);
+  const { host, signal } = mounts[0];
+  assert.equal(await activation.setSession("first"), true);
+  assert.equal(mounts.length, 1);
+  activation.syncConfiguration({ effective: { baseRevision: 1, personalRevision: 2, plugins: {} } });
+  assert.equal(settings.length, 1);
+  service.online = false;
+  await activation.refresh();
+  assert.equal(activation.getState().status, "reconnecting");
+  assert.equal(signal.aborted, true);
+  assert.equal(host.signInSignal?.aborted, false);
+  service.online = true;
+  await activation.refresh();
+  assert.equal(mounts.length, 2);
+  const registry = getKiroshiRegistry();
+  const [field] = registry.contributions("thread-field");
+  const [check] = registry.contributions("message-check");
+  fe.hostThreadField(field, { threads: [{ environmentId: "env", threadId: "thread" }] }).dispose();
+  await fe.askMessageChecks([{ check, message: {} }], { contextFor: () => ({}), signal: new AbortController().signal });
+  assert.equal(contexts.length, 2);
+  assert.equal(host.signInSignal.aborted, false);
+  for (const context of [mounts[1].host, ...contexts]) {
+    assert.equal(context.signInSignal, host.signInSignal);
+  }
+  assert.equal(await activation.setSession("second"), true);
+  assert.equal(host.signInSignal.aborted, true);
+  assert.notEqual(mounts.at(-1).host.signInSignal, host.signInSignal, "same person, new session");
+  activation.close();
+  assert.equal(mounts.at(-1).host.signInSignal.aborted, true);
+});
+
+test("plugin sign-in ends when activation changes accounts or the Controller ends the session", async (t) => {
+  const { activation, service, mounts } = await signInPlugin(t);
+  assert.equal(await activation.setSession("first"), true);
+  service.user = { userId: "bob" };
+  service.configured = false;
+  await activation.refresh();
+  const [first, second] = mounts;
+  assert.equal(first.host.signInSignal.aborted, true);
+  assert.notEqual(second.host.signInSignal, first.host.signInSignal);
+  assert.equal(second.initial, null, "the new account starts without the previous account's settings");
+  service.expired = true;
+  await activation.refresh();
+  assert.equal(activation.getState().status, "signed-out");
+  assert.equal(second.host.signInSignal.aborted, true);
 });
 
 test("pluginSettings caches strictly scoped per-plugin settings, updates on configuration events and syncConfiguration, and clears on sign-out", async (t) => {

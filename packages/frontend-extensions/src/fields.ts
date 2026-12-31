@@ -364,6 +364,7 @@ export function hostThreadField(registered: RegisteredField, options: HostFieldO
     const subscribeSettings = typeof options.onSettingsChange === "function" ? options.onSettingsChange : undefined;
     return Object.freeze({
       threads,
+      ...(registered.signInSignal && { signInSignal: registered.signInSignal }),
       sink: sinkFor(current),
       signal: current.controller.signal,
       ...(callOperation === undefined

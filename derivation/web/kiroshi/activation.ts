@@ -428,6 +428,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   let refreshSequence = 0;
   let authGeneration = 0;
   let activeAccountKey: string | null = null;
+  let pluginSignIn: AbortController | undefined;
   let windowServers: readonly WindowServer[] = [];
   let waitingServers: readonly WaitingServer[] = [];
   let makeLink: ((environmentId: string) => Promise<string>) | null = null;
@@ -779,6 +780,32 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     writeHiddenStore(storage, store);
   }
 
+  function endPluginSignIn(): void {
+    pluginSignIn?.abort();
+    pluginSignIn = undefined;
+    abortInFlightCalls();
+  }
+
+  // After an outage during restore, the activation manifest can be the first answer naming the person.
+  function selectPluginSignIn(origin: string, user: KiroshiUser, token: string): AbortSignal {
+    const nextAccountKey = `${origin}\u0000${user.userId}`;
+    const changedAccount = activeAccountKey !== null && activeAccountKey !== nextAccountKey;
+    if (pluginSignIn && (token !== sessionToken || changedAccount)) {
+      // A replacement need not pass through signed-out. Retire the old contributions before fetching new settings.
+      endPluginSignIn();
+      onDefinitionsChange([]);
+      clearPluginSettings();
+      activeTargetMap.clear();
+    }
+    if (changedAccount) {
+      previouslySeenPlugins.clear();
+      knownContributionsByPlugin.clear();
+    }
+    activeAccountKey = nextAccountKey;
+    pluginSignIn ??= new AbortController();
+    return pluginSignIn.signal;
+  }
+
   /** `unanswered` is what the window knows of the Controller at that moment. */
   function transitionSignedOut(reasonMessage: string | null = null, unanswered = false): void {
     const outdated = state.outdated || sessionToken !== null;
@@ -791,8 +818,8 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     refreshSequence += 1;
     clearPolling();
     closeSocket();
-    abortInFlightCalls();
     sessionToken = null;
+    endPluginSignIn();
     remember({ session: undefined });
     waitingServers = [];
     loadedModules.clear();
@@ -1075,11 +1102,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
 
     const manifest = response.body as ActivationManifest | null;
-    if (!manifest || !Array.isArray(manifest.plugins) || !Array.isArray(manifest.suspended)) {
+    if (typeof manifest?.user?.userId !== "string" || !Array.isArray(manifest.plugins) || !Array.isArray(manifest.suspended)) {
       transitionUnreachable("The Kiroshi service returned an unexpected activation payload.");
       return;
     }
 
+    const signInSignal = selectPluginSignIn(config.origin, manifest.user, token);
     const desiredKeys = new Set<string>();
     const activeEntries: DefinitionEntry[] = [];
     const diagnostics: PluginLoadDiagnostic[] = [];
@@ -1124,7 +1152,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
           continue;
         }
       }
-      activeEntries.push({ ...entry, ...(plugin.icon && { packageIcon: plugin.icon }), granted: plugin.grants?.granted ?? [] });
+      activeEntries.push({ ...entry, signInSignal, ...(plugin.icon && { packageIcon: plugin.icon }), granted: plugin.grants?.granted ?? [] });
     }
 
     if (isStale()) return;
@@ -1215,13 +1243,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   async function activate(token: string, user: KiroshiUser, expectedGen: number): Promise<boolean> {
     if (!state.config) return false;
     const { origin } = state.config;
-    const nextAccountKey = `${origin}\u0000${user.userId}`;
-    if (activeAccountKey !== null && activeAccountKey !== nextAccountKey) {
-      // Clear previous account's cached display metadata and seen plugins so nothing leaks across accounts.
-      previouslySeenPlugins.clear();
-      knownContributionsByPlugin.clear();
-    }
-    activeAccountKey = nextAccountKey;
+    selectPluginSignIn(origin, user, token);
     loadAccountHidden(origin, user.userId);
 
     sessionToken = token;
@@ -1634,7 +1656,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       refreshSequence += 1;
       clearPolling();
       closeSocket();
-      abortInFlightCalls();
+      endPluginSignIn();
     },
   };
 }

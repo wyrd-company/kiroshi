@@ -66,9 +66,12 @@ export interface DefinitionEntry {
   readonly definition: unknown;
   /** The plugin's declared uses (the union of both access lists for a 0.6 package). Never read stored personal grants. */
   readonly granted?: readonly string[];
+  /** The sign-in that supplied this definition. Absent for standalone fixtures. */
+  readonly signInSignal?: AbortSignal;
 }
 
 interface RegisteredBase<P extends ExtensionPointId> {
+  readonly signInSignal?: AbortSignal;
   readonly point: P;
   readonly pluginId: string;
   readonly id: string;
@@ -630,7 +633,7 @@ function contributionProblems(value: ContributionSnapshot, index: number, contra
   return problems;
 }
 
-function register(source: string, pluginId: string, contributions: readonly ContributionSnapshot[], packageIcon?: string): RegisteredContribution<ExtensionPointId>[] {
+function register({ source, packageIcon, signInSignal }: DefinitionEntry, pluginId: string, contributions: readonly ContributionSnapshot[]): RegisteredContribution<ExtensionPointId>[] {
   return contributions.map((value) => {
     const point = value.point as ExtensionPointId;
     const id = value.id as string;
@@ -642,6 +645,7 @@ function register(source: string, pluginId: string, contributions: readonly Cont
       title: value.title as string,
       order: (value.order as number | undefined) ?? 0,
       source,
+      ...(signInSignal && { signInSignal }),
       contribution: value.object,
       ...(value.startsHidden === undefined ? {} : { startsHidden: value.startsHidden }),
     };
@@ -777,7 +781,7 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       return;
     }
     plugins.push(Object.freeze({ pluginId, source: entry.source, contractVersion: snapshot.contractVersion as ContractVersion }));
-    for (const registered of register(entry.source, pluginId, contributions, entry.packageIcon)) {
+    for (const registered of register(entry, pluginId, contributions)) {
       const access = POINT_ACCESS[registered.point];
       if (access === undefined || entry.granted?.includes(access)) byPoint.get(registered.point)?.push(registered);
     }

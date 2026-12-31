@@ -206,6 +206,7 @@ export function hostView<P extends ViewPointId>(
         if (isCurrent(current)) fail(current, "reported", reportedMessage(message));
       },
     };
+    if (registered.signInSignal) Object.assign(guarded, { signInSignal: registered.signInSignal });
     for (const name of HOST_CALLS) {
       const call = host[name];
       if (typeof call !== "function") continue;

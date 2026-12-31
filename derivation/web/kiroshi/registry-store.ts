@@ -19,6 +19,7 @@ function sameRegistration(
   current: RegisteredContribution<ExtensionPointId>,
   previous: RegisteredContribution<ExtensionPointId>,
 ): boolean {
+  if (current.signInSignal !== previous.signInSignal) return false;
   if (current.contribution !== previous.contribution || current.source !== previous.source ||
       current.title !== previous.title || current.order !== previous.order || current.icon !== previous.icon) return false;
   if (current.point === "right-panel-tab" && previous.point === "right-panel-tab" &&

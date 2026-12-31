@@ -77,7 +77,11 @@ export function askMessageChecks(questions: readonly MessageQuestion[], options:
       if (controller.signal.aborted) break;
       const { check, message } = question;
       try {
-        const verdict: unknown = check.check.call(check.contribution, message, Object.freeze({ ...contextFor(check), signal: controller.signal }));
+        const verdict: unknown = check.check.call(check.contribution, message, Object.freeze({
+          ...contextFor(check),
+          ...(check.signInSignal && { signInSignal: check.signInSignal }),
+          signal: controller.signal,
+        }));
         const pending = promiseOf(verdict);
         if (pending === null) take(question, verdict);
         else pending.then((answer) => take(question, answer), (error: unknown) => fail(question, error));
