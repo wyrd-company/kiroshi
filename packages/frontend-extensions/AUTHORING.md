@@ -112,6 +112,33 @@ const row = parts.row({
 element.append(row);
 ```
 
+### Check your widget beside T3 Code's rows
+
+The [picture check](../../derivation/web/kiroshi/details-pictures.browser.test.tsx) mounts your widget under T3 Code's own controls in Chromium. It checks the card for horizontal overflow and saves each state in light and dark. Use a disposable [Kiroshi build checkout](../../derivation/README.md#build-it). Set `WEB` to the absolute path of its `source/apps/web` directory. The checkout needs its pinned dependencies and Playwright Chromium installed.
+
+From your plugin repository, bundle a self-contained `widget.mjs` for the browser. Export a default object with one entry per state. Give each a unique lowercase name starting with a letter, using letters, digits and hyphens. Each entry has a normal widget `mount` and can have an async `show(element)` to drive a control or wait for the result. Use your real mount with made-up data. Stub the operations that supply that data. The check runs without a Controller.
+
+```js
+const mount = ({ element, host }) => {
+  const row = host.parts.row({ label: "International delivery", value: "18 of 30%" });
+  element.append(row);
+};
+
+export default {
+  "delivery-budget": { mount },
+  "no-budget": { mount() {} },
+};
+```
+
+```sh
+mkdir -p "$WEB/src/kiroshi/host/widget-pictures"
+cp widget.mjs "$WEB/src/kiroshi/host/widget-pictures/"
+pnpm --dir "$WEB" exec playwright install --only-shell chromium
+VITE_KIROSHI_PICTURES=plugin pnpm --dir "$WEB" exec vp test run src/kiroshi/host/details-pictures.browser.test.tsx
+```
+
+Look in `$WEB/src/kiroshi/host/pictures/` for `delivery-budget-light.png`, `delivery-budget-dark.png` and the other states. Include closed, open, long, failed and empty examples when they apply. Check that both edges line up, the last arrow is visible and an empty widget leaves no divider. The check includes Kiroshi's own examples. Use `VITE_KIROSHI_PICTURES=1` to run those without supplying a module.
+
 ## Opening a page from the sidebar
 
 A `sidebar-page` gets an icon after T3 Code's own in the row at the bottom of the sidebar. Since contract version `1.3` it declares the icon:

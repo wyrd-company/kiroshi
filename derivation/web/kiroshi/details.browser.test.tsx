@@ -91,3 +91,24 @@ it("restores focus from a popup, closes on disposal and ignores a stale opener",
   open();
   await vi.waitFor(() => expect(field.isConnected).toBe(false));
 });
+
+it("insets the host's loading notice and collapses the block when a slow mount draws nothing", async () => {
+  const ready = Promise.withResolvers<void>();
+  await using screen = await details(() => ready.promise);
+  const notice = screen.getByRole("status").element();
+  const stock = screen.getByTestId("workspace").element();
+  expect(notice.getBoundingClientRect().left).toBe(stock.firstElementChild!.getBoundingClientRect().left);
+  ready.resolve();
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(screen.container.querySelector<HTMLElement>("[data-kiroshi-details-widgets]")!.offsetHeight).toBe(0));
+});
+
+it("keeps a retry action separate from the text and operable by keyboard", async () => {
+  await using screen = await details(budget("Checkout", true));
+  const retry = screen.getByRole("button", { name: "Try again" }).element() as HTMLButtonElement;
+  expect(retry.title).toBe("Try again");
+  expect(retry.parentElement!.closest("button")).toBeNull();
+  retry.focus();
+  await userEvent.keyboard(" ");
+  await expect.element(screen.getByText("Checkout")).toBeVisible();
+});

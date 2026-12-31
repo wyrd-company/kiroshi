@@ -15,7 +15,7 @@ export function details(...widgets: DrawWidget[]) {
     source: `example-${index}`,
     definition: {
       pluginId: `example-${index}`,
-      contractVersion: "1.3",
+      contractVersion: "1.4",
       contributions: [{ point: "thread-details-widget", id: "details", title: "Example", mount }],
     },
   })));
@@ -46,7 +46,7 @@ export function budget(name: string, failed = false): DrawWidget {
     const parts = host.parts!;
     if (failed) {
       const row = parts.row({ icon: chart, label: "Budget not saved" });
-      row.style.color = "var(--destructive)";
+      row.style.color = "var(--destructive-foreground)";
       row.append(parts.iconButton("Try again", retry, () => {
         row.replaceWith(parts.row({ icon: chart, label: name }));
       }));
