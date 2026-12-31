@@ -247,7 +247,7 @@ export function checkIntegration(declaration: unknown): IntegrationCheck {
     };
   }
   const version = checkContractVersion(contractVersion);
-  if (!version.ok) return { ok: false, code: version.code, message: `${point}: ${version.message}` };
+  if (version.ok === false) return { ok: false, code: version.code, message: `${point}: ${version.message}` };
   if (point === "sidebar-widget" && !predates(contractVersion, "1.4")) {
     return { ok: false, code: "unknown-extension-point", message: "sidebar-widget retired in 1.4" };
   }
@@ -748,7 +748,7 @@ export function createRegistry(entries: readonly DefinitionEntry[]): Registry {
       return;
     }
     const version = checkContractVersion(snapshot.contractVersion);
-    if (!version.ok) {
+    if (version.ok === false) {
       report(entry, pluginId, { code: version.code, message: version.message });
       return;
     }
