@@ -219,6 +219,7 @@ export function createPluginAdding({ dir, plugins, agents, configuration, clock 
   return {
     recover,
     review,
+    saveVersion: commit,
 
     /** Removes the plugin that `placement` is without, with what the team decided for it, as one change. */
     remove(user, placement) {

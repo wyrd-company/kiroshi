@@ -41,6 +41,7 @@ import {
   reachConfirmed,
   recordReports,
   releaseOutcome,
+  repinned,
   routeFromAgent,
   shownId,
   stopInvocation,
@@ -118,6 +119,7 @@ export function createAgents({
   combined = false,
   localAgentKeyFile = null,
   removePlugin = () => {},
+  saveVersion,
   heartbeatMs = AGENT_HEARTBEAT_MS,
   handshakeMs = DEFAULT_HANDSHAKE_MS,
   pairTimeoutMs = DEFAULT_PAIR_TIMEOUT_MS,
@@ -1219,15 +1221,26 @@ export function createAgents({
     /** Whether the history holds an entry, by its revision and time. */
     isRecorded: ({ revision, at }) => stored.changeHistory.some((entry) => entry.revision === revision && entry.at === at),
 
+    /** Calculate the assignment against the proposed release without publishing it to running plugins. */
+    versionPlacement(user, kind, { pluginId, version, release }, exposure) {
+      const before = controllerModel([]);
+      const { policies, bindings, confirmedPlaces, confirmedReach } = withConfirmed(before, repinned(before, pluginId, release), exposure);
+      const assigned = policies.some((policy) => policy.plugins.includes(pluginId));
+      return {
+        policies, bindings, confirmedPlaces, confirmedReach,
+        entry: { ...(assigned && { revision: stored.revision + 1 }), kind, pluginId, version, owner: activityOwner(user), at: new Date(clock()).toISOString(), exposure },
+      };
+    },
+
     /** Where plugins run once one was added, updated or removed, with the change's entry in the history, as a part of a change. Every target hears of it once it is done. */
     placementPart({ policies, bindings, confirmedPlaces, confirmedReach, entry }) {
-      const next = { revision: entry.revision, policies, bindings, confirmedPlaces, confirmedReach, changeHistory: [...stored.changeHistory, entry] };
+      const next = { revision: entry.revision ?? stored.revision, policies, bindings, confirmedPlaces, confirmedReach, changeHistory: [...stored.changeHistory, entry] };
       return {
         file: agentsFile,
         content: { ...stored, ...next },
         done: () => {
           Object.assign(stored, next);
-          this.syncAfterPluginMutation(entry.owner, entry.kind, entry.pluginId ?? entry.change.pluginId);
+          this.syncAfterPluginMutation(entry.owner, "committed", entry.pluginId ?? entry.change.pluginId);
         },
       };
     },
@@ -1246,7 +1259,7 @@ export function createAgents({
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
     syncAfterPluginMutation(actor, kind, pluginId, confirmedExposure = []) {
       const beforeRevision = stored.revision;
-      if (kind === "plugin.trust" || kind === "plugin.pin" || kind === "plugin.revoke_trust") {
+      if (kind === "plugin.revoke_trust") {
         // Bump revision when an assigned plugin's pin or trust changes so connected Agents acknowledge the new revision.
         const isAssignedAnywhere = stored.policies.some((p) => p.plugins.includes(pluginId));
         if (isAssignedAnywhere) {
@@ -1368,28 +1381,23 @@ export function createAgents({
         }
         if (outcome.result.outcome !== "applied") return outcome.result;
 
-        // The plugin manager checks what the contract's rules do not know, and moves a pin before
-        // the new assignment revision is written.
-        if (pluginsBridge) {
-          if (request.change.kind === "plugin.pin") {
-            pluginsBridge.pinVersion(user, {
-              pluginId: request.change.pluginId,
-              version: request.change.version,
-              confirmRuntimeChange: true,
-              confirm: request.confirm,
-              controllerModel: before,
-            });
-          } else if (request.change.kind === "plugin.remove") {
-            pluginsBridge.assertRemovable({ pluginId: request.change.pluginId, policies: stored.policies });
-          }
-        }
-
+        // Both the release and its assignment must be durable before either is published.
         const after = outcome.state;
-        // A removal also changes the installed plugins and the team settings, as one change with the assignment.
-        if (request.change.kind === "plugin.remove") {
+        if (request.change.kind === "plugin.pin" || request.change.kind === "plugin.remove") {
           const { revision, policies, bindings, confirmedPlaces, confirmedReach } = after;
-          removePlugin(user, { policies, bindings, confirmedPlaces, confirmedReach, entry: { revision, kind: request.change.kind, change: request.change, owner: activityOwner(user), at: new Date(clock()).toISOString(), exposure: [] } });
-          log("change-applied", { kind: request.change.kind, revision, user: user.userId });
+          const { kind, pluginId, version } = request.change;
+          const entry = { revision, kind, change: request.change, owner: activityOwner(user), at: new Date(clock()).toISOString(), exposure: request.confirm ?? [] };
+          const placement = { policies, bindings, confirmedPlaces, confirmedReach, entry };
+          if (kind === "plugin.pin") {
+            pluginsBridge.pinVersion(user, {
+              pluginId, version, confirmRuntimeChange: true, confirm: request.confirm, controllerModel: before,
+              save: (part) => saveVersion(placement, part),
+            });
+          } else {
+            pluginsBridge.assertRemovable({ pluginId, policies: stored.policies });
+            removePlugin(user, placement);
+          }
+          log("change-applied", { kind, revision, user: user.userId });
           return outcome.result;
         }
         const revokedAgents = [];

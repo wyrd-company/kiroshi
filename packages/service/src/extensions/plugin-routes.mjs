@@ -389,8 +389,8 @@ export function createPluginRoutes({
           confirmRuntimeChange: body.confirmRuntimeChange === true,
           ...(body.confirm !== undefined ? { confirm: body.confirm } : {}),
           getControllerModel: () => agents.getControllerModel(user.userId),
+          save: (part, manifest, exposure) => adding.saveVersion(agents.versionPlacement(user, "plugin.trust", manifest, exposure), part),
         });
-        agents.syncAfterPluginMutation(user, "plugin.trust", result.pluginId, result.confirmedExposure);
         return [201, result];
       },
     ],
@@ -409,8 +409,8 @@ export function createPluginRoutes({
           confirmRuntimeChange: body.confirmRuntimeChange === true,
           ...(body.confirm !== undefined ? { confirm: body.confirm } : {}),
           getControllerModel: () => agents.getControllerModel(user.userId),
+          save: (part, manifest, exposure) => adding.saveVersion(agents.versionPlacement(user, "plugin.pin", manifest, exposure), part),
         });
-        agents.syncAfterPluginMutation(user, "plugin.pin", result.pluginId, result.confirmedExposure);
         return [200, result];
       },
     ],

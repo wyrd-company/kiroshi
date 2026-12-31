@@ -87,7 +87,7 @@ export function createExtensions({
     ...(discover ? { discover } : {}),
   });
   const pairingPolicy = createPairingPolicy({ origin, listen, boundAddress, allowedOrigins: settings.pairingOrigins ?? [], ...(resolver ? { resolver } : {}) });
-  const agents = createAgents({ state, dir, origin, accounts, configuration, combined, localAgentKeyFile, removePlugin: (user, placement) => adding.remove(user, placement), log, ...agentOptions });
+  const agents = createAgents({ state, dir, origin, accounts, configuration, combined, localAgentKeyFile, removePlugin: (user, placement) => adding.remove(user, placement), saveVersion: (placement, part) => adding.saveVersion(placement, part), log, ...agentOptions });
   const pairings = createPairings({ dir, policy: pairingPolicy, agents, log, ...(connector ? { connector } : {}) });
   const events = createEvents({ origin, accounts, pairings, agents, log });
   const controllerWorkerHost = createWorkerHost({

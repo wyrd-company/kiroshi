@@ -623,7 +623,7 @@ export function createPluginManager({
      * the working pin. Never reopens a failed/unvalidated startup gate. Installation alone activates
      * NOTHING on any target.
      */
-    async trustAndPin(actor, { stagedId, confirmRuntimeChange = false, confirm = undefined, controllerModel, getControllerModel = null, deadlineMs } = {}) {
+    async trustAndPin(actor, { stagedId, confirmRuntimeChange = false, confirm = undefined, controllerModel, getControllerModel = null, deadlineMs, save = savePart } = {}) {
       assertOwner(actor, "trust and pin a plugin package");
       const entry = staged.get(stagedId);
       if (!entry) {
@@ -738,7 +738,7 @@ export function createPluginManager({
 
       const record = trustedRecord(entry, actor);
       const { trust } = record.releases[manifest.version];
-      savePart(recordPart(record));
+      save(recordPart(record), manifest, postExposure);
       clearStagedEntry(stagedId);
 
       log("plugin-trusted-and-pinned", {
@@ -769,7 +769,7 @@ export function createPluginManager({
      * cycles, and assigned targets, then ALWAYS reconstructs the executable tree from the verified
      * tarballs so unchecked on-disk edits are never reused.
      */
-    pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, confirm = undefined, controllerModel, getControllerModel = () => controllerModel } = {}) {
+    pinVersion(actor, { pluginId, version, confirmRuntimeChange = false, confirm = undefined, controllerModel, getControllerModel = () => controllerModel, save = savePart } = {}) {
       assertOwner(actor, "change a plugin version pin");
       const model = getControllerModel();
       const record = pluginStore.plugins[pluginId];
@@ -836,13 +836,7 @@ export function createPluginManager({
         );
       }
 
-      // Always reconstruct the executable tree from the verified tarballs (never reuse unchecked files).
-      const destDir = releaseDir(pluginId, version);
-      extractPackageWithDependencies(destDir, loaded.primaryBytes, loaded.depEntries);
-
-      record.version = version;
-      savePlugins();
-      notifyChanged(pluginId, "updated");
+      save(recordPart({ ...record, version }), targetRelease.manifest, pinExposure);
       log("plugin-pin-changed", { owner: actor.userId, pluginId, version });
       return {
         pluginId,

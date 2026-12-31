@@ -1,12 +1,12 @@
 // A save that fails in the middle of adding, updating or removing a plugin: the request answers with an error, and
 // what ran before runs on without a restart, whatever changes next and whether the disk recovers.
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { add, OPERATION, PLUGIN, requestFor, SERVERS, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
-import { applyOwnerChange, waitFor } from "./support/policy-helpers.mjs";
+import { applyOwnerChange, installLocalPlugin, waitFor } from "./support/policy-helpers.mjs";
 import { stopWritesAfter } from "./support/stopped-writes.mjs";
 
 const FILES = ["plugins.json", "configuration.json", "agents.json"];
@@ -112,7 +112,7 @@ test("a removal that failed while another plugin was being added leaves both", a
 
   // The Controller loads the other plugin's code until the test lets it go on.
   const [loading, loaded] = ["loading", "loaded"].map((name) => join(here.scratch, name));
-  const load = `import { existsSync, writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(loading)}, "");\nwhile (!existsSync(${JSON.stringify(loaded)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`;
+  const load = `import { existsSync, readFileSync, writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(loading)}, "");\nwhile (!existsSync(${JSON.stringify(loaded)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`;
   const other = await stage(controller, session, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { name: "@example/other", pluginId: "example.other", load }) });
   const adding = add(controller, session, requestFor(other, "add-2"));
   await waitFor(() => existsSync(loading), { label: "the Controller loads the other plugin" });
@@ -132,3 +132,55 @@ test("a removal that failed while another plugin was being added leaves both", a
   controller = await here.again(controller);
   assert.deepEqual(await installed(), [[PLUGIN, "example.other"], [PLUGIN]]);
 });
+
+for (const path of ["plugins/trust", "plugins/pin", "v1/changes"]) {
+  test(`${path} keeps the previous version running when saving the assignment fails`, async (t) => {
+    const here = await world(t);
+    let controller = await here.start();
+    const session = await here.session(controller, "owner-1", "Ana");
+    await installLocalPlugin(controller, session, writePlugin(here.scratch, "1.0.0"));
+    if (path !== "plugins/trust") {
+      // An older Controller allowed switching back while retaining a newer version.
+      await installLocalPlugin(controller, session, writePlugin(here.scratch, "1.1.0"));
+      await here.stop(controller);
+      const file = join(controller.state, "controller", "plugins", "plugins.json");
+      const kept = JSON.parse(readFileSync(file, "utf8"));
+      kept.plugins[PLUGIN].version = "1.0.0";
+      writeFileSync(file, JSON.stringify(kept));
+      controller = await here.again(controller);
+    }
+    await applyOwnerChange(controller, session, { kind: "plugin.place", pluginId: PLUGIN, places: "everywhere" });
+    const { revision, layer } = (await controller.api("configuration", { session })).body.base.latest;
+    assert.equal((await controller.api("configuration/base", { method: "POST", session, body: { expectedRevision: revision, layer: { ...layer, plugins: { [PLUGIN]: { enabled: true } } } } })).status, 201);
+    const pin = { pluginId: PLUGIN, version: "1.1.0" };
+    const confirm = [{ ...pin, target: { kind: "controller" }, runtime: "javascript", reach: { kind: "account", stores: ["controller"] } }];
+    const send = async () => {
+      const options = { method: "POST", session };
+      if (path === "v1/changes") return controller.v1("changes", { ...options, body: { change: { kind: "plugin.pin", ...pin }, confirm } });
+      if (path === "plugins/pin") return controller.api(path, { ...options, body: { ...pin, confirm } });
+      return controller.api(path, { ...options, body: { stagedId: staged.stagedId, confirm: staged.targetExposure } });
+    };
+    const staged = path === "plugins/trust" && await stage(controller, session, { kind: "local", directory: writePlugin(here.scratch, "1.1.0") });
+    const read = async () => [
+      (await controller.api("plugins", { session })).body.plugins,
+      (await controller.api("controller/history", { session })).body,
+    ];
+    const answer = async (callId) => (await controller.v1("calls", { method: "POST", session, body: { callId, operation: OPERATION, target: { kind: "controller" }, input: {} } })).body.result?.version;
+    const before = await read();
+    assert.equal(await answer("before"), "1.0.0");
+    const writes = stopWritesAfter(Infinity, { before: "agents.json", once: true });
+    try {
+      const failed = await send();
+      assert.equal(failed.status, 500, JSON.stringify(failed.body));
+      assert.equal(writes.stopped(), "agents.json");
+      assert.ok(writes.passed.includes("plugins.json"));
+    } finally {
+      writes.restore();
+    }
+    assert.deepEqual(await read(), before);
+    assert.equal(await answer("after"), "1.0.0");
+    const retried = await send();
+    assert.ok([200, 201].includes(retried.status), JSON.stringify(retried.body));
+    assert.equal(await answer("retry"), "1.1.0");
+  });
+}
