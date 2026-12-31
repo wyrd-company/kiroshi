@@ -64,6 +64,9 @@ test("a Controller stopped in the middle of adding, updating or removing a plugi
   const stored = (name) => JSON.parse(readFileSync(join(folder, name), "utf8"));
   const [{ changeHistory, policies, bindings, confirmedPlaces, confirmedReach }, plugin, { baseHistory }] = [stored("agents.json"), stored(join("plugins", "plugins.json")).plugins[PLUGIN], stored("configuration.json")];
   for (const name of ["agents.json", "configuration.json"]) rmSync(join(folder, name));
+  const { manifest } = plugin.releases[plugin.version];
+  manifest.access = { required: manifest.uses, optional: [] };
+  delete manifest.uses;
   writeFileSync(join(folder, "adding.json"), JSON.stringify({ plugin, base: baseHistory.at(-1), placement: { policies, bindings, confirmedPlaces, confirmedReach, entry: changeHistory.at(-1) } }), { mode: 0o600 });
   const upgraded = await here.again(earlier);
   assert.deepEqual(await records(upgraded, owner), complete);

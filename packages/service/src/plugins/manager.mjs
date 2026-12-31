@@ -172,8 +172,8 @@ export function createPluginManager({
   const pluginStore = {
     plugins: initialPlugins?.plugins && typeof initialPlugins.plugins === "object" && !Array.isArray(initialPlugins.plugins) ? initialPlugins.plugins : {},
   };
-  // A release stored by an earlier Kiroshi does not say where its plugin is meant to run, and has nothing here for a plugin without a backend.
-  for (const record of Object.values(pluginStore.plugins)) {
+  // Both the store and an unfinished Add can hold releases from before uses and placement.
+  function readReleases(record) {
     for (const { manifest } of Object.values(record.releases)) {
       if (manifest.access) {
         manifest.uses = [...manifest.access.required, ...manifest.access.optional];
@@ -182,6 +182,8 @@ export function createPluginManager({
       manifest.release = pluginRelease(manifest);
     }
   }
+
+  for (const record of Object.values(pluginStore.plugins)) readReleases(record);
 
   const staged = new Map();
   const trustRevokedListeners = new Set();
@@ -406,6 +408,7 @@ export function createPluginManager({
    * before the part is written and done.
    */
   function recordPart(record) {
+    readReleases(record);
     const loaded = loadVerifiedReleaseTarballs(record.releases[record.version]);
     if (!loaded.ok) throw new Error(`The kept package ${loaded.ref.name}@${loaded.ref.version} failed verification (${loaded.status}).`);
     extractPackageWithDependencies(releaseDir(record.pluginId, record.version), loaded.primaryBytes, loaded.depEntries);
