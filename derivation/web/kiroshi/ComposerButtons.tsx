@@ -252,6 +252,7 @@ function ComposerButtonRegion({
           anchor={anchor}
           side="top"
           align="start"
+          padding="compact"
           aria-label={open?.title}
           data-kiroshi-composer-popup={openId ?? ""}
           initialFocus={popup}

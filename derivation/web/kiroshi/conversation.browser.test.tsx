@@ -233,6 +233,26 @@ it("keeps inserts in the citation comment and returns to its caret", async () =>
   await expect.element(input).toHaveValue("Please Explain this again");
 });
 
+it("gives the popup of a button in the message box the space around its content that the cite window's has", async () => {
+  const cited = plugin.contributions.find(({ point }) => point === "cite-button")!;
+  await using _app = await openTeamApp({ plugins: [{ ...plugin, contributions: [{ ...cited, point: "composer-button", id: "write", title: "Write" }, cited] }] });
+  /** From the edge of the open popup to what the plugin draws. */
+  const inset = async () => {
+    await expect.element(button("Explain this")).toBeVisible();
+    await wait(300);
+    const content = button("Explain this").element();
+    const outer = content.closest("[data-slot=popover-popup]")!.getBoundingClientRect();
+    const inner = content.getBoundingClientRect();
+    return [inner.left - outer.left, inner.top - outer.top];
+  };
+  await button("Write").click();
+  const box = await inset();
+  await userEvent.keyboard("{Escape}");
+  await cite();
+  await button("Quick prompts").click();
+  expect(box).toEqual(await inset());
+});
+
 const group = { id: "shop", name: "Shop" };
 const threads = [
   { id: "shipping", title: "Shipping step before payment", project: "storefront", shell: { group } },
