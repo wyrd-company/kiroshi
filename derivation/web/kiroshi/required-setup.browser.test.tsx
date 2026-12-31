@@ -1,337 +1,130 @@
-// Setting up a required plugin as a new person does: the question, the line in the sidebar and the form,
-// with Kiroshi's own runtime behind them and a made-up Controller. It runs with upstream's browser suite.
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
+// Required plugins answer for themselves. Exercise the same form, activation and settings store as Desktop.
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-// Without this, the stock settings scope keeps looking for a T3 Code server.
 vi.mock(import("../../state/environments"), async (original) => ({ ...(await original()), useEnvironments: (() => ({ environments: [] })) as never }));
 
 import "../../index.css";
 import { render } from "../../../test/render";
-import { ASKED_SETUPS_STORAGE_KEY } from "./asked-setups.ts";
-import { KiroshiSetupDialog } from "./required-setup.tsx";
-import { KiroshiPluginsSettingsPage } from "./settings-page.tsx";
-import { activation, announce, CONTROLLER, controller, ID, KEY, startOver } from "./setup.fixture.ts";
+import { pluginSettings } from "./settings-parts.tsx";
+import { KiroshiSetup } from "./setup-first.tsx";
+import { activation, announce, controller, ID, KEY, startOver } from "./setup.fixture.ts";
 
-/** Signs Ana in and opens the window on a thread, with a message that is not sent. */
-async function openWindow(change: Parameters<typeof startOver>[0] = () => {}, path = "/") {
+async function openWindow(change: Parameters<typeof startOver>[0] = () => {}) {
   await startOver(change);
-  return showWindow(path);
-}
-
-/** The window alone, as when T3 Code starts again. */
-function showWindow(path = "/") {
-  const root = createRootRoute({
-    component: () => (
-      <div className="bg-background text-foreground">
-        <textarea aria-label="Message" />
-        <KiroshiSetupDialog />
-        <Outlet />
-      </div>
-    ),
-  });
-  const routes = ["/settings/plugins", "/settings/plugins/$pluginId"].map((route) => createRoute({ getParentRoute: () => root, path: route, component: KiroshiPluginsSettingsPage }));
-  const thread = createRoute({ getParentRoute: () => root, path: "/" });
-  const router = createRouter({ routeTree: root.addChildren([...routes, thread]), history: createMemoryHistory({ initialEntries: [path] }), disableGlobalCatchBoundary: true });
-  return render(<RouterProvider router={router as never} />, { router: false }).then((screen) => Object.assign(screen, { go: (to: string) => router.navigate({ to: to as "/" }) }));
+  return render(<KiroshiSetup />);
 }
 
 afterEach(async () => {
-  controller.world.down = false;
   await activation.signOut();
-  localStorage.removeItem(ASKED_SETUPS_STORAGE_KEY);
+  localStorage.clear();
 });
 
-const question = () => page.getByRole("alertdialog");
-const FORM = `/settings/plugins/${ID}`;
-const finish = () => page.getByRole("button", { name: "Allow and finish" });
-const field = (key: string, within = "setup") => document.querySelector(`[data-kiroshi-${within}] [data-kiroshi-setting="${key}"]`)!;
+const finish = () => page.getByRole("button", { name: "Continue" });
+const key = () => page.getByRole("textbox", { name: "SSH public key" });
+const done = () => vi.waitFor(() => expect(document.querySelector("dialog[open]")).toBeNull());
 
-it("asks a new person, takes their details and permissions in one form, and is done", async () => {
-  await using screen = await openWindow();
-  await expect.element(question()).toHaveAccessibleName("Your team uses Git Identity");
-  await expect.element(question()).toHaveAccessibleDescription("What Git Identity does. It needs your permission and these details from you: Name, Default email and SSH public key. This takes about a minute.");
-  await expect.element(question().getByRole("button", { name: "Set it up" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-
-  await expect.element(screen.getByRole("heading", { name: "Git Identity", exact: true })).toHaveFocus();
-  // The required settings come first, whatever order the plugin declares.
-  await expect.element(screen.getByText("Kiroshi keeps these for you, so they are there on every computer you sign in from.")).toBeVisible();
-  const titles = [...document.querySelectorAll("[data-kiroshi-setup] [data-kiroshi-setting] h3")].map((title) => title.textContent);
-  expect(titles).toEqual(["Name", "Default email", "SSH public key", "Email for specific owners or hosts (optional)", "Sign commits (optional)"]);
-  await expect.element(screen.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Ana Lee");
-  expect(field("name").textContent).toContain("From your sign-in.");
-  const email = screen.getByRole("textbox", { name: "Default email" });
-  await email.fill("ana@work.example");
-  expect(field("defaultEmail").textContent).not.toContain("From your sign-in.");
-  await userEvent.tab();
-  expect(field("defaultEmail").textContent).not.toContain("From your sign-in.");
-  await email.fill("ana@example.com");
-  expect(field("defaultEmail").textContent).toContain("From your sign-in.");
-  await userEvent.tab();
-  expect(field("defaultEmail").textContent).toContain("From your sign-in.");
-  await expect.element(screen.getByText("Required by your team")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Use Git Identity" }).elements()).toHaveLength(0);
-  await expect.element(screen.getByText("Git Identity will be able to")).toBeVisible();
-
-  // Nothing is saved or allowed while a detail is missing, and the person goes on at that one.
+it("submits a key despite its pattern and puts the plugin's refusal at the field, with the draft", async () => {
+  await using _screen = await openWindow();
+  const message = "That is a private key. Paste the public key instead.";
+  controller.world.refusal = { ready: false, problem: { sshPublicKey: message } };
+  await key().fill("private key");
   await finish().click();
-  const key = screen.getByRole("textbox", { name: "SSH public key" });
-  await expect.element(key).toHaveFocus();
-  expect(field("sshPublicKey").textContent).toContain("Your team needs this.");
-  expect(controller.world.requests).toEqual([]);
-
-  await key.fill("my key");
+  await expect.element(key()).toHaveFocus();
+  await expect.element(key()).toHaveAccessibleDescription(message);
+  await expect.element(key()).toHaveValue("private key");
+  expect(controller.world.requests).toEqual(["PUT personal"]);
+  expect(controller.world.layers).toEqual([]);
+  controller.world.refusal = { ready: false, problem: "Use your work account." };
+  await key().fill(KEY);
   await finish().click();
-  await expect.element(screen.getByText("This does not have the form it needs. Paste the public key.")).toBeVisible();
-  await expect.element(key).toHaveFocus();
-  expect(controller.world.plugins[0]!.userGrants).toEqual([]);
-
-  await page.viewport(1280, 400);
-  await key.fill(`  ${KEY}\n`);
+  await expect.element(page.getByText("Use your work account.")).toBeVisible();
+  controller.world.refusal = { ready: true, unavailable: true };
   await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-  // The page goes back to its start, where it says so.
-  await expect.element(screen.getByText("Git Identity is set up")).toBeInViewport({ ratio: 1 });
+  await expect.element(page.getByText("The plugin did not answer. Try again.")).toBeVisible();
+  await expect.element(key()).toHaveValue(KEY);
+  controller.world.refusal = null;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await done();
   expect(controller.settingsOf(ID)).toEqual({ name: "Ana Lee", defaultEmail: "ana@example.com", sshPublicKey: KEY });
-  expect(controller.world.plugins[0]!.userGrants).toEqual(["config.read"]);
-  expect(controller.world.requests.slice(-2)).toEqual(["PUT personal", "POST grants"]);
-  expect(controller.world.revision).toBe(2);
-  await expect.element(screen.getByRole("heading", { name: "Git Identity", exact: true })).toHaveFocus();
-  expect(document.querySelector("[data-kiroshi-sidebar-line]")).toBeNull();
-  // A detail that the team requires can be changed, and is not lost with one press.
-  expect(field("name", "settings-of").textContent).toContain("Changed by you");
-  expect(screen.getByRole("button", { name: "Undo my change: Name" }).elements()).toHaveLength(0);
-  await screen.go("/");
-  await expect.element(question()).not.toBeInTheDocument();
 });
 
-it("asks once on this computer, and again when the owner requires more, with the open thread and the message as they were", async () => {
-  {
-    await using screen = await openWindow((world) => (world.required = {}));
-    const message = screen.getByRole("textbox", { name: "Message" });
-    await message.fill("Make the front page faster");
-    controller.world.required = { [ID]: { settings: ["name"], first: false } };
-    announce("configuration");
-    await expect.element(question()).toBeVisible();
-    await question().getByRole("button", { name: "Later" }).click();
-    await expect.element(question()).not.toBeInTheDocument();
-    await expect.element(message).toHaveValue("Make the front page faster");
-    await expect.element(screen.getByText("Set up Git Identity")).toBeVisible();
-  }
-  await using screen = await showWindow();
-  await expect.element(screen.getByText("Set up Git Identity")).toBeVisible();
-  await expect.element(question()).not.toBeInTheDocument();
-  controller.world.required = { [ID]: { settings: ["name", "sshPublicKey"], first: false } };
+it("retries an unavailable plugin without a write and respects the last ready answer", async () => {
+  await using _screen = await openWindow((world) => {
+    world.plugins[0]!.configuration.settings = {};
+    world.setup[ID] = { ready: false, unavailable: true };
+    world.retry = { ready: true, unavailable: true };
+  });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await done();
+  expect(controller.world.requests).toEqual(["POST setup"]);
+  controller.world.required = {};
+  controller.world.setup[ID] = { ready: false, problem: "Optional." };
   announce("configuration");
-  await expect.element(question()).toHaveAccessibleDescription(/Name and SSH public key/u);
-  await userEvent.keyboard("{Escape}");
-  await expect.element(question()).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Set it up" }).click();
-  await expect.element(finish()).toBeVisible();
+  await vi.waitFor(() => expect(pluginSettings().getState().plugins[0]?.use).toBe("on"));
+  expect(document.querySelector("dialog[open]")).toBeNull();
 });
 
-it("asks about one plugin after another, and not while the person looks at the plugins", async () => {
-  await using screen = await openWindow((world) => (world.required["branch-names"] = { settings: ["prefix"], first: false }));
-  await expect.element(question()).toHaveAccessibleName("Your team uses Branch Names");
-  await question().getByRole("button", { name: "Set it up" }).click();
-  await expect.element(screen.getByRole("heading", { name: "Branch Names" })).toBeVisible();
-  await expect.element(question()).not.toBeInTheDocument();
-  await screen.getByRole("link", { name: "Not now" }).click();
-  const rows = () => [...document.querySelectorAll("[data-kiroshi-plugin]")].map((row) => [row.querySelector("h3")!.textContent, row.querySelector("p")!.textContent, row.querySelector("a")!.textContent]);
-  await vi.waitFor(() => expect(rows()).toEqual([["Branch Names", "Your team requires this. It needs a few details from you.", "Set up"], ["Git Identity", "Your team requires this. It needs a few details from you.", "Set up"]]));
-  await screen.go("/");
-  await expect.element(question()).toHaveAccessibleName("Your team uses Git Identity");
-});
-
-it("approves nothing when a change is not saved, also when the details from before suit, and says when only the approval failed", async () => {
-  await using screen = await openWindow((world) => {
-    world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Lee", defaultEmail: "ana@example.com", sshPublicKey: KEY } } } }];
-    world.refuses = (layers) => (layers.at(-1)!.plugins[ID]!.settings!.name === "Ana" ? [{ code: "constraint_violation", layerName: "Personal", pluginId: ID, setting: "name", message: "Use your full name." }] : []);
-  }, FORM);
-  await screen.getByRole("textbox", { name: "Name", exact: true }).fill("Ana");
+it("reloads after another window saves first and lets the person submit again", async () => {
+  await using _screen = await openWindow();
+  await key().fill(KEY);
+  controller.world.revision++;
   await finish().click();
-  await expect.element(screen.getByText("Not saved. Correct what is marked, then try again.")).toBeVisible();
-  await expect.element(screen.getByRole("textbox", { name: "Name", exact: true })).toHaveFocus();
-  // The try is over, so no permission is still on its way.
-  await vi.waitFor(() => expect(document.querySelector("[data-kiroshi-setup] [aria-disabled]")).toBeNull());
-  expect(controller.world.requests).toEqual(["PUT personal"]);
-
-  controller.world.refuses = () => [];
-  controller.world.refusesGrants = true;
-  await screen.getByRole("textbox", { name: "Name", exact: true }).fill("Ana Maria Lee");
+  await expect.element(page.getByText(/changed in another window/u)).toBeVisible();
+  await expect.element(key()).toHaveValue(KEY);
   await finish().click();
-  await expect.element(screen.getByText("The permission could not be stored.")).toBeVisible();
-  expect(controller.settingsOf(ID)).toMatchObject({ name: "Ana Maria Lee", sshPublicKey: KEY });
-
-  controller.world.refusesGrants = false;
-  await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-  expect(controller.world.revision).toBe(2);
-});
-
-it("says when another window saved first, and goes on with what that one saved", async () => {
-  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"], first: false } }), FORM);
-  await expect.element(finish()).toBeEnabled();
-  controller.world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Rivera" } } } }];
-  controller.world.revision += 1;
-  await finish().click();
-  await expect.element(screen.getByText(/changed in another window/u)).toBeVisible();
-  await expect.element(screen.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Ana Rivera");
-  expect(controller.world.plugins[0]!.userGrants).toEqual([]);
-  await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-  expect(controller.settingsOf(ID)).toMatchObject({ name: "Ana Rivera", defaultEmail: "ana@example.com" });
-});
-
-it("allows nothing while the Controller refuses a saved detail, although there is nothing to save", async () => {
-  const own = () => controller.world.layers.at(-1)!.plugins[ID]!.settings!;
-  await using screen = await openWindow((world) => {
-    world.required = { [ID]: { settings: ["name"], first: false } };
-    world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Lee", defaultEmail: "ana@example.com" } } } }];
-  }, FORM);
-  await expect.element(finish()).toBeEnabled();
-  // The owner asks for shorter names, and this window has not heard of it.
-  controller.world.refuses = (layers) => (String(layers.at(-1)!.plugins[ID]!.settings!.name).length > 5 ? [{ code: "invalid_setting_value", layerName: "Personal", pluginId: ID, setting: "name", message: `Setting "name" on "${ID}" from layer "Personal" must be at most 5 characters.` }] : []);
-  await finish().click();
-  await expect.element(screen.getByText("This must be at most 5 characters.")).toBeVisible();
-  await expect.element(screen.getByText(/^This is not finished yet\./u)).toBeVisible();
-  const name = screen.getByRole("textbox", { name: "Name", exact: true });
-  await expect.element(name).toHaveFocus();
-  expect(controller.world.requests).toEqual([]);
-  await name.fill("Ana");
-  await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-  expect(own().name).toBe("Ana");
-  expect(controller.world.requests).toEqual(["PUT personal", "POST grants"]);
-});
-
-it("allows nothing when the owner asks for more while the details are saved, and asks for that", async () => {
-  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"], first: false } }), FORM);
-  await expect.element(finish()).toBeEnabled();
-  controller.world.after["PUT personal"] = () => {
-    controller.world.required = { [ID]: { settings: ["name", "sshPublicKey"], first: false } };
-    // The window hears of it while it reads the answer to its save.
-    setTimeout(() => announce("configuration"));
-  };
-  await finish().click();
-  await expect.element(screen.getByText(/^This is not finished yet\./u)).toBeVisible();
-  const key = screen.getByRole("textbox", { name: "SSH public key" });
-  await expect.element(key).toHaveFocus();
-  expect(field("sshPublicKey").textContent).toContain("Your team needs this.");
-  expect(controller.world.requests).toEqual(["PUT personal"]);
-  controller.world.after = {};
-  await key.fill(KEY);
-  await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-});
-
-it("is not finished before the Controller says so, also after the person allowed the plugin", async () => {
-  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"], first: false } }), FORM);
-  await expect.element(finish()).toBeEnabled();
-  controller.world.after["POST grants"] = () => (controller.world.required = { [ID]: { settings: ["name", "sshPublicKey"], first: false } });
-  await finish().click();
-  await expect.element(screen.getByText(/^This is not finished yet\./u)).toBeVisible();
-  expect(screen.getByText("Git Identity is set up").elements()).toHaveLength(0);
-  await screen.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
-  // Nothing is left to allow.
-  await screen.getByRole("button", { name: "Finish", exact: true }).click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-});
-
-it("allows nothing when it cannot check what is missing", async () => {
-  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"], first: false } }), FORM);
-  await expect.element(finish()).toBeEnabled();
-  controller.world.after["PUT personal"] = () => (controller.world.broken = true);
-  await finish().click();
-  await expect.element(screen.getByText("Kiroshi could not check whether anything is still missing. Try again.")).toBeVisible();
-  expect(controller.world.requests).toEqual(["PUT personal"]);
-  controller.world.broken = false;
-  await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-});
-
-it("closes the question in every window of this computer once one of them has the answer", async () => {
-  await using screen = await openWindow();
-  await expect.element(question()).toBeVisible();
-  // Another document of the same origin, as a second window is. The browser itself tells this one what it stored.
-  const other = document.body.appendChild(document.createElement("iframe"));
-  const asked = JSON.stringify({ [JSON.stringify([CONTROLLER, "ana", ID])]: ["name", "defaultEmail", "sshPublicKey", "config.read"] });
-  other.contentWindow!.localStorage.setItem(ASKED_SETUPS_STORAGE_KEY, asked);
-  await expect.element(question()).not.toBeInTheDocument();
-  await expect.element(screen.getByText("Set up Git Identity")).toBeVisible();
-  // It asks again for more, as in one window.
-  controller.world.required[ID] = { settings: ["name", "defaultEmail", "sshPublicKey", "signCommits"], first: false };
-  announce("configuration");
-  await expect.element(question()).toBeVisible();
-  other.remove();
+  await done();
 });
 
 it("repairs settings that conflict with the team's, also of another plugin, in the same revision", async () => {
-  await using screen = await openWindow((world) => {
+  await using _screen = await openWindow((world) => {
     world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { sshPublicKey: "old key" } }, "branch-names": { enabled: true, settings: { prefix: "a much too long prefix" } } } }];
     world.refuses = (layers) => (String(layers.at(-1)?.plugins["branch-names"]?.settings?.prefix ?? "").length > 10 ? [{ code: "invalid_setting_value", layerName: "Personal", pluginId: "branch-names", setting: "prefix", message: `Setting "prefix" on "branch-names" from layer "Personal" must be at most 10 characters.` }] : []);
-  }, FORM);
-  await expect.element(screen.getByText("Settings to repair")).toBeVisible();
-  await expect.element(screen.getByRole("heading", { name: "Branch Names" })).toBeVisible();
-  await expect.element(screen.getByText("This must be at most 10 characters.")).toBeVisible();
+  });
+  await expect.element(page.getByText("Settings to repair")).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Branch Names" })).toBeVisible();
+  await expect.element(page.getByText("This must be at most 10 characters.")).toBeVisible();
   // The form says what to repair, so the notice above it is not needed.
-  expect(screen.getByText("Some of your settings are not in use").elements()).toHaveLength(0);
-  await screen.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
+  expect(page.getByText("Some of your settings are not in use").elements()).toHaveLength(0);
+  await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
   await finish().click();
-  await expect.element(screen.getByRole("textbox", { name: "Prefix" })).toHaveFocus();
-  await screen.getByRole("textbox", { name: "Prefix" }).fill("ana/");
+  await expect.element(page.getByRole("textbox", { name: "Prefix" })).toHaveFocus();
+  await page.getByRole("textbox", { name: "Prefix" }).fill("ana/");
   await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("textbox", { name: "Prefix" })).toHaveValue("ana/");
+  await expect.element(page.getByRole("textbox", { name: "Prefix" })).toHaveValue("ana/");
   await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
+  await done();
   expect(controller.settingsOf("branch-names")).toEqual({ prefix: "ana/" });
   expect(controller.settingsOf(ID)).toMatchObject({ sshPublicKey: KEY, name: "Ana Lee" });
   expect(controller.world.revision).toBe(2);
 });
 
-it("does not leave out a row that is half filled, and takes an untouched switch as off", async () => {
-  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name", "signCommits"], first: false } }), FORM);
-  await screen.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
-  await screen.getByRole("textbox", { name: "Owner or host" }).fill("northwind");
+it("does not leave out a row that is half filled", async () => {
+  await using _screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"] } }));
+  await page.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
+  await page.getByRole("textbox", { name: "Owner or host" }).fill("northwind");
   await finish().click();
-  const email = screen.getByRole("textbox", { name: "Email", exact: true });
+  const email = page.getByRole("textbox", { name: "Email", exact: true });
   await expect.element(email).toHaveFocus();
   expect(controller.world.requests).toEqual([]);
   await email.fill("ana@northwind.example");
   await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-  expect(controller.settingsOf(ID)).toEqual({ name: "Ana Lee", defaultEmail: "ana@example.com", signCommits: false, emailOverrides: { northwind: "ana@northwind.example" } });
+  await done();
+  expect(controller.settingsOf(ID)).toEqual({ name: "Ana Lee", defaultEmail: "ana@example.com", emailOverrides: { northwind: "ana@northwind.example" } });
 });
 
-it("asks for a permission alone, and leads back to it when the person takes it back", async () => {
-  await using screen = await openWindow((world) => (world.required = { [ID]: { settings: [], first: false } }));
-  await expect.element(question()).toHaveAccessibleDescription("What Git Identity does. It waits until you allow what it wants to do.");
-  await question().getByRole("button", { name: "Set it up" }).click();
-  await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
-  await screen.getByRole("button", { name: "Stop allowing" }).click();
-  announce("availability");
-  await expect.element(finish()).toBeVisible();
-  expect(screen.getByText("Git Identity is set up").elements()).toHaveLength(0);
-  // The person did this themselves, so the line says it and no question comes.
-  await screen.go("/");
-  await expect.element(screen.getByText("Set up Git Identity")).toBeVisible();
-  await expect.element(question()).not.toBeInTheDocument();
-});
-
-it("keeps what the person typed while the Controller does not answer", async () => {
-  await using screen = await openWindow(undefined, FORM);
-  await screen.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
-  controller.world.down = true;
-  await finish().click();
-  await expect.element(screen.getByText("Kiroshi does not answer")).toBeVisible();
-  await expect.element(finish()).toBeDisabled();
-  controller.world.down = false;
-  await screen.getByRole("button", { name: "Try again" }).click();
-  await expect.element(finish()).toBeEnabled();
-  await expect.element(screen.getByRole("textbox", { name: "SSH public key" })).toHaveValue(KEY);
-  await finish().click();
-  await expect.element(screen.getByText("Git Identity is set up")).toBeVisible();
+it("distinguishes a busy Controller from a plugin timeout and retries without saving suggestions", async () => {
+  await using _screen = await openWindow((world) => {
+    world.setup[ID] = { ready: false, unavailable: true };
+    world.instead.setup = () => Response.json({ error: { code: "unavailable", target: { kind: "controller" }, message: "The Controller is busy. Try again shortly." } }, { status: 503 });
+  });
+  const retry = page.getByRole("button", { name: "Try again" });
+  await retry.click();
+  await expect.element(page.getByText("The Controller is busy. Try again shortly.")).toBeVisible();
+  delete controller.world.instead.setup;
+  controller.world.retry = { ready: true };
+  await retry.click();
+  await done();
+  expect(controller.world.requests).toEqual(["POST setup"]);
+  expect(controller.world.layers).toEqual([]);
 });

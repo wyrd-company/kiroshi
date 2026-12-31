@@ -61,19 +61,20 @@ function CodeForm({ error }: { error: string | null }) {
     run(() => getKiroshiActivation().enterSignInCode(code).then(greet));
   };
   return (
-    <form className="space-y-1.5 pt-3 pb-2" onSubmit={submit}>
+    <form className="grid max-w-full justify-items-start gap-1.5 text-left" onSubmit={submit}>
       <label htmlFor={id} className="text-sm font-medium">
         Code from the browser
       </label>
       <p id={`${id}-hint`} className="text-xs text-muted-foreground">
         The page shows it after you sign in there.
       </p>
-      <div className="flex gap-2">
+      <div className="flex max-w-full flex-wrap gap-2">
         <Input
           id={id}
           className="w-40"
           font="mono"
           size="sm"
+          autoFocus
           autoComplete="off"
           spellCheck={false}
           placeholder="XXXX-XXXX"
@@ -108,12 +109,22 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
       {message}
     </span>
   ) : null;
+  if (first && !pending) {
+    return (
+      <>
+        {error}
+        <Button size="lg" className="w-full max-w-[220px]" aria-disabled={busy || undefined} data-kiroshi-signin-button="" onClick={() => run(() => activation.beginSignIn())}>
+          {busy ? "Opening your browser…" : "Sign in"}
+        </Button>
+      </>
+    );
+  }
   if (!pending) {
     return (
-      <SettingsSection title={first ? "Sign in" : "Plugins"} hideTitle={first} data-kiroshi-account-panel="signed-out">
+      <SettingsSection title="Plugins" data-kiroshi-account-panel="signed-out">
         <SettingsRow
-          title={first ? "Sign in to Kiroshi" : "Sign in to use plugins"}
-          description={first ? "Your browser opens the sign-in page and brings you back here." : "Your plugins and your settings for them load after you sign in. Everything else in T3 Code works without it."}
+          title="Sign in to use plugins"
+          description="Your plugins and your settings for them load after you sign in."
           status={error}
           control={
             <Button size="sm" className={BUSY} aria-disabled={busy || undefined} data-kiroshi-signin-button="" onClick={() => run(() => activation.beginSignIn())}>
@@ -125,35 +136,29 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
     );
   }
   const typing = typingFor === pending.attemptId;
+  const options = (
+    <>
+      <a href={pending.authorizationUrl} target="_blank" rel="noopener noreferrer" className="underline">Open the page again</a>
+      {typing ? null : (
+        <button type="button" className="underline" data-kiroshi-signin-enter-code="" onClick={() => setTypingFor(pending.attemptId)}>
+          T3 Code did not notice? Enter a code
+        </button>
+      )}
+    </>
+  );
+  const cancel = <Button size="sm" variant="outline" onClick={() => activation.cancelSignIn()}>Cancel</Button>;
+  const code = typing ? <CodeForm key={pending.attemptId} error={message} /> : error;
+  const title = <span role="status" className="inline-flex items-center gap-2"><Spinner size="md" /> Finish in your browser</span>;
+  if (first) return <>{title}{options}{code}{cancel}</>;
   return (
-    <SettingsSection title={first ? "Sign in" : "Plugins"} hideTitle={first} data-kiroshi-account-panel="signing-in">
+    <SettingsSection title="Plugins" data-kiroshi-account-panel="signing-in">
       <SettingsRow
-        title={
-          <span className="inline-flex items-center gap-2">
-            <Spinner size="md" /> Finish signing in in your browser
-          </span>
-        }
+        title={title}
         description="This window continues by itself when you are done."
-        status={
-          <span className="flex flex-col items-start gap-1.5">
-            {typing ? null : error}
-            <a href={pending.authorizationUrl} target="_blank" rel="noopener noreferrer" className="underline">
-              Open the page again
-            </a>
-            {typing ? null : (
-              <button type="button" className="underline" data-kiroshi-signin-enter-code="" onClick={() => setTypingFor(pending.attemptId)}>
-                T3 Code did not notice? Enter a code
-              </button>
-            )}
-          </span>
-        }
-        control={
-          <Button size="sm" variant="outline" onClick={() => activation.cancelSignIn()}>
-            Cancel
-          </Button>
-        }
+        status={<span className="flex flex-col items-start gap-1.5">{options}</span>}
+        control={cancel}
       >
-        {typing ? <CodeForm key={pending.attemptId} error={message} /> : null}
+        {code}
       </SettingsRow>
     </SettingsSection>
   );

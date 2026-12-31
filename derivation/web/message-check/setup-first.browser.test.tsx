@@ -28,13 +28,11 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 });
 
 const ALLOWANCE = "example.allowance";
-const WORDS = "See which thread and model a message goes to and hold it back before sending, without seeing its text";
-
 const draft = () => useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("shipping")))?.prompt;
 const editor = () => page.getByTestId("composer-editor");
 const sendAndWait = () => page.getByRole("button", { name: "Send and wait" });
 const heading = (name: string) => page.getByRole("heading", { name, level: 1 });
-const finish = () => page.getByRole("button", { name: "Allow and finish" });
+const finish = () => page.getByRole("button", { name: "Continue" });
 const screen = () => document.querySelector<HTMLDialogElement>("dialog[data-kiroshi-first][open]");
 const texts = () => dispatchedCommands().flatMap((command) => (command.type === "message.dispatch" ? [command.text] : []));
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,16 +49,16 @@ async function write(text: string) {
 
 /**
  * Opens the app for a person who is signed in to Kiroshi, with the example plugin, whose allowance for Codex
- * is used. `allowed` says whether the person has allowed it to check their messages.
+ * is used.
  */
-async function open({ allowed }: { allowed: boolean }) {
+async function open() {
   const example = createExample();
   example.change(({ agents }) => void (agents.codex!.left = 0));
   const app = await openTeamApp({ server: { acceptCommands: true, providers: [CODEX_PROVIDER, CLAUDE_PROVIDER] } });
   await startOver((world) => {
     world.required = {};
     const entry = plugin(ALLOWANCE, "Allowance", {}, ["message.check"]);
-    world.plugins.push({ ...entry, userGrants: allowed ? ["message.check"] : [] });
+    world.plugins.push({ ...entry, userGrants: ["message.check"] });
     serveFrontends(world, { [ALLOWANCE]: example.definition });
   });
   return { example, [Symbol.asyncDispose]: () => app[Symbol.asyncDispose]() };
@@ -68,7 +66,7 @@ async function open({ allowed }: { allowed: boolean }) {
 
 /** A service owner puts the setup of a plugin before everything else. */
 function putFirst(pluginId: string, settings: string[] = []) {
-  controller.world.required = { [pluginId]: { settings, first: true } };
+  controller.world.required = { [pluginId]: { settings } };
   announce("configuration");
 }
 
@@ -78,35 +76,8 @@ afterEach(async () => {
   localStorage.removeItem("kiroshi:controller:v1:http://127.0.0.1:3780");
 });
 
-it("asks a plugin about a message only once its setup before everything else has allowed it", async () => {
-  await using app = await open({ allowed: false });
-  await expect.element(editor()).toBeVisible();
-  await write("Fix the settings page");
-
-  putFirst(ALLOWANCE);
-  await expect.element(heading("Set up Allowance")).toHaveFocus();
-  await expect.element(page.getByText(WORDS)).toBeVisible();
-  expect(isCovered(editor().element())).toBe(true);
-  // Enter would send the message beneath.
-  (document.activeElement as HTMLElement).blur();
-  await userEvent.keyboard("{Enter}");
-  await settle();
-  expect([texts(), draft(), app.example.checked]).toEqual([[], "Fix the settings page", []]);
-
-  await finish().click();
-  await vi.waitFor(() => expect(screen()).toBeNull());
-  await userEvent.click(editor());
-  await userEvent.keyboard("{Enter}");
-  await expect.element(sendAndWait()).toBeVisible();
-  expect([texts(), draft(), app.example.checked.length]).toEqual([[], "Fix the settings page", 1]);
-  await sendAndWait().click();
-  await vi.waitFor(() => expect(texts()).toEqual(["Fix the settings page"]));
-  await settle();
-  expect([texts().length, app.example.checked.length]).toEqual([1, 1]);
-});
-
 it("covers what a check is offering, keeps the message, and gives both back as they were", async () => {
-  await using app = await open({ allowed: true });
+  await using app = await open();
   await expect.element(editor()).toBeVisible();
   await write("Fix the settings page");
   await userEvent.keyboard("{Enter}");
@@ -140,7 +111,7 @@ it.each([
   ["asks", "ask"],
   ["lets the message go", "send"],
 ] as const)("leaves the focus on the screen when a check that runs beneath it %s", async (_, action) => {
-  await using app = await open({ allowed: true });
+  await using app = await open();
   const answer = Promise.withResolvers<MessageVerdict>();
   app.example.answer = () => answer.promise;
   await expect.element(editor()).toBeVisible();

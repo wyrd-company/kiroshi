@@ -24,11 +24,11 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 
 const RELEASES = "example.releases";
 /** The app for a service owner who is signed in, with a plugin that has a page and fields and a newer version. */
-async function open(required: Record<string, { settings: string[]; first: boolean }>) {
+async function open() {
   const app = await openTeamApp();
   await startOver((world) => {
     world.user.owner = true;
-    world.required = required;
+    world.required = {};
     world.plugins.push({ ...plugin(RELEASES, "Releases", {}), update: { version: "2.0.0" } } as never);
     serveFrontends(world, { [RELEASES]: teamExample().definition });
   });
@@ -43,7 +43,7 @@ afterEach(async () => {
 });
 
 it("keeps updates out of the footer", async () => {
-  await using app = await open({});
+  await using app = await open();
   await expect.element(icon("Releases")).toBeVisible();
   expect(document.querySelector("[data-kiroshi-sidebar-line]")).toBeNull();
   await expectFooter("Releases");

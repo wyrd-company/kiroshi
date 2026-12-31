@@ -96,7 +96,7 @@ export function RepairBanner({ settings: { configuration } }: { settings: Plugin
 }
 
 /** One setting of a plugin: its value, whose choice it is and the control to change it. In a `form`, every change waits until the form is saved. */
-export function PluginSetting({ pluginId, settingKey: key, schema, settings, user, suggestion, disabled, form, repair = false }: {
+export function PluginSetting({ pluginId, settingKey: key, schema, settings, user, suggestion, disabled, form, repair = false, repairProblem }: {
   pluginId: string;
   settingKey: string;
   schema: SettingSchema;
@@ -106,9 +106,10 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
   suggestion: string | undefined;
   disabled: boolean;
   /** `problem` is what the form itself has to say about the setting. */
-  form?: { readonly optional: boolean; readonly problem: string | undefined };
+  form?: { readonly problem: string | undefined };
   /** Whether it stands among the settings to repair in the setup form. */
   repair?: boolean;
+  repairProblem?: string | undefined;
 }) {
   const controls = pluginSettings();
   const configuration = settings.configuration!;
@@ -128,6 +129,7 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
   // Undoing gives up what was typed. It does not take away a detail that the team requires, nor the suggestion for an empty one.
   const required = requiredSettingKeys(configuration, pluginId).includes(key);
   const undoesDraft = !unsaved.resetPlugin && (required || (!personal && suggestedSettingValue(schema, user) !== undefined));
+  const problem = form?.problem ?? repairProblem;
   const conflicts = shownConflicts(settings, pluginId).filter((conflict) => conflict.setting === key);
   return (
     <SettingFieldRow
@@ -141,7 +143,7 @@ export function PluginSetting({ pluginId, settingKey: key, schema, settings, use
       severalLayers={layers.length > 1}
       inUse={same(active, saved.settings[key]) ? null : { value: active }}
       unsaved={changed || unsaved.resetPlugin}
-      conflicts={form?.problem ? [{ code: "required", layerName: "", pluginId, setting: key, message: form.problem }] : repair ? conflicts.map(withoutSubject) : conflicts}
+      conflicts={problem ? [{ code: "required", layerName: "", pluginId, setting: key, message: problem }] : repair ? conflicts.map(withoutSubject) : conflicts}
       form={form}
       disabled={disabled}
       onChange={(value, stage) => void controls.edit(pluginId, { settings: { [key]: value } }, { stage: form !== undefined || suggested || stage === true })}

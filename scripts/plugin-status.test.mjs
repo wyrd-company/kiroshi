@@ -61,7 +61,11 @@ describe("the state of a plugin", () => {
     const required = installed("notes", { use: "required", setup });
     assert.deepEqual(said(statusOf(required)), ["Set up needed", "Choose a name."]);
     assert.equal(statusOf(required, { status: "reconnecting" }).label, "Paused");
-    for (const use of ["off", "on"]) assert.equal(statusOf(installed("notes", { use, setup })).label, "On");
+    for (const use of ["off", "on"]) {
+      const [row] = rows([installed("notes", { use, setup })]);
+      assert.equal(row.status.label, "On");
+      assert.equal(row.plugin.setup, undefined, "the switch stays available");
+    }
     assert.equal(statusOf(installed("notes", { use: "required", setup: { ready: true, unavailable: true } })).label, "On");
   });
 

@@ -1,30 +1,13 @@
-// Setting up a plugin that the person's team requires: the question when it is not set up yet and the
-// form that saves the person's details and approves what the plugin requires. The plugin settings design (docs/technical-designs/plugin-settings.yml) gives the rules.
-import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+// The Controller checks the person's settings, including drafts that fail a local pattern.
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
-import { DialogWindow } from "../../components/DialogWindow";
-import { SettingsSection } from "../../components/settings/settingsLayout";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../../components/ui/alert-dialog";
 import { Button } from "../../components/ui/button";
-import { isEmptyValue } from "../setting-text.ts";
-import { KIROSHI_PLUGINS_PATH, type KiroshiUser, type LiveActivationState } from "./activation.ts";
-import { useKiroshiActivationState } from "./activation-react.ts";
-import { ASKED_SETUPS_STORAGE_KEY, askedKey, isUnasked, readAskedSetups, rememberAsked } from "./asked-setups.ts";
-import { listed, pluginRows, pluginTitle } from "./plugin-status.ts";
-import { accountSuggestions, lockedSettingKeys, missingAccess, needsSetup, requiredSettingKeys, shownConflicts, shownValues, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { getKiroshiActivation, type LiveActivationState } from "./activation.ts";
+import { pluginTitle } from "./plugin-status.ts";
+import { accountSuggestions, lockedSettingKeys, shownConflicts, type InstalledPlugin, type PluginSettingsState, type SetupStatus } from "./plugin-settings.ts";
 import { ConflictList } from "./settings-fields.tsx";
-import { BUSY, Permissions, PluginMark, pluginRoute, pluginSettings, PluginSetting, Problem, useBusy, usePluginSettings } from "./settings-parts.tsx";
+import { BUSY, pluginSettings, PluginSetting, Problem, useBusy } from "./settings-parts.tsx";
 
 /**
  * The settings to repair before anything can be saved, for each plugin, apart from those that the form
@@ -45,34 +28,13 @@ function repairsOf(settings: PluginSettingsState, pluginId: string, asked: reado
   });
 }
 
-/** What the form of a plugin asks for, and what it would save now. */
-function formOf(settings: PluginSettingsState, pluginId: string, user: KiroshiUser | null) {
-  const configuration = settings.configuration!;
-  const declared = Object.hasOwn(configuration.schemas, pluginId) ? configuration.schemas[pluginId]!.settings : {};
-  const own = Object.keys(declared).filter((key) => declared[key]!.own);
-  const required = requiredSettingKeys(configuration, pluginId);
-  const fields = [...own.filter((key) => required.includes(key)), ...own.filter((key) => !required.includes(key))];
-  const { settings: values } = shownValues(settings, pluginId);
-  const suggestions = accountSuggestions(settings, pluginId, fields, user);
-  // A switch that nobody touched shows as off, and off is an answer.
-  const switches = Object.fromEntries(fields.filter((key) => required.includes(key) && declared[key]!.type === "boolean" && values[key] === undefined).map((key) => [key, false]));
-  const shown: Readonly<Record<string, unknown>> = { ...suggestions, ...switches };
-  const unanswered = fields.filter((key) => required.includes(key) && !Object.hasOwn(shown, key) && isEmptyValue(values[key]));
-  return { declared, required, fields, suggestions, shown, unanswered };
+/** Do not mark a saved value's complaint against a suggestion or a correction the person has yet to send. */
+function problemsFor(status: SetupStatus | undefined, changed: readonly string[]) {
+  const problem = status?.problem;
+  if (typeof problem === "string") return { message: problem, fields: {} as Record<string, string> };
+  return { fields: Object.fromEntries(Object.entries(problem ?? {}).filter(([key]) => !changed.includes(key))) };
 }
 
-const OBSTACLES = {
-  overtaken: "Not saved, because your settings changed in another window. The latest ones are here now. Try again.",
-  unchecked: "Kiroshi could not check whether anything is still missing. Try again.",
-  more: "This is not finished yet. Your team asks for something more now, or does not accept a detail any more. Look at the form again.",
-} as const;
-
-/**
- * The form that sets up a required plugin: the settings the team asks for, the person's other own ones,
- * what has to be repaired before a save, and what the plugin will be able to do. It saves in one revision,
- * and approves only when the Controller then says that no setting is missing, and the session is still the one
- * in which the person decided it. `onFinished` is called once the Controller says that the setup is finished. `children` stand beside the form's button.
- */
 export function SetupForm({ plugin, activation, settings, onFinished, children }: {
   plugin: InstalledPlugin;
   activation: LiveActivationState;
@@ -85,195 +47,116 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
   const configuration = settings.configuration!;
   const controls = pluginSettings();
   const disabled = activation.status === "reconnecting";
-  const title = pluginTitle(configuration, pluginId);
   const box = useRef<HTMLDivElement>(null);
   const [busy, run] = useBusy();
-  /** The settings that were missing when the person last tried to finish. */
-  const [skipped, setSkipped] = useState<readonly string[]>([]);
-  const [refusals, setRefusals] = useState(0);
-  /** What kept the last try from finishing, when no setting says it. */
-  const [obstacle, setObstacle] = useState<keyof typeof OBSTACLES | null>(null);
-  const { declared, required, fields, suggestions, unanswered } = formOf(settings, pluginId, user);
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState<string>();
+  const declared = configuration.schemas[pluginId]?.settings ?? {};
+  const locked = lockedSettingKeys(configuration, pluginId);
+  const fields = Object.keys(declared).filter((key) => !locked.includes(key));
+  const suggestions = accountSuggestions(settings, pluginId, fields, user);
   const repairs = repairsOf(settings, pluginId, fields);
-  const access = missingAccess(plugin);
+  const draft = settings.drafts[pluginId];
+  const answer = draft?.setup ?? plugin.setup;
+  const unavailable = answer?.unavailable;
+  const changed = [...Object.keys(suggestions), ...Object.keys(draft?.edit.settings ?? {}), ...(draft?.edit.resets ?? [])];
+  const problems = problemsFor(answer, draft?.setup ? [] : changed);
+  const other = Object.entries(problems.fields).filter(([key]) => !fields.includes(key)).map(([key, message]) => `${declared[key]?.title ?? key}: ${message}`);
+  const refused = [pluginId, ...repairs.map((repair) => repair.pluginId)].flatMap((id) => settings.drafts[id] ?? []);
+  const failure = refused.some(({ setup }) => setup) ? undefined : refused.find(({ message }) => message)?.message;
+  const repairProblems = new Map(repairs.map((repair) => [repair.pluginId, problemsFor(settings.drafts[repair.pluginId]?.setup, [])]));
+  const repairMessage = repairs.map(({ pluginId: id }) => settings.drafts[id]?.setup?.unavailable ? "The plugin did not answer. Try again." : repairProblems.get(id)?.message).find(Boolean);
+  const message = error ?? failure ?? repairMessage ?? (unavailable ? "The plugin did not answer. Try again." : problems.message ?? (other.join(" ") || undefined));
 
-  // A refusal marks what is wrong. The person goes on at the first of it.
-  useEffect(() => {
-    if (refusals === 0) return;
+  useLayoutEffect(() => {
+    if (!attempt) return;
     const row = box.current?.querySelector("[data-kiroshi-conflicts]")?.closest<HTMLElement>("[data-kiroshi-setting]");
-    (row?.querySelector<HTMLElement>("[aria-invalid=true]") ?? row)?.focus();
-  }, [refusals]);
+    (row?.querySelector<HTMLElement>("[aria-invalid=true]") ?? row ?? box.current?.querySelector<HTMLElement>("[data-kiroshi-problem]"))?.focus();
+  }, [attempt]);
 
   const finish = async () => {
-    // A half-filled row of two inputs says so itself, and would be left out of the save.
+    // An incomplete pair of inputs cannot be represented in the draft.
     const incomplete = box.current?.querySelector<HTMLElement>("[aria-invalid=true][aria-describedby$='-error']");
     if (incomplete) return incomplete.focus();
     const same = controls.session();
-    const now = formOf(controls.getState(), pluginId, user);
-    const refuse = (missing: readonly string[], why: typeof obstacle = null) => {
-      setSkipped(missing);
-      setObstacle(why);
-      setRefusals((count) => count + 1);
-    };
-    if (now.unanswered.length > 0) return refuse(now.unanswered);
-    setObstacle(null);
-    const saved = await controls.save(pluginId, now.shown);
-    if (!same()) return;
-    if (!saved) return refuse([], controls.getState().drafts[pluginId] === undefined ? "overtaken" : null);
-    // Only the Controller knows what the owner asks for now, and which saved values that refuses.
-    const progress = async () => {
-      const loaded = await controls.reload();
-      if (!same()) return undefined;
-      if (!loaded) {
-        refuse([], "unchecked");
-        return undefined;
+    setError(undefined);
+    const now = controls.getState();
+    const additions = accountSuggestions(now, pluginId, fields, user);
+    if (now.drafts[pluginId] || (!unavailable && Object.keys(additions).length) || repairs.some(({ pluginId: id }) => now.drafts[id])) {
+      if (!(await controls.save(pluginId, additions))) {
+        if (!same()) return;
+        if (!controls.getState().drafts[pluginId]) setError("Your settings changed in another window. Check the latest values and try again.");
+        setAttempt((n) => n + 1);
+        return;
       }
-      return controls.getState().plugins.find((entry) => entry.pluginId === pluginId)?.setup;
-    };
-    let setup = await progress();
-    if (setup && setup.missing.settings.length === 0 && access.length > 0) {
-      if (!(await controls.setGrants(pluginId, access, true))) return;
-      setup = await progress();
+    } else {
+      // Saving unchanged settings does not ask the plugin again.
+      const result = await getKiroshiActivation().request(`plugins/${pluginId}/setup`, { method: "POST", body: {}, apiVersion: "1.6" }).catch(() => null);
+      if (!same()) return;
+      if (result?.status !== 200) {
+        const reason = (result?.body as { error?: { message?: string } } | undefined)?.error?.message;
+        setError(reason || "Kiroshi could not check this plugin. Try again.");
+        setAttempt((n) => n + 1);
+        return;
+      }
     }
-    if (setup?.finished) onFinished?.();
-    else if (setup) refuse(setup.missing.settings, "more");
+    if (!same()) return;
+    // A plugin can change or stop being required during the request. Only the latest catalogue can release the window.
+    const loaded = await controls.reload();
+    if (!same() || !loaded) return;
+    if (controls.getState().plugins.find((entry) => entry.pluginId === pluginId)?.setup?.ready) onFinished?.();
+    else setAttempt((n) => n + 1);
   };
 
-  const drafts = [pluginId, ...repairs.map((repair) => repair.pluginId)].flatMap((id) => settings.drafts[id] ?? []);
-  const refused = drafts.find(({ message }) => message !== null)?.message;
-  const problem =
-    (refused && drafts.some(({ conflicts }) => conflicts.length > 0) ? "Not saved. Correct what is marked, then try again." : refused) ??
-    (obstacle ? OBSTACLES[obstacle] : settings.grantErrors[pluginId]);
   return (
-    <div ref={box}>
-      <SettingsSection title={fields.length > 0 ? "Your details" : "Allow it"} description={fields.length > 0 ? "Kiroshi keeps these for you, so they are there on every computer you sign in from." : undefined} data-kiroshi-setup={pluginId}>
-        {fields.map((key) => (
-          <PluginSetting
-            key={key}
-            pluginId={pluginId}
-            settingKey={key}
-            schema={declared[key]!}
-            settings={settings}
-            user={user}
-            suggestion={suggestions[key]}
-            disabled={disabled}
-            form={{ optional: !required.includes(key), problem: skipped.includes(key) && unanswered.includes(key) ? "Your team needs this." : undefined }}
-          />
-        ))}
-        {repairs.length > 0 ? (
-          <div className="space-y-1 px-3 pt-4 pb-3 sm:px-4" data-kiroshi-setup-repairs="">
-            <h3 className="text-sm font-medium">Settings to repair</h3>
-            <p className="max-w-prose text-pretty text-xs text-muted-foreground">These do not suit your team's settings or an updated plugin, and nothing can be saved until they do. Change each one or undo your change. They are saved together with the rest.</p>
-          </div>
-        ) : null}
-        {repairs.flatMap((repair) => [
-          repair.pluginId === pluginId ? null : (
-            <h4 key={repair.pluginId} dir="auto" className="px-3 pt-3 text-[13px] font-medium text-muted-foreground sm:px-4">{pluginTitle(configuration, repair.pluginId)}</h4>
-          ),
-          ...repair.settings.map(([key, schema]) => (
-            <PluginSetting key={`${repair.pluginId}/${key}`} pluginId={repair.pluginId} settingKey={key} schema={schema} settings={settings} user={user} suggestion={undefined} disabled={disabled} repair />
-          )),
-          repair.others.length > 0 ? <div key={`${repair.pluginId}/`} className="px-3 py-3 sm:px-4"><ConflictList conflicts={repair.others} /></div> : null,
-        ])}
-        <div className="space-y-3 px-3 py-4 sm:px-4">
-          {access.length > 0 ? (
-            <>
-              <h3 dir="auto" className="text-sm font-medium">{`${title} will ${access.length < plugin.access.required.length ? "also " : ""}be able to`}</h3>
-              <Permissions plugin={plugin} access={access} allowed={() => true} />
-            </>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              className={BUSY}
-              disabled={disabled}
-              aria-disabled={busy || undefined}
-              // A field takes what was typed when it loses the focus, and what it then says moves this button. So the
-              // focus stays until the press is over.
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={(event) => {
-                const button = event.currentTarget;
-                flushSync(() => button.focus());
-                run(finish);
-              }}
-            >
-              {access.length > 0 ? "Allow and finish" : "Finish"}
-            </Button>
-            {children}
-          </div>
-          <Problem>{problem}</Problem>
+    <div ref={box} data-kiroshi-setup={pluginId} className="grid min-w-0 gap-[17px]">
+      {message ? <div tabIndex={-1} data-kiroshi-problem=""><Problem>{message}</Problem></div> : null}
+      {fields.map((key) => (
+        <PluginSetting
+          key={key}
+          pluginId={pluginId}
+          settingKey={key}
+          schema={declared[key]!}
+          settings={settings}
+          user={user}
+          suggestion={suggestions[key]}
+          disabled={disabled || busy}
+          form={{ problem: problems.fields[key] }}
+        />
+      ))}
+      {repairs.length > 0 ? (
+        <div className="space-y-1 px-3 pt-4 pb-3 sm:px-4" data-kiroshi-setup-repairs="">
+          <h3 className="text-sm font-medium">Settings to repair</h3>
+          <p className="max-w-prose text-pretty text-xs text-muted-foreground">These do not suit your team's settings or an updated plugin, and nothing can be saved until they do. Change each one or undo your change. They are saved together with the rest.</p>
         </div>
-      </SettingsSection>
+      ) : null}
+      {repairs.flatMap((repair) => [
+        repair.pluginId === pluginId ? null : (
+          <h4 key={repair.pluginId} dir="auto" className="px-3 pt-3 text-[13px] font-medium text-muted-foreground sm:px-4">{pluginTitle(configuration, repair.pluginId)}</h4>
+        ),
+        ...repair.settings.map(([key, schema]) => (
+          <PluginSetting key={`${repair.pluginId}/${key}`} pluginId={repair.pluginId} settingKey={key} schema={schema} settings={settings} user={user} suggestion={undefined} disabled={disabled || busy} repair repairProblem={repairProblems.get(repair.pluginId)?.fields[key]} />
+        )),
+        repair.others.length > 0 ? <div key={`${repair.pluginId}/`} className="px-3 py-3 sm:px-4"><ConflictList conflicts={repair.others} /></div> : null,
+      ])}
+      <div className="sticky bottom-0 mt-1 flex flex-wrap items-center gap-1.5 bg-background">
+        <Button
+          size="lg"
+          className={BUSY}
+          disabled={disabled}
+          aria-disabled={busy || undefined}
+          // Commit the active control on blur before reading the draft, without moving this button under the pointer.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            const button = event.currentTarget;
+            flushSync(() => button.focus());
+            run(finish);
+          }}
+        >
+          {busy ? "Checking…" : unavailable || error || fields.length === 0 ? "Try again" : "Continue"}
+        </Button>
+        {children}
+      </div>
     </div>
-  );
-}
-
-/** The plugins that the person still has to set up, by title. While the Controller does not answer, nothing can be. */
-export const waitingSetups = (settings: PluginSettingsState, activation: LiveActivationState) => (activation.status === "signed-in" ? pluginRows(settings, activation).filter(({ plugin }) => needsSetup(plugin)) : []);
-
-/** What a plugin waits for from the person, in one or two sentences. */
-function needsOf({ configuration }: PluginSettingsState, { pluginId, setup }: InstalledPlugin): string {
-  const { settings, access } = setup!.missing;
-  if (settings.length === 0) return "It waits until you allow what it wants to do.";
-  const declared = configuration!.schemas[pluginId]?.settings ?? {};
-  const details = listed(settings.map((key) => declared[key]?.title ?? key));
-  return `It needs ${access.length > 0 ? "your permission and " : ""}these details from you: ${details}. This takes about a minute.`;
-}
-
-/** Asks the person to set up a plugin that their team requires, once on this computer and again when the owner requires more. */
-export function KiroshiSetupDialog() {
-  const activation = useKiroshiActivationState();
-  const settings = usePluginSettings();
-  const navigate = useNavigate();
-  // The list and the pages of the plugins say the same.
-  const inPlugins = useLocation({ select: ({ pathname }) => pathname.startsWith(KIROSHI_PLUGINS_PATH) });
-  const [asked, setAsked] = useState(readAskedSetups);
-  // Another window on this computer can ask the same. What it was answered closes the question here too.
-  useEffect(() => {
-    const read = ({ key }: StorageEvent) => {
-      if (key === ASKED_SETUPS_STORAGE_KEY) setAsked(readAskedSetups());
-    };
-    window.addEventListener("storage", read);
-    return () => window.removeEventListener("storage", read);
-  }, []);
-  const keyOf = (pluginId: string) => askedKey(activation.config?.origin ?? "", activation.user?.userId ?? "", pluginId);
-  const next = inPlugins ? undefined : waitingSetups(settings, activation).find(({ pluginId, plugin }) => !plugin!.setup!.first && isUnasked(asked, keyOf(pluginId), plugin!.setup!));
-  // The question keeps its words while it closes.
-  const [last, setLast] = useState<{ readonly pluginId: string; readonly title: string; readonly text: string } | null>(null);
-  const text = next ? [next.description, needsOf(settings, next.plugin!)].filter(Boolean).join(" ") : "";
-  if (next && (last?.pluginId !== next.pluginId || last.title !== next.title || last.text !== text)) setLast({ pluginId: next.pluginId, title: next.title, text });
-  const answered = () => {
-    if (next) setAsked(rememberAsked(asked, keyOf(next.pluginId), [...requiredSettingKeys(settings.configuration!, next.pluginId), ...next.plugin!.access.required]));
-  };
-  const setUp = () => {
-    answered();
-    // The question can be in the window of a thread, and Settings opens in the main one.
-    void window.desktopBridge?.revealWindow();
-    if (next) void navigate({ to: pluginRoute(next.pluginId) });
-  };
-  return (
-    <DialogWindow key={last?.pluginId} open={next !== undefined} onWindowClosed={answered}>
-      <AlertDialog
-        open={next !== undefined}
-        onOpenChange={(open) => {
-          if (!open) answered();
-        }}
-      >
-        {last ? (
-          <AlertDialogPopup data-kiroshi-setup-dialog={last.pluginId}>
-            <AlertDialogHeader>
-              <div className="pb-1 max-sm:self-center">
-                <PluginMark title={last.title} large />
-              </div>
-              <AlertDialogTitle>Your team uses {last.title}</AlertDialogTitle>
-              <AlertDialogDescription>{last.text}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogClose render={<Button variant="outline" />}>Later</AlertDialogClose>
-              <AlertDialogAction onClick={setUp}>Set it up</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogPopup>
-        ) : null}
-      </AlertDialog>
-    </DialogWindow>
   );
 }

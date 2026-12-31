@@ -21,6 +21,7 @@ interface FieldProps {
   readonly value: unknown;
   readonly disabled: boolean;
   readonly invalid: boolean;
+  readonly describedBy?: string | undefined;
   readonly conflicts?: readonly Conflict[];
   readonly formSuggestion?: string | undefined;
   readonly onClear?: (() => void) | undefined;
@@ -57,11 +58,11 @@ function limits(schema: SettingSchema): string | null {
   return range(schema.minimum, schema.maximum, "") ?? range(schema.minLength === 1 ? undefined : schema.minLength, schema.maxLength, " characters") ?? range(schema.minItems, schema.maxItems, " items");
 }
 
-function SwitchField({ label, value, disabled, invalid, onChange }: FieldProps) {
-  return <Switch aria-label={label} aria-invalid={invalid || undefined} disabled={disabled} checked={value === true} onCheckedChange={(checked) => onChange(checked)} />;
+function SwitchField({ describedBy, label, value, disabled, invalid, onChange }: FieldProps) {
+  return <Switch aria-describedby={describedBy} aria-label={label} aria-invalid={invalid || undefined} disabled={disabled} checked={value === true} onCheckedChange={(checked) => onChange(checked)} />;
 }
 
-function ScalarField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
+function ScalarField({ describedBy, label, schema, value, disabled, invalid, onChange }: FieldProps) {
   // The input returns to the saved value after a mistake, so the message quotes what was typed. It
   // belongs to that value and goes once another one shows.
   const [mistake, setMistake] = useState<{ readonly message: string; readonly value: unknown } | null>(null);
@@ -69,7 +70,8 @@ function ScalarField({ label, schema, value, disabled, invalid, onChange }: Fiel
   return (
     <div className={cn("flex w-full flex-col gap-1", schema.type === "string" ? "@min-[32rem]/settings-row:w-72" : "@min-[32rem]/settings-row:w-40")}>
       <DraftInput
-        size="sm"
+        aria-describedby={describedBy}
+        size={describedBy ? "lg" : "sm"}
         aria-label={label}
         aria-invalid={invalid || error !== null || undefined}
         inputMode={schema.type === "string" ? "text" : "decimal"}
@@ -100,7 +102,7 @@ function SignInSource({ value, suggestion }: { readonly value: unknown; readonly
     : null;
 }
 
-function TextField({ label, schema, value, disabled, invalid, onChange, onClear, formSuggestion }: FieldProps) {
+function TextField({ describedBy, label, schema, value, disabled, invalid, onChange, onClear, formSuggestion }: FieldProps) {
   const saved = value === undefined ? "" : show(value);
   const [draft, setDraft] = useState<string | null>(null);
   const commit = (text: string) => {
@@ -111,7 +113,8 @@ function TextField({ label, schema, value, disabled, invalid, onChange, onClear,
     else onChange(next, refused);
   };
   const common = {
-    size: "sm" as const,
+    size: describedBy ? "lg" as const : "sm" as const,
+    "aria-describedby": describedBy,
     "aria-label": label,
     "aria-invalid": invalid || undefined,
     disabled,
@@ -123,6 +126,7 @@ function TextField({ label, schema, value, disabled, invalid, onChange, onClear,
       <>
         <Textarea
           {...common}
+          className={describedBy ? "font-mono text-[13px] leading-5 sm:text-[13px]" : undefined}
           rows={3}
           value={draft ?? saved}
           onChange={(event) => setDraft(event.target.value)}
@@ -154,12 +158,12 @@ function TextField({ label, schema, value, disabled, invalid, onChange, onClear,
   );
 }
 
-function ChoiceField({ label, schema, value, disabled, invalid, onChange }: FieldProps) {
+function ChoiceField({ describedBy, label, schema, value, disabled, invalid, onChange }: FieldProps) {
   const choices = schema.enum ?? [];
   const selected = choices.findIndex((choice) => same(choice, value));
   return (
     <Select value={selected === -1 ? null : String(selected)} disabled={disabled} onValueChange={(next) => next !== null && onChange(choices[Number(next)])}>
-      <SelectTrigger size="sm" aria-label={label} aria-invalid={invalid || undefined}>
+      <SelectTrigger size="sm" aria-describedby={describedBy} aria-label={label} aria-invalid={invalid || undefined}>
         <SelectValue>{selected === -1 ? (value === undefined ? "Not set" : show(value)) : show(choices[selected])}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -621,10 +625,11 @@ export function SettingFieldRow({
   readonly formSuggestion?: string | undefined;
   readonly conflicts: readonly Conflict[];
   /** Set in a form that saves as a whole: the control stands below its title, and says neither who chose the value nor that it is not saved yet. */
-  readonly form?: { readonly optional: boolean } | undefined;
+  readonly form?: { readonly problem: string | undefined } | undefined;
   /** Absent when the user has nothing of their own to reset. */
   readonly onReset: (() => void) | undefined;
 }) {
+  const descriptionId = useId();
   const label = schema.title ?? settingKey;
   const { Field, below } = fieldFor(schema);
   if (locked) {
@@ -644,23 +649,20 @@ export function SettingFieldRow({
     const member = groupMember(conflict);
     return !member || !Array.isArray(value) || !Object.hasOwn(value, member.index) || !Object.hasOwn(schema.items!.properties!, member.key);
   }) : conflicts;
-  const field = <Field label={label} schema={schema} value={value} disabled={disabled} invalid={generalConflicts.length > 0} conflicts={conflicts} onClear={onClear} onChange={onChange} formSuggestion={formSuggestion} />;
+  const field = <Field describedBy={form ? descriptionId : undefined} label={label} schema={schema} value={value} disabled={disabled} invalid={generalConflicts.length > 0} conflicts={conflicts} onClear={onClear} onChange={onChange} formSuggestion={formSuggestion} />;
   const hint = schema.patternHint;
   const shownHint = hint && conflicts.every(({ message }) => !message.includes(hint)) ? hint : undefined;
   if (form) {
     return (
-      <SettingsRow
-        title={<>{label}{form.optional ? <span className="font-normal text-muted-foreground"> (optional)</span> : null}</>}
-        description={[schema.description, limits(schema), shownHint].filter(Boolean).join(" ") || undefined}
-        data-kiroshi-setting={settingKey}
-      >
-        {/* Too narrow for the two columns of a settings row, so each control has the whole width. */}
-        <div className="@container/settings-row max-w-[30rem] space-y-1.5 pt-1.5 pb-2">
-          {field}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-y-1.5 [&>*]:col-span-full [&>[data-kiroshi-setting-source]]:col-start-2 [&>[data-kiroshi-setting-source]]:row-start-1" data-kiroshi-setting={settingKey} tabIndex={-1}>
+        <div className="col-end-2! pr-1 font-medium">{label}</div>
+        {field}
+        <div id={descriptionId} className="empty:hidden">
+          {schema.description ? <p className="text-muted-foreground">{schema.description}</p> : null}
           {Field !== TextField && <SignInSource value={value} suggestion={formSuggestion} />}
-          <ConflictList conflicts={generalConflicts.map(withoutSubject)} />
+          <ConflictList conflicts={form.problem ? generalConflicts : generalConflicts.map(withoutSubject)} />
         </div>
-      </SettingsRow>
+      </div>
     );
   }
   const from = unsaved ? "Not saved yet" : suggested ? "From your sign-in." : source ? sourceLabel(source, severalLayers) : null;

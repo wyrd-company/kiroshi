@@ -38,11 +38,14 @@ function fakeController() {
   const world = {
     user: { userId: "ana", name: "Ana Lee", email: "ana@example.com", owner: false },
     plugins: team(),
-    required: { [ID]: { settings: ["name", "defaultEmail", "sshPublicKey"], first: false } } as Record<string, { settings: string[]; first: boolean }>,
+    required: { [ID]: { settings: ["name", "defaultEmail", "sshPublicKey"] } } as Record<string, { settings: string[] }>,
     layers: [] as Layers,
     /** What a save has to pass, beside the rules below. */
     refuses: (_layers: Layers): unknown[] => [],
-    refusesGrants: false,
+    setup: {} as Record<string, import("./plugin-settings.ts").SetupStatus>,
+    checkSetup: (_settings: Record<string, unknown>): import("./plugin-settings.ts").SetupStatus | null => null,
+    refusal: null as import("./plugin-settings.ts").SetupStatus | null,
+    retry: null as import("./plugin-settings.ts").SetupStatus | null,
     /** Runs when the request named here was carried out, before the window has its answer. */
     after: {} as Record<string, () => void>,
     down: false,
@@ -70,19 +73,19 @@ function fakeController() {
     ];
   };
   const configuration = () => ({
-    base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } }, latest: { required: world.required } },
+    base: { target: { revision: 1, layer: { id: "base", name: "Team base", plugins: {} } }, latest: { required: Object.fromEntries(Object.keys(world.required).map((id) => [id, { settings: [], first: true }])) } },
     session: { latestBaseRevision: 1, rolledBack: conflictsIn(world.layers).length > 0 },
     personal: { revision: world.revision, layers: world.layers },
     schemas: Object.fromEntries(world.plugins.map(({ pluginId, configuration: declared }) => [pluginId, declared])),
     effective: { baseRevision: 1, personalRevision: world.revision, plugins: Object.fromEntries(world.plugins.map(({ pluginId }) => [pluginId, { enabled: true, settings: settingsOf(pluginId), provenance: { enabled: null, settings: {} } }])) },
     conflicts: conflictsIn(world.layers),
   });
-  const setupOf = ({ pluginId, access, userGrants }: ReturnType<typeof plugin>) => {
+  const setupOf = ({ pluginId }: { pluginId: string }) => {
     const requirement = world.required[pluginId];
-    if (!requirement) return {};
-    const refused = conflictsIn(world.layers).map((conflict) => (conflict as { setting: string }).setting);
-    const missing = { settings: requirement.settings.filter((key) => !Object.hasOwn(settingsOf(pluginId), key) || refused.includes(key)), access: access.required.filter((name) => !userGrants.includes(name)) };
-    return { setup: { first: requirement.first, finished: missing.settings.length + missing.access.length === 0, missing } };
+    const missing = requirement?.settings.filter((key) => !Object.hasOwn(settingsOf(pluginId), key)) ?? [];
+    const problem = Object.fromEntries(missing.map((key) => [key, "Fill this in."]));
+    const setup = world.setup[pluginId] ?? (missing.length ? { ready: false, problem } : { ready: true });
+    return { use: requirement ? "required" : "on", setup };
   };
   const { user } = world;
   /** Keeps the answers from now on back until the returned function is called, as a Controller that hangs. They say what was so when they were asked for. */
@@ -103,7 +106,7 @@ function fakeController() {
   const answerTo = async (input: unknown, init?: RequestInit) => {
     const { pathname } = new URL(String(input), CONTROLLER);
     const method = init?.method ?? "GET";
-    if (method === "PUT" || pathname.endsWith("/grants")) world.requests.push(`${method} ${pathname.split("/").at(-1)}`);
+    if (method === "PUT" || pathname.endsWith("/setup")) world.requests.push(`${method} ${pathname.split("/").at(-1)}`);
     if (world.down) throw new TypeError("Failed to fetch");
     if (pathname === "/kiroshi-config.json") return json({ kind: "kiroshi-service-configuration", version: 1, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws", signInRequired: world.signInRequired });
     if (pathname === "/api/auth/session") return json({ user });
@@ -117,25 +120,27 @@ function fakeController() {
       return json(typedCode === CODE ? { status: "signed_in", session: "a-session", user } : { status: "wrong_value", triesLeft: 4 });
     }
     if (pathname === "/api/frontend/activation") return json({ revision: 1, user, plugins: [], suspended: [] });
+    if (pathname === "/api/plugins") expect(new Headers(init?.headers).get("Kiroshi-Api-Version")).toBe("1.6");
     if (pathname === "/api/plugins" && world.broken) return json({ error: { code: "internal", message: "The plugins could not be read." } }, 500);
-    if (pathname === "/api/plugins") return json({ plugins: world.plugins.map((entry) => ({ ...entry, ...setupOf(entry) })) });
+    if (pathname === "/api/plugins") return json({ plugins: world.plugins.map(({ access, userGrants, ...entry }) => ({ ...entry, ...setupOf(entry) })) });
     if (pathname === "/api/configuration") return json(configuration());
     if (pathname === "/api/configuration/preview") return json({ conflicts: conflictsIn((JSON.parse(String(init?.body)) as { layers: Layers }).layers) });
     if (pathname === "/api/configuration/personal") {
       const { layers, expectedRevision } = JSON.parse(String(init?.body)) as { layers: Layers; expectedRevision: number };
       if (expectedRevision !== world.revision) return json({ error: { message: "Personal settings changed." } }, 409);
+      const refusal = world.refusal ?? world.checkSetup(layers.at(-1)?.plugins[ID]?.settings ?? {});
+      if (refusal) return json({ error: { code: "invalid_configuration", message: "Invalid.", pluginId: ID, setup: refusal } }, 422);
       const conflicts = conflictsIn(layers);
       if (conflicts.length > 0) return json({ error: { message: "The settings are not valid.", conflicts } }, 422);
       world.layers = layers;
       world.revision += 1;
       return json({ configuration: configuration() });
     }
-    if (pathname.endsWith("/grants")) {
-      if (world.refusesGrants) return json({ error: { code: "internal", message: "The permission could not be stored." } }, 500);
-      const entry = world.plugins.find(({ pluginId }) => pathname.includes(`/${pluginId}/`))!;
-      const { access } = JSON.parse(String(init?.body)) as { access: string[] };
-      entry.userGrants = method === "POST" ? [...entry.userGrants, ...access] : entry.userGrants.filter((name) => !access.includes(name));
-      return json({ granted: entry.userGrants });
+    if (pathname.endsWith("/setup") && method === "POST") {
+      expect(new Headers(init?.headers).get("Kiroshi-Api-Version")).toBe("1.6");
+      expect(init?.body).toBe("{}");
+      if (world.retry) world.setup[ID] = world.retry;
+      return json(setupOf(world.plugins[0]!).setup);
     }
     return json({ error: { message: `No ${method} ${pathname}` } }, 404);
   };
@@ -143,23 +148,19 @@ function fakeController() {
 }
 
 let served = 0;
-/**
- * Gives the window the frontend of each of these plugins, as the Controller does: only once the person has
- * allowed all that the plugin requires, and anew when that changes. The window loads it as it would a plugin's.
- */
+/** Serve an installed frontend from a distinct module URL for each test. */
 export function serveFrontends(world: ReturnType<typeof fakeController>["world"], definitions: Readonly<Record<string, unknown>>): void {
   (globalThis as { kiroshiFrontends?: unknown }).kiroshiFrontends = definitions;
   // A browser keeps a module by its address, so each of these gets one of its own.
   const release = `${(served += 1)}`;
   world.instead.activation = () => {
     const plugins = world.plugins.flatMap(({ pluginId, version, access, userGrants }) =>
-      Object.hasOwn(definitions, pluginId) && access.required.every((name) => userGrants.includes(name))
+      Object.hasOwn(definitions, pluginId)
         ? [{ pluginId, version, integrity: release, bundlePath: `data:text/javascript,export default globalThis.kiroshiFrontends[${JSON.stringify(pluginId)}]//`, apiBundlePath: "", runtime: null, activeTargets: [{ kind: "controller" }], grants: { ...access, granted: userGrants, missingRequired: [] } }]
         : [],
     );
     return json({ revision: 1, user: world.user, plugins, suspended: [] });
   };
-  world.after["POST grants"] = () => announce("availability");
 }
 
 export let controller = fakeController();

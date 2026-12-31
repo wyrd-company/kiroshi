@@ -18,10 +18,10 @@ import { pluginSettings } from "./settings-parts.tsx";
 import { KiroshiPopoutCover, KiroshiSetup } from "./setup-first.tsx";
 
 const memory = `kiroshi:controller:v1:http://127.0.0.1:3780`;
-const setFirst = { settings: ["sshPublicKey"], first: true };
+const asksForKey = { settings: ["sshPublicKey"] };
 const screenOf = () => page.getByRole("dialog");
 const heading = (name: string) => page.getByRole("heading", { name, level: 1 });
-const finish = () => page.getByRole("button", { name: "Allow and finish" });
+const finish = () => page.getByRole("button", { name: "Continue" });
 const isOpen = () => document.querySelector("dialog[data-kiroshi-first][open]") !== null;
 /** Waits until the app is there again. */
 const uncovered = () => vi.waitFor(() => expect(isOpen()).toBe(false));
@@ -34,7 +34,7 @@ function watchGaps() {
   return { gaps, [Symbol.dispose]: () => watcher.disconnect() };
 }
 
-const goOn = () => page.getByRole("button", { name: "Go on without it" });
+const outage = () => page.getByText(/^(Kiroshi does not answer|The plugins could not be loaded)$/u);
 /** Shortens the time that the Controller has for an answer. */
 function hurry() {
   const { timeout } = AbortSignal;
@@ -79,11 +79,11 @@ it("covers a window in the middle of work, keeps its keys from the app, and give
 
   // The owner puts two plugins first.
   controller.world.plugins.push(plugin("branch-names-2", "Branch Style", { style: { type: "string", title: "Style", own: true, enum: ["Short", "Long"] } }) as never);
-  controller.world.required = { [ID]: setFirst, "branch-names-2": { settings: ["style"], first: true } };
+  controller.world.required = { [ID]: asksForKey, "branch-names-2": { settings: ["style"] } };
   controller.world.signInRequired = true;
   announce("configuration");
   await expect.element(heading("Set up Branch Style")).toHaveFocus();
-  await expect.element(screenOf()).toHaveAccessibleDescription("What Branch Style does. Your team put this before everything else. 2 plugins are left.");
+  await expect.element(screenOf()).toHaveAccessibleDescription("What Branch Style does.");
   document.querySelector("textarea")!.focus();
   await expect.element(heading("Set up Branch Style")).toHaveFocus();
 
@@ -113,10 +113,10 @@ it("covers a window in the middle of work, keeps its keys from the app, and give
   await screen.getByRole("combobox", { name: "Style" }).click();
   await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
   await expect.element(page.getByRole("combobox", { name: "Style" })).toHaveTextContent("Long");
-  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
 
   await expect.element(heading("Set up Git Identity")).toHaveFocus();
-  await expect.element(screenOf()).toHaveAccessibleDescription("What Git Identity does. Your team put this before everything else.");
+  await expect.element(screenOf()).toHaveAccessibleDescription("What Git Identity does.");
   await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
   await finish().click();
   await expect.element(message).toHaveFocus();
@@ -128,23 +128,18 @@ it("covers a window in the middle of work, keeps its keys from the app, and give
   await userEvent.keyboard("{Escape}");
   expect(app).toHaveBeenCalledTimes(2);
 
-  // Taking a permission back asks again, and so does an owner who asks for more.
-  await activation.request(`plugins/${ID}/grants`, { method: "DELETE", body: { access: ["config.read"] } });
-  announce("availability");
-  await finish().click();
-  await expect.element(message).toHaveFocus();
-  controller.world.required[ID] = { settings: ["sshPublicKey", "signCommits"], first: true };
+  controller.world.required[ID] = { settings: ["sshPublicKey", "signCommits"] };
   announce("configuration");
   await expect.element(heading("Set up Git Identity")).toHaveFocus();
   // An owner who takes it back frees the window.
-  controller.world.required[ID]!.first = false;
+  controller.world.required = {};
   announce("configuration");
   await uncovered();
 });
 
 it("signs a person in on the screen, asks whose account it is, and goes on with the setup", async () => {
   await startOver((world) => {
-    world.required = { [ID]: setFirst };
+    world.required = { [ID]: asksForKey };
     Object.assign(world.user, { userId: "bea", name: "Bea Lin", email: "bea@example.com" });
   }, { signedIn: false });
   await using screen = await showWindow();
@@ -152,7 +147,7 @@ it("signs a person in on the screen, asks whose account it is, and goes on with 
   // An owner's choice reaches a window without a session when it comes to the front.
   controller.world.signInRequired = true;
   window.dispatchEvent(new Event("focus"));
-  await expect.element(heading("Sign in to start")).toHaveFocus();
+  await expect.element(heading("Kiroshi")).toHaveFocus();
 
   // It never shows the app between its steps.
   using stops = new DisposableStack();
@@ -170,7 +165,7 @@ it("signs a person in on the screen, asks whose account it is, and goes on with 
   expect(page.getByRole("alertdialog").elements()).toHaveLength(0);
   await page.getByRole("button", { name: "Continue" }).click();
   await expect.element(heading("Set up Git Identity")).toHaveFocus();
-  await expect.element(page.getByText(/Signed in as Bea Lin/u)).toBeVisible();
+  await expect.element(page.getByText(/Not Bea Lin/u)).toBeVisible();
   const email = screen.getByRole("textbox", { name: "Default email" });
   const emailRow = () => email.element().closest("[data-kiroshi-setting]")!;
   expect(emailRow().textContent).toContain("From your sign-in.");
@@ -184,8 +179,8 @@ it("signs a person in on the screen, asks whose account it is, and goes on with 
   expect(emailRow().textContent).toContain("From your sign-in.");
 
   // Signing out leads back to signing in.
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect.element(heading("Sign in to start")).toHaveFocus();
+  await page.getByRole("button", { name: /^Not /u }).click();
+  await expect.element(heading("Kiroshi")).toHaveFocus();
   expect(watched.gaps).toEqual([]);
 
   // Somebody who has finished elsewhere only signs in.
@@ -198,7 +193,7 @@ it("stays between two states until an answer says that it may go", async () => {
   await startOver((world) => (world.required = {}));
   await using screen = await showWindow();
   await screen.getByRole("textbox", { name: "Message" }).fill("Make the front page faster");
-  controller.world.required = { [ID]: setFirst };
+  controller.world.required = { [ID]: asksForKey };
   announce("configuration");
   await expect.element(heading("Set up Git Identity")).toBeVisible();
   const focused = vi.fn();
@@ -208,8 +203,8 @@ it("stays between two states until an answer says that it may go", async () => {
   using watched = watchGaps();
   let release = controller.hold("kiroshi-config.json");
   controller.world.signInRequired = true;
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect.element(heading("Sign in to start")).toHaveFocus();
+  await page.getByRole("button", { name: /^Not /u }).click();
+  await expect.element(heading("Kiroshi")).toHaveFocus();
   release();
   await vi.waitFor(() => expect(activation.getState().outdated).toBe(false));
   expect(isOpen()).toBe(true);
@@ -233,71 +228,11 @@ it("stays between two states until an answer says that it may go", async () => {
   // The same when nothing is required any more.
   release = controller.hold("kiroshi-config.json");
   Object.assign(controller.world, { required: {}, signInRequired: false });
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect.element(heading("Sign in to start")).toHaveFocus();
+  await page.getByRole("button", { name: /^Not /u }).click();
+  await expect.element(heading("Kiroshi")).toHaveFocus();
   release();
   await uncovered();
   await expect.element(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
-});
-
-it("takes a Controller that hangs for one that does not answer, on every step", async () => {
-  await startOver((world) => {
-    Object.assign(world, { required: { [ID]: setFirst }, signInRequired: true });
-    Object.assign(world.user, { userId: "cleo", name: "Cleo Park", email: "cleo@example.com" });
-  }, { signedIn: false });
-  await using _screen = await showWindow();
-  using hurried = hurry();
-  using stops = new DisposableStack();
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
-  stops.defer(() => open.mockRestore());
-
-  // Signing in. A press shows that it is under way, and is not sent twice.
-  let release = controller.hold("sign-in");
-  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
-  await signIn.click();
-  await expect.element(signIn).toHaveAttribute("aria-disabled", "true");
-  await expect.element(page.getByText("Kiroshi does not answer")).toBeVisible();
-  expect(hurried.spy.mock.calls.every(([ms]) => ms === 10_000)).toBe(true);
-  await goOn().click();
-  await uncovered();
-  release();
-  window.dispatchEvent(new Event("focus"));
-  await expect.element(heading("Sign in to start")).toBeVisible();
-  await expect.element(page.getByText(/cannot be reached/u)).not.toBeInTheDocument();
-
-  // Whose account it is. Going on does not lose the sign-in, and no dialog asks instead.
-  await signIn.click();
-  await page.getByRole("button", { name: /Enter a code/u }).click();
-  await page.getByRole("textbox", { name: "Code from the browser" }).fill(CODE);
-  await userEvent.keyboard("{Enter}");
-  await expect.element(heading("Continue as Cleo Park?")).toHaveFocus();
-  release = controller.hold("kiroshi-config.json");
-  window.dispatchEvent(new Event("focus"));
-  await goOn().click();
-  await uncovered();
-  expect(page.getByRole("alertdialog").elements()).toHaveLength(0);
-  release();
-  window.dispatchEvent(new Event("focus"));
-  await expect.element(heading("Continue as Cleo Park?")).toHaveFocus();
-
-  // What is left to do.
-  release = controller.hold("plugins");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await goOn().click();
-  await uncovered();
-  release();
-  await expect.element(heading("Set up Git Identity")).toBeVisible();
-
-  // The setup itself.
-  await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
-  release = controller.hold("personal");
-  const releaseActivation = controller.hold("activation");
-  await finish().click();
-  await goOn().click();
-  await uncovered();
-  release();
-  releaseActivation();
-  await expect.element(page.getByRole("textbox", { name: "SSH public key" })).toHaveValue(KEY);
 });
 
 /** Everything that happens to a request when the Controller is away. The last five are what a gateway before it says. */
@@ -314,7 +249,7 @@ const SILENCES: Record<string, (signal?: AbortSignal | null) => Response | Promi
 it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what was typed on every step: %s", async (kind, silence) => {
   const userId = `eva-${Object.keys(SILENCES).indexOf(kind)}`;
   await startOver((world) => {
-    Object.assign(world, { required: { [ID]: setFirst }, signInRequired: true });
+    Object.assign(world, { required: { [ID]: asksForKey }, signInRequired: true });
     Object.assign(world.user, { userId, name: "Eva Sand", email: "eva@example.com" });
   }, { signedIn: false });
   await using _screen = await showWindow();
@@ -327,23 +262,26 @@ it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what 
   const silent = (...names: string[]) => (controller.world.instead = Object.fromEntries(names.map((name) => [name, silence])));
   const signIn = page.getByRole("button", { name: "Sign in", exact: true });
   const back = async () => {
+    // The automatic reconnect can remove the button as soon as the Controller starts answering.
+    const retry = page.getByRole("button", { name: "Try again" });
+    await expect.element(retry).toBeEnabled();
     silent();
-    await page.getByRole("button", { name: "Try again" }).click();
-    await expect.element(goOn()).not.toBeInTheDocument();
+    (retry.element() as HTMLButtonElement).click();
+    await expect.element(outage()).not.toBeInTheDocument();
   };
 
   silent("kiroshi-config.json");
   window.dispatchEvent(new Event("focus"));
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   // A press that nobody answers either does not take the way out away.
   silent("kiroshi-config.json", "sign-in");
   await signIn.click();
   await expect.element(signIn).not.toHaveAttribute("aria-disabled");
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   silent("sign-in");
   await signIn.click();
   await expect.element(signIn).not.toHaveAttribute("aria-disabled");
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   await back();
 
   await signIn.click();
@@ -352,12 +290,12 @@ it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what 
   await code.fill(CODE);
   silent("kiroshi-config.json", "attempt");
   window.dispatchEvent(new Event("focus"));
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   silent("attempt");
   await code.click();
   await userEvent.keyboard("{Enter}");
   await expect.element(signIn).not.toHaveAttribute("aria-disabled");
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   await expect.element(code).toHaveValue(CODE);
   await back();
   await code.click();
@@ -367,41 +305,37 @@ it.each(Object.entries(SILENCES))("keeps the thread covered, a way out and what 
   // What the person has to do is not known yet.
   silent("activation", "configuration", "plugins");
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   silent("configuration");
   await page.getByRole("button", { name: "Try again" }).click();
   await expect.element(page.getByText("The plugins could not be loaded")).toBeVisible();
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   await back();
 
-  // The form is open. Its list, what it saves and what it allows fail, one after another.
+  // The form is open. Its list, then a save fail, one after another.
   const key = page.getByRole("textbox", { name: "SSH public key" });
   await key.fill(KEY);
   silent("plugins");
   announce("configuration");
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   await expect.element(key).toHaveValue(KEY);
   expect(watched.gaps).toEqual([]);
-  await goOn().click();
-  await uncovered();
-  silent();
-  window.dispatchEvent(new Event("focus"));
+  await back();
+  // Alone, the form says so.
+  silent("personal");
+  finish().element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("The Kiroshi service could not be reached.")).toBeVisible();
+  expect(isOpen()).toBe(true);
+  await activation.refresh();
+  await expect.element(finish()).toBeEnabled();
+  silent("personal", "activation");
+  finish().element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(outage()).toBeVisible();
   await expect.element(key).toHaveValue(KEY);
-  for (const name of ["personal", "grants"]) {
-    // Alone, the form says so.
-    silent(name);
-    await finish().click();
-    await expect.element(page.getByText("The Kiroshi service could not be reached.")).toBeVisible();
-    expect(isOpen()).toBe(true);
-    await activation.refresh();
-    await expect.element(finish()).toBeEnabled();
-    silent(name, "activation");
-    await finish().click();
-    await expect.element(goOn()).toBeVisible();
-    await expect.element(key).toHaveValue(KEY);
-    await back();
-    await expect.element(finish()).toBeEnabled();
-  }
+  await back();
+  await expect.element(finish()).toBeEnabled();
   await finish().click();
   await uncovered();
   expect(controller.settingsOf(ID)).toMatchObject({ sshPublicKey: KEY });
@@ -425,9 +359,9 @@ it("lets no answer from before a change undo it", async () => {
 
   // The window asks what comes first, and the owner chooses it before the answer is there.
   let old = early("kiroshi-config.json", look);
-  Object.assign(controller.world, { signInRequired: true, required: { [ID]: setFirst } });
+  Object.assign(controller.world, { signInRequired: true, required: { [ID]: asksForKey } });
   look();
-  await expect.element(heading("Sign in to start")).toBeVisible();
+  await expect.element(heading("Kiroshi")).toBeVisible();
   using watched = watchGaps();
   await old();
   expect(isOpen()).toBe(true);
@@ -439,8 +373,8 @@ it("lets no answer from before a change undo it", async () => {
   expect(await activation.setSession("a-session")).toBe(true);
   await expect.element(heading("Set up Git Identity")).toBeVisible();
   const release = controller.hold("kiroshi-config.json");
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect.element(heading("Sign in to start")).toBeVisible();
+  await page.getByRole("button", { name: /^Not /u }).click();
+  await expect.element(heading("Kiroshi")).toBeVisible();
   await old();
   expect([isOpen(), activation.getState().outdated]).toEqual([true, true]);
   release();
@@ -452,7 +386,7 @@ it("lets no answer from before a change undo it", async () => {
   await expect.element(heading("Set up Git Identity")).toBeVisible();
   controller.world.required = {};
   old = early("plugins", () => announce("configuration"));
-  controller.world.required = { [ID]: setFirst };
+  controller.world.required = { [ID]: asksForKey };
   announce("configuration");
   await vi.waitFor(() => expect(pluginSettings().getState().loading).toBe(false));
   await old();
@@ -460,13 +394,35 @@ it("lets no answer from before a change undo it", async () => {
   controller.world.required = {};
   old = early("plugins", () => announce("configuration"));
   const oldActivation = early("activation", () => void activation.refresh());
-  controller.world.required = { [ID]: setFirst };
-  await page.getByRole("button", { name: "Sign out" }).click();
+  controller.world.required = { [ID]: asksForKey };
+  await page.getByRole("button", { name: /^Not /u }).click();
   await old();
   await oldActivation();
-  await expect.element(heading("Sign in to start")).toBeVisible();
+  await expect.element(heading("Kiroshi")).toBeVisible();
   expect(activation.getState().user).toBeNull();
   expect(watched.gaps).toEqual([]);
+});
+
+it("covers the first render during discovery and leaves a failed startup to Desktop", async () => {
+  const state = activation.getState();
+  const read = vi.spyOn(activation, "getState").mockReturnValue({ ...state, status: "idle", config: null, user: null });
+  vi.stubGlobal("__KIROSHI__", {});
+  const error = document.createElement("div");
+  error.id = "boot-error";
+  try {
+    {
+      await using _screen = await showWindow();
+      expect(isOpen()).toBe(true);
+      await expect.element(heading("Kiroshi")).toHaveFocus();
+    }
+    document.body.append(error);
+    await using _screen = await showWindow();
+    expect(isOpen()).toBe(false);
+  } finally {
+    error.remove();
+    vi.unstubAllGlobals();
+    read.mockRestore();
+  }
 });
 
 it("keeps reading the signed configuration in a window that got none, and in no other", async () => {
@@ -479,6 +435,7 @@ it("keeps reading the signed configuration in a window that got none, and in no 
     const now = { ...state, status: "unavailable", config: null, unanswered } as const;
     const got = vi.spyOn(activation, "getState").mockReturnValue(now);
     await using _screen = await showWindow();
+    expect(isOpen()).toBe(unanswered);
     read.mockClear();
     window.dispatchEvent(new Event("focus"));
     expect(read).toHaveBeenCalledTimes(unanswered ? 1 : 0);
@@ -487,7 +444,7 @@ it("keeps reading the signed configuration in a window that got none, and in no 
 });
 
 it("ends what a person decided with their session", async () => {
-  await startOver((world) => (world.required = { [ID]: setFirst }));
+  await startOver((world) => (world.required = { [ID]: asksForKey }));
   await using _screen = await showWindow();
   await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
   // The form saves, and then waits for what the Controller says is missing.
@@ -496,13 +453,14 @@ it("ends what a person decided with their session", async () => {
   await finish().click();
   const release = await saved.promise;
   controller.world.after = {};
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: /^Not /u }).click();
   await vi.waitFor(() => expect(activation.getState().user).toBeNull());
   Object.assign(controller.world.user, { userId: "dina", name: "Dina Roth", email: "dina@example.com" });
+  controller.world.layers = [];
   expect(await activation.setSession("another-session")).toBe(true);
   release();
-  // Nothing is missing for Dina but the permission, which only Dina gives.
-  await expect.element(page.getByText(/Signed in as Dina Roth/u)).toBeVisible();
+  // The account that just signed in has its own settings.
+  await expect.element(page.getByText(/Not Dina Roth/u)).toBeVisible();
   await expect.element(finish()).toBeVisible();
   await new Promise((done) => setTimeout(done, 300));
   expect(controller.world.requests).toEqual(["PUT personal"]);
@@ -527,7 +485,7 @@ it("leaves a dialog of the app that is open as it is, and is heard above it", as
   const hidden = () => document.querySelector("dialog[data-kiroshi-first]")!.closest("[aria-hidden=true], [inert]");
 
   controller.world.plugins.push(plugin("branch-style", "Branch Style", { style: { type: "string", title: "Style", own: true, enum: ["Short", "Long"] } }) as never);
-  controller.world.required = { "branch-style": { settings: ["style"], first: true } };
+  controller.world.required = { "branch-style": { settings: ["style"] } };
   announce("configuration");
   await expect.element(heading("Set up Branch Style")).toHaveFocus();
   expect(hidden()).toBeNull();
@@ -547,79 +505,19 @@ it("leaves a dialog of the app that is open as it is, and is heard above it", as
   await page.getByRole("option", { name: "Long" }).click();
   await heading("Set up Branch Style").click();
   expect(closed).not.toHaveBeenCalled();
-  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await uncovered();
   expect(closed).not.toHaveBeenCalled();
   expect(document.activeElement!.closest("[role=alertdialog]")).not.toBeNull();
 });
 
-it("lets a person go on while the Controller does not answer, with what they typed, and comes back", async () => {
-  await startOver((world) => {
-    world.required = { [ID]: setFirst };
-    world.signInRequired = true;
-  });
-  await using welcome = await showWindow();
-  await page.viewport(1280, 400);
-  await page.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
-  const owner = page.getByRole("textbox", { name: "Owner or host" });
-  await owner.fill("northwind");
-  // Every way out stays in view beside a long form.
-  await expect.element(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
-  await page.getByRole("textbox", { name: "SSH public key" }).fill(KEY);
-  controller.world.down = true;
-  await finish().click();
-  await expect.element(page.getByText("Kiroshi does not answer")).toBeInViewport();
-  await expect.element(heading("Set up Git Identity")).toHaveFocus();
-  await expect.element(finish()).toBeDisabled();
-  await goOn().click();
-  await uncovered();
-  expect(document.querySelector("dialog")!.checkVisibility()).toBe(false);
-  // Nothing in the page says that a dialog is open, which T3 Code asks before it takes typing and shortcuts.
-  expect(document.querySelector("[role=dialog], [aria-modal=true], [data-keybinding-capture]")).toBeNull();
-  controller.world.down = false;
-  await activation.refresh();
-  await expect.element(owner).toHaveValue("northwind");
-  controller.world.down = true;
-  await activation.refresh();
-  await goOn().click();
-  await uncovered();
-  // T3 Code draws its parts anew after its welcome.
-  await welcome.unmount();
-  await using _screen = await showWindow();
-  expect(isOpen()).toBe(false);
-  controller.world.down = false;
-  await activation.refresh();
-  await expect.element(page.getByRole("textbox", { name: "SSH public key" })).toHaveValue(KEY);
-
-  // The same without a session.
-  await page.getByRole("button", { name: "Sign out" }).click();
-  controller.world.down = true;
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect.element(page.getByText("Kiroshi does not answer")).toBeVisible();
-  expect(page.getByText(/Everything else in T3 Code works/u).elements()).toHaveLength(0);
-  controller.world.down = false;
-  const release = controller.hold("kiroshi-config.json");
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect.element(page.getByRole("button", { name: "Try again" })).toHaveAttribute("aria-disabled", "true");
-  release();
-  await expect.element(page.getByText("Kiroshi does not answer")).not.toBeInTheDocument();
-  controller.world.down = true;
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await goOn().click();
-  await uncovered();
-  controller.world.down = false;
-  window.dispatchEvent(new Event("focus"));
-  await expect.element(heading("Sign in to start")).toBeVisible();
-});
-
-it("does not cover a window that was not, when its plugins cannot be loaded", async () => {
-  await startOver((world) => (world.required = { [ID]: setFirst }), { signedIn: false });
+it("keeps the window covered if the first plugin list fails", async () => {
+  await startOver((world) => (world.required = { [ID]: asksForKey }), { signedIn: false });
   await using _screen = await showWindow();
   controller.world.broken = true;
   await activation.setSession("a-session");
-  await expect.element(page.getByRole("textbox", { name: "Message" })).toBeVisible();
-  await new Promise((done) => setTimeout(done, 200));
-  expect(isOpen()).toBe(false);
+  await expect.element(outage()).toBeVisible();
+  expect(isOpen()).toBe(true);
   // It asks again, so what comes first is not missed.
   controller.world.broken = false;
   window.dispatchEvent(new Event("focus"));
@@ -627,7 +525,7 @@ it("does not cover a window that was not, when its plugins cannot be loaded", as
 });
 
 it("frees a person when the owner takes it back and the window cannot read that at first", async () => {
-  await startOver((world) => (world.required = { [ID]: setFirst }));
+  await startOver((world) => (world.required = { [ID]: asksForKey }));
   await using _screen = await showWindow();
   await page.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
   const owner = page.getByRole("textbox", { name: "Owner or host" });
@@ -636,25 +534,25 @@ it("frees a person when the owner takes it back and the window cannot read that 
   controller.world.broken = true;
   announce("configuration");
   await expect.element(page.getByText("The plugins could not be loaded")).toBeVisible();
-  await expect.element(goOn()).toBeVisible();
+  await expect.element(outage()).toBeVisible();
   await expect.element(owner).toHaveValue("northwind");
   controller.world.broken = false;
   window.dispatchEvent(new Event("focus"));
   await uncovered();
 });
 
-it("offers the bundled frontend in Desktop, and an owner the page where they change it", async () => {
+it("offers the bundled frontend on both steps, including when the identity provider is away", async () => {
   const restoreBundledFrontend = vi.fn(async () => {});
   Object.assign(window, { desktopBridge: { restoreBundledFrontend } });
   await startOver((world) => {
-    world.required = { [ID]: setFirst };
+    world.required = { [ID]: asksForKey };
     world.signInRequired = true;
     world.provider = false;
   }, { signedIn: false });
   await using _screen = await showWindow();
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect.element(page.getByText("Your identity provider cannot be reached. Try again in a few minutes.")).toBeVisible();
-  const restore = page.getByRole("button", { name: "Restore Bundled Frontend" });
+  const restore = page.getByRole("button", { name: "Use the standard T3 Code" });
   await restore.click();
   expect(restoreBundledFrontend).toHaveBeenCalledOnce();
   restoreBundledFrontend.mockRejectedValue(new Error("no"));
@@ -664,9 +562,8 @@ it("offers the bundled frontend in Desktop, and an owner the page where they cha
   await activation.setSession("a-session");
   await expect.element(heading("Set up Git Identity")).toBeVisible();
   expect(page.getByRole("link", { name: "Change who uses it" }).elements()).toHaveLength(0);
-  controller.world.user.owner = true;
-  await activation.refresh();
-  await expect.element(page.getByRole("link", { name: "Change who uses it" })).toHaveAttribute("href", `http://127.0.0.1:3780/controller/plugins/${ID}/people`);
+  await expect.element(restore).toBeVisible();
+  expect(page.getByRole("button", { name: "Go on without it" }).elements()).toHaveLength(0);
 });
 
 it("covers a thread in its own window with the main one, and gives it back", async () => {
@@ -688,7 +585,7 @@ it("covers a thread in its own window with the main one, and gives it back", asy
   expect(app).toHaveBeenCalledTimes(2);
   app.mockClear();
 
-  controller.world.required = { [ID]: setFirst };
+  controller.world.required = { [ID]: asksForKey };
   announce("configuration");
   const cover = await vi.waitFor(() => {
     const found = popout.document.querySelector("dialog");
@@ -716,7 +613,7 @@ it("covers a thread in its own window with the main one, and gives it back", asy
   expect(app).toHaveBeenCalledTimes(4);
 
   // One that opens meanwhile starts covered.
-  controller.world.required = { [ID]: setFirst };
+  controller.world.required = { [ID]: asksForKey };
   announce("configuration");
   await expect.element(heading("Set up Git Identity")).toBeVisible();
   const late = document.body.appendChild(document.createElement("iframe"));

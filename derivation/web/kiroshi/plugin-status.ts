@@ -221,6 +221,14 @@ function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | un
   return windowStatus(status, pluginId, activation, failures);
 }
 
+// The current Settings page uses the presence of setup to lock the switch. Only a required
+// plugin may do that. The store retains every answer, including checks of optional plugins.
+function forSettingsPage(plugin: InstalledPlugin | undefined) {
+  if (!plugin?.setup || plugin.use === "required") return plugin;
+  const { setup: _answer, ...switchable } = plugin;
+  return switchable;
+}
+
 /**
  * Every installed plugin and every one the configuration names: those that wait for the person first,
  * then by title. `failures` are the widgets and thread fields that stopped in this window.
@@ -235,7 +243,7 @@ export function pluginRows({ configuration, plugins }: PluginSettingsState, acti
       pluginId,
       title: pluginTitle(configuration, pluginId),
       description: Object.hasOwn(configuration.schemas, pluginId) ? configuration.schemas[pluginId]!.description : undefined,
-      plugin,
+      plugin: forSettingsPage(plugin),
       status: refused ? { ...status, problem: "Some of your settings for it are not in use.", needsPerson: true, action: "Review" } : status,
     };
   });
