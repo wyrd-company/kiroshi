@@ -20,7 +20,7 @@ import type {
   ViewPointId,
   ViewParts,
 } from "./contract.ts";
-import { codePointLength, promiseOf } from "./internal.ts";
+import { codePointLength, listenWhile, promiseOf } from "./internal.ts";
 import type { RegisteredContribution } from "./registry.ts";
 
 export interface ContributionErrorEvent {
@@ -322,36 +322,8 @@ export function hostView<P extends ViewPointId>(
     }
     const onActiveTargetsChange = host.onActiveTargetsChange;
     if (typeof onActiveTargetsChange === "function") {
-      guarded.onActiveTargetsChange = (listener: unknown): (() => void) => {
-        if (!isCurrent(current) || typeof listener !== "function") return () => {};
-        let unsubscribe: (() => void) | undefined;
-        try {
-          const stop = onActiveTargetsChange.call(host, (targets: readonly ActiveTarget[]) => {
-            if (!isCurrent(current)) return;
-            try {
-              (listener as (next: readonly ActiveTarget[]) => void)(targets);
-            } catch (error) {
-              raise("update", error);
-            }
-          });
-          unsubscribe = typeof stop === "function" ? (stop as () => void) : undefined;
-        } catch (error) {
-          raise("host", error);
-          return () => {};
-        }
-        const cleanup = () => {
-          const stop = unsubscribe;
-          unsubscribe = undefined;
-          if (!stop) return;
-          try {
-            stop();
-          } catch (error) {
-            raise("host", error);
-          }
-        };
-        current.controller.signal.addEventListener("abort", cleanup, { once: true });
-        return cleanup;
-      };
+      guarded.onActiveTargetsChange = (listener: unknown) =>
+        listenWhile<[readonly ActiveTarget[]]>(current.controller.signal, (heard) => onActiveTargetsChange.call(host, heard), listener, raise);
     }
     const getSettings = host.getSettings;
     if (typeof getSettings === "function") {
@@ -367,36 +339,8 @@ export function hostView<P extends ViewPointId>(
     }
     const onSettingsChange = host.onSettingsChange;
     if (typeof onSettingsChange === "function") {
-      guarded.onSettingsChange = (listener: unknown): (() => void) => {
-        if (!isCurrent(current) || typeof listener !== "function") return () => {};
-        let unsubscribe: (() => void) | undefined;
-        try {
-          const stop = onSettingsChange.call(host, (settings: SettingsSnapshot | null) => {
-            if (!isCurrent(current)) return;
-            try {
-              (listener as (next: SettingsSnapshot | null) => void)(settings);
-            } catch (error) {
-              raise("update", error);
-            }
-          });
-          unsubscribe = typeof stop === "function" ? (stop as () => void) : undefined;
-        } catch (error) {
-          raise("host", error);
-          return () => {};
-        }
-        const cleanup = () => {
-          const stop = unsubscribe;
-          unsubscribe = undefined;
-          if (!stop) return;
-          try {
-            stop();
-          } catch (error) {
-            raise("host", error);
-          }
-        };
-        current.controller.signal.addEventListener("abort", cleanup, { once: true });
-        return cleanup;
-      };
+      guarded.onSettingsChange = (listener: unknown) =>
+        listenWhile<[SettingsSnapshot | null]>(current.controller.signal, (heard) => onSettingsChange.call(host, heard), listener, raise);
     }
     const parts = options.createParts?.(current.element.ownerDocument, current.controller.signal) ?? options.host.parts;
     if (parts) Object.assign(guarded, { parts });

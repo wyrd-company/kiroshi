@@ -37,3 +37,42 @@ export function codePointLength(text: string): number {
   for (const _ of text) count += 1;
   return count;
 }
+
+/**
+ * Lets a plugin's `listener` hear a host's changes until it stops listening or `lifetime` ends.
+ * What the host or the listener throws goes to `raise`, never to its caller.
+ */
+export function listenWhile<Args extends readonly unknown[]>(
+  lifetime: AbortSignal,
+  subscribe: (listener: (...args: Args) => void) => unknown,
+  listener: unknown,
+  raise: (phase: "host" | "update", error: unknown) => void,
+): () => void {
+  if (lifetime.aborted || typeof listener !== "function") return () => {};
+  let unsubscribe: unknown;
+  try {
+    unsubscribe = subscribe((...args) => {
+      if (lifetime.aborted) return;
+      try {
+        listener(...args);
+      } catch (error) {
+        raise("update", error);
+      }
+    });
+  } catch (error) {
+    raise("host", error);
+    return () => {};
+  }
+  const cleanup = () => {
+    const stop = unsubscribe;
+    unsubscribe = undefined;
+    if (typeof stop !== "function") return;
+    try {
+      stop();
+    } catch (error) {
+      raise("host", error);
+    }
+  };
+  lifetime.addEventListener("abort", cleanup, { once: true });
+  return cleanup;
+}

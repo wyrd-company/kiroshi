@@ -15,7 +15,7 @@ import type {
   ThreadRef,
   UnavailableReason,
 } from "./contract.ts";
-import { codePointLength, promiseOf } from "./internal.ts";
+import { codePointLength, listenWhile, promiseOf } from "./internal.ts";
 import { defaultErrorHandler, reportedMessage } from "./lifecycle.ts";
 import type { ContributionErrorEvent } from "./lifecycle.ts";
 import { readFieldChoices } from "./registry.ts";
@@ -535,36 +535,7 @@ export function observerHost(
     ...(subscribeTargets === undefined
       ? {}
       : {
-          onActiveTargetsChange(listener: (targets: readonly ActiveTarget[]) => void) {
-            if (lifetime.aborted || typeof listener !== "function") return () => {};
-            let unsubscribe: (() => void) | undefined;
-            try {
-              const stop = subscribeTargets((targets) => {
-                if (lifetime.aborted) return;
-                try {
-                  listener(targets);
-                } catch (error) {
-                  raise("update", error);
-                }
-              });
-              unsubscribe = typeof stop === "function" ? stop : undefined;
-            } catch (error) {
-              raise("host", error);
-              return () => {};
-            }
-            const cleanup = () => {
-              const stop = unsubscribe;
-              unsubscribe = undefined;
-              if (!stop) return;
-              try {
-                stop();
-              } catch (error) {
-                raise("host", error);
-              }
-            };
-            lifetime.addEventListener("abort", cleanup, { once: true });
-            return cleanup;
-          },
+          onActiveTargetsChange: (listener: (targets: readonly ActiveTarget[]) => void) => listenWhile(lifetime, subscribeTargets, listener, raise),
         }),
     ...(readSettings === undefined
       ? {}
@@ -582,36 +553,7 @@ export function observerHost(
     ...(subscribeSettings === undefined
       ? {}
       : {
-          onSettingsChange(listener: (settings: SettingsSnapshot | null) => void) {
-            if (lifetime.aborted || typeof listener !== "function") return () => {};
-            let unsubscribe: (() => void) | undefined;
-            try {
-              const stop = subscribeSettings((settings) => {
-                if (lifetime.aborted) return;
-                try {
-                  listener(settings);
-                } catch (error) {
-                  raise("update", error);
-                }
-              });
-              unsubscribe = typeof stop === "function" ? stop : undefined;
-            } catch (error) {
-              raise("host", error);
-              return () => {};
-            }
-            const cleanup = () => {
-              const stop = unsubscribe;
-              unsubscribe = undefined;
-              if (!stop) return;
-              try {
-                stop();
-              } catch (error) {
-                raise("host", error);
-              }
-            };
-            lifetime.addEventListener("abort", cleanup, { once: true });
-            return cleanup;
-          },
+          onSettingsChange: (listener: (settings: SettingsSnapshot | null) => void) => listenWhile(lifetime, subscribeSettings, listener, raise),
         }),
   });
 }
