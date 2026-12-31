@@ -152,7 +152,7 @@ async function exerciseIdentity(protocolVersion) {
       async fetch(url, init) {
         if (url === "/kiroshi-config.json") {
           return Response.json({
-            kind: "kiroshi-service-configuration", version: 1, origin: controller.origin,
+            kind: "kiroshi-service-configuration", version: 1, signInRequired: true, origin: controller.origin,
             apiUrl: controller.origin + "/api/", eventsUrl: controller.origin.replace("http:", "ws:") + "/ws",
           });
         }

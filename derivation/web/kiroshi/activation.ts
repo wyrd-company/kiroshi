@@ -185,6 +185,7 @@ export interface PluginLoadDiagnostic {
 export type ActivationStatus =
   | "idle"
   | "unavailable"
+  | "checking-session"
   | "signed-out"
   | "signing-in"
   | "signed-in"
@@ -753,7 +754,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     } catch {
       // Unreadable storage counts as empty.
     }
-    emitState({ config, outdated: false });
+    // Publish the next step before clearing an outage. The session check may take seconds.
+    emitState({ config, outdated: false, status: config.signInRequired && memory.session ? "checking-session" : "signed-out" });
+    if (!config.signInRequired && (memory.session || memory.signIn)) remember({ session: undefined, signIn: undefined });
   }
 
   function remember(change: ControllerMemory): void {
@@ -1083,18 +1086,16 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     const { answered, config } = await discoverConfig();
     if (closed || question < configurationRead) return;
     configurationRead = question;
-    if (state.config) {
+    if (state.config && (!config || config.origin === state.config.origin || state.status !== "signed-out")) {
       if (config?.origin === state.config.origin) emitState({ config, outdated: false });
-      else if (config && state.status === "signed-out") adoptConfig(config);
       return noteAnswer(question, config !== null);
     }
+    if (config) adoptConfig(config);
     noteAnswer(question, answered);
     if (!config) return emitState({ status: "unavailable", user: null });
-    adoptConfig(config);
     const { session, signIn } = memory;
     if (session) await validateAndActivate(session, ++authGeneration, { allowNetworkRetry: true });
     else if (signIn) waitForBrowser(signIn);
-    else emitState({ status: "signed-out" });
   }
 
   function noteAnswer(question: number, answered: boolean): void {

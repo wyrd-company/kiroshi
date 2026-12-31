@@ -125,7 +125,7 @@ export function KiroshiSetup() {
   // has no Controller to wait for. Once started, keep the app covered until discovery answers.
   const starting = status === "idle" && "__KIROSHI__" in window && !document.getElementById("boot-error");
   const discovering = status === "unavailable" && unanswered;
-  const loading = (status === "signed-in" || status === "reconnecting") && settings.configuration === null;
+  const loading = status === "checking-session" || ((status === "signed-in" || status === "reconnecting") && settings.configuration === null);
   const step = signedOut
     ? config?.signInRequired || outdated
       ? accountToConfirm ? "account" : "sign-in"
@@ -171,7 +171,7 @@ export function KiroshiSetup() {
   }
   if (!next) {
     return (
-      <Screen {...screen} mark={silent ? null : <Spinner size="md" className="mt-1" />} title={silent ? "Your plugins are not loaded" : starting ? "Kiroshi" : "Loading your plugins"}>
+      <Screen {...screen} mark={silent ? null : <Spinner size="md" className="mt-1" />} title={silent ? "Your plugins are not loaded" : starting ? "Kiroshi" : status === "checking-session" ? "Checking your sign-in" : "Loading your plugins"}>
         <RestoreBundledFrontend />
       </Screen>
     );

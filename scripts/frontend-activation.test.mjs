@@ -70,10 +70,37 @@ const jsonResponse = (status, body) =>
 
 const serviceConfig = (origin) => ({
   kind: "kiroshi-service-configuration",
+  signInRequired: true,
   version: 1,
   origin,
   apiUrl: `${origin}/api/`,
   eventsUrl: `${origin.replace(/^http/u, "ws")}/ws`,
+});
+
+test("a Controller without an identity provider forgets stored and pending sessions without calling auth", async (t) => {
+  const { createLiveActivation, kiroshiMemoryKey } = await loadActivationHarness(t);
+  const origin = "http://127.0.0.1:3780";
+  const key = kiroshiMemoryKey(origin);
+  const { signInRequired: _unused, ...config } = serviceConfig(origin);
+  for (const kept of [{ session: "stored" }, { signIn: { attemptId: "pending", secret: "secret", authorizationUrl: origin } }]) {
+    const storage = memoryStorage();
+    storage.setItem(key, JSON.stringify({ account: "alice", ...kept }));
+    const requests = [];
+    const activation = createLiveActivation({
+      storage,
+      fetch: async (input) => {
+        if (String(input).endsWith("/kiroshi-config.json")) return jsonResponse(200, config);
+        requests.push(String(input));
+        return new Response("Not found", { status: 404 });
+      },
+    });
+    t.after(() => activation.close());
+    await activation.start();
+    assert.equal(activation.getState().status, "signed-out");
+    assert.equal(activation.getState().pendingSignIn, null);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(JSON.parse(storage.getItem(key)), { account: "alice" });
+  }
 });
 
 test("authenticated requests carry the session, end it on 401, and configuration events reach listeners", async (t) => {

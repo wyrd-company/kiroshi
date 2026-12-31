@@ -37,7 +37,7 @@ it("asks T3 Code for a link that allows only what Kiroshi does there, and says w
     stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
       const { pathname, search } = new URL(String(input), CONTROLLER);
       requests.push(`${init?.method ?? "GET"} ${pathname}${search} ${String(init?.body ?? "")}`.trim());
-      if (pathname === "/kiroshi-config.json") return json({ kind: "kiroshi-service-configuration", version: 1, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws" });
+      if (pathname === "/kiroshi-config.json") return json({ kind: "kiroshi-service-configuration", version: 1, signInRequired: true, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws" });
       if (pathname === "/api/auth/session") return json({ user });
       if (pathname === "/api/pairings") return (paired = true), json({}, 201);
       return json({ revision: 1, user, plugins: [], suspended: [], waitingServers: paired ? [] : [{ environmentId: "env-studio", plugins: ["host-monitor"] }] });
