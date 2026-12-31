@@ -17,7 +17,7 @@
 // - Agent-side JS exposure hold (`reachConfirmed: false` -> `exposure_unconfirmed` without loading
 //   or reusing JS, while Wasm remains usable) and full-hash cache identity checks.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
 import {
@@ -1350,13 +1350,27 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
         }
       }
 
-      // Remove any previously installed plugin versions withdrawn, held (`exposure_unconfirmed`),
-      // or failed to re-validate under a changed hash.
-      for (const [key, entry] of [...installed.entries()]) {
-        if (!desiredKeys.has(key)) {
-          installed.delete(key);
-          rmSync(entry.packageDir, { recursive: true, force: true });
+      for (const key of installed.keys()) {
+        if (!desiredKeys.has(key)) installed.delete(key);
+      }
+
+      // Reconcile the on-disk cache too, including files left by an earlier Agent process.
+      for (const plugin of readdirSync(packagesRoot, { withFileTypes: true })) {
+        const pluginDir = join(packagesRoot, plugin.name);
+        if (!plugin.isDirectory()) {
+          rmSync(pluginDir, { force: true });
+          continue;
         }
+
+        let retained = false;
+        for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
+          if (version.isDirectory() && desiredKeys.has(`${plugin.name}@${version.name}`)) {
+            retained = true;
+          } else {
+            rmSync(join(pluginDir, version.name), { recursive: true, force: true });
+          }
+        }
+        if (!retained) rmdirSync(pluginDir);
       }
 
       log("agent-assignment-synced", { active: active.length, rejected: rejected.length });

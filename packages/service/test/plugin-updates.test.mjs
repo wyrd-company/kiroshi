@@ -2,7 +2,7 @@
 // tells, what an owner reads before the update, the update as one change, every refusal, which leaves the
 // installed version running, and what every way of moving to it keeps true of where the plugin runs.
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -358,9 +358,21 @@ test("a server that cannot run the new version is named, also while it is offlin
   assert.deepEqual(refusalOf(await update(controller, owner, kept)), [409, "incompatible_upgrade", [b.agentId]]);
   await applyOwnerChange(controller, owner, { kind: "binding.remove", id: `team:agent:${b.agentId}` });
 
+  await runs(a.agent, "1.0.0");
+  await here.stop(a.agent);
+  const packageCache = join(a.stateDir, "agent-packages", PLUGIN);
+  assert.deepEqual(readdirSync(packageCache), ["1.0.0"]);
+
   const updated = await update(controller, owner, updateFor(await staged(), "update-5", { places }));
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
-  await Promise.all([runs(a.agent, "2.0.0"), runs(back, undefined)]);
+
+  platforms.report(platforms.here);
+  const restarted = await startAgent(a.config, { connector: here.servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+  here.running.add(restarted);
+  await waitFor(() => restarted.status().reconciled, { label: "the Agent reconciles after the offline update" });
+  assert.deepEqual(restarted.status().activePlugins, [{ pluginId: PLUGIN, version: "2.0.0" }]);
+  assert.deepEqual(readdirSync(packageCache), ["2.0.0"], "the first assignment keeps only the updated package");
+  await runs(back, undefined);
   const { pins, bindings } = await records(controller, owner);
   assert.deepEqual([pins, bindings], [[[PLUGIN, "2.0.0", ["config.read"]]], ["managed-1:controller", `managed-1:agent:${a.agentId}`]]);
 });

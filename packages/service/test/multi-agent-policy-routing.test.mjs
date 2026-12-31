@@ -4,7 +4,7 @@
 // one combined-mode installation, exercising both JavaScript and standalone WebAssembly
 // runtimes without any live Electron Desktop or multi-container harness.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -454,6 +454,11 @@ test("disconnect, server loss, stale vs live assignment, reconciliation before d
     // 2. Disconnect Agent B -> calls to env-b return `agent_disconnected` without redirecting,
     // while Controller, signed frontend, and Agent A keep working!
     await agentB.stop();
+    const packageCache = join(enrolledB.stateDir, "agent-packages");
+    assert.deepEqual(readdirSync(packageCache).sort(), ["example.probe", "example.stuck"]);
+    for (const pluginId of ["example.probe", "example.stuck"]) {
+      assert.deepEqual(readdirSync(join(packageCache, pluginId)), ["1.0.0"]);
+    }
     await waitFor(async () => {
       const list = await controller.v1("agents", { session: anaSession });
       const b = list.body.agents.find((x) => x.agentId === enrolledB.agentId);
@@ -513,6 +518,7 @@ test("disconnect, server loss, stale vs live assignment, reconciliation before d
     );
     await waitFor(() => agentB.status().reconciled && agentB.status().server.state === "confirmed", { label: "agent-b reconciled after restart" });
     assert.deepEqual(agentB.status().activePlugins, []);
+    assert.deepEqual(readdirSync(packageCache), [], "the first empty assignment removes packages left by the previous Agent process");
 
     // Rebinding `build` to Agent B brings back the plugin for Ana, but NEVER restores Ben's revoked grant!
     await applyOwnerChange(controller, anaSession, { kind: "agent.tags", agentId: enrolledB.agentId, tags: ["build"] });

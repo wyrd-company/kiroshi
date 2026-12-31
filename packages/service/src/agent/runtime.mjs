@@ -95,6 +95,8 @@ export async function startAgent(
   let stopped = false;
   let revoked = false;
   let activeConn = null;
+  // Every connection writes to the same package cache.
+  let assignmentQueue = Promise.resolve();
   let reconnectTimer = null;
   let enrollTimer = null;
   let backoffMs = backoffBaseMs;
@@ -326,7 +328,6 @@ export async function startAgent(
       handshakeTimer: null,
       activePlugins: new Set(),
       latestAssignmentRevision: -1,
-      assignmentQueue: Promise.resolve(),
       packageRequests: new Map(), // integrity -> { chunks: Map<offset, Buffer>, resolve, reject, timer }
       invocations: new Map(), // invocationId -> running invocation entry
       pendingThreadOps: new Map(), // requestId -> AbortController
@@ -395,6 +396,15 @@ export async function startAgent(
         conn.packageRequests.set(integrity, entry);
         conn.sendFrame({ type: "package_request", integrity });
       });
+
+    const syncAssignment = (assignment) => {
+      const syncing = assignmentQueue.then(() => {
+        if (conn.phase === "closed" || ws.readyState !== WebSocket.OPEN) return null;
+        return packageStore.syncAssignment(assignment, fetchTarballOverWs);
+      });
+      assignmentQueue = syncing.catch(() => {});
+      return syncing;
+    };
 
     const handlePackageChunk = (message) => {
       const entry = conn.packageRequests.get(message.integrity);
@@ -871,11 +881,15 @@ export async function startAgent(
 
         // Sync assigned backend packages from Controller-supplied hashed tarballs BEFORE reporting
         // `reconciled`, removing any plugins withdrawn while this Agent was disconnected.
-        const syncResult =
-          message.assignment.length === 0 && packageStore.activePlugins().length === 0
-            ? { active: [], rejected: [] }
-            : await packageStore.syncAssignment(message.assignment, fetchTarballOverWs);
-        if (conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
+        let syncResult;
+        try {
+          syncResult = await syncAssignment(message.assignment);
+        } catch (error) {
+          log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
+          ws.close(1011, "assignment_sync_failed");
+          return;
+        }
+        if (!syncResult || conn.phase !== "reconciling" || ws.readyState !== WebSocket.OPEN) return;
         clearTimeout(conn.handshakeTimer);
         conn.handshakeTimer = null;
         conn.phase = "reconciled";
@@ -1004,18 +1018,15 @@ export async function startAgent(
         }
         case "assignment": {
           conn.latestAssignmentRevision = message.revision;
-          conn.assignmentQueue = conn.assignmentQueue
-            .then(async () => {
-              if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
-              const syncResult = await packageStore.syncAssignment(message.assignment, fetchTarballOverWs);
-              if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
-              if (message.revision !== conn.latestAssignmentRevision) return;
-              conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
-              conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: syncResult.active });
-            })
-            .catch((error) => {
-              log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
-            });
+          try {
+            const syncResult = await syncAssignment(message.assignment);
+            if (!syncResult || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
+            if (message.revision !== conn.latestAssignmentRevision) return;
+            conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
+            conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: syncResult.active });
+          } catch (error) {
+            log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
+          }
           return;
         }
         case "dispatch": {

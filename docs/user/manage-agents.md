@@ -46,6 +46,8 @@ When plugins run everywhere, the answer is `confirmation_required` and lists wha
 
 After approval, the Agent reconciles and reports `server_unconfirmed` until the first person is connected to that T3 Code server through it.
 
+When the Agent reconnects, it removes local packages for plugins that stopped running on that server and removes old versions of plugins that updated while it was offline.
+
 ### Pair a server from a program
 
 T3 Code pairs servers for people by itself. A program that signs in without T3 Code sends the request on its own:
