@@ -142,7 +142,7 @@ Kiroshi keeps both as plain text, so neither is a place for a password or a toke
 
 ## 2. Read the settings in the backend
 
-`config.read` takes an empty object and returns the invoking user's settings for your plugin alone. It works the same on the Controller and on an Agent:
+`config.read` takes an empty object and returns the invoking user's settings for your plugin alone. A call that no person began, such as a trigger's or a shared job's, gets the team's settings. It works the same on the Controller and on an Agent:
 
 ```js
 // backend.mjs

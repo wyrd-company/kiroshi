@@ -52,7 +52,7 @@ const LIMIT_DESCRIPTIONS = {
   maxDeadlineMs: "Upper bound on any invocation deadline",
   startupTimeoutMs: "Maximum time for worker bootstrap to arm its watchdog and report armed",
   rssPollMs: "Polling interval for the Linux RSS watchdog while a worker runs",
-  maxConcurrentPerUser: "Active workers allowed concurrently for one user",
+  maxConcurrentPerUser: "Active workers allowed concurrently for one user. A thread, and the team, each count as a user for what runs without a person",
   maxConcurrentPerPlugin: "Active workers allowed concurrently for one plugin",
   maxConcurrentTotal: "Total active workers allowed concurrently on one Controller or Agent host, beside at most `maxConcurrentPerUser` checks of what is left to do for a plugin",
   maxQueuedPerUser: "Maximum queued invocations waiting for a slot per user",

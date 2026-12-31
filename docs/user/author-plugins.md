@@ -48,7 +48,7 @@ Declare `kiroshi.pluginId`, `hostApi`, requested `access`, `backend`, and option
 
 Including a `tool: { name, target }` block exposes the operation over `/mcp` as `example.notes__read-note`. Operations without `tool` stay callable from UI widgets, clients, background jobs, and server-side event triggers without being exposed to MCP clients.
 
-To react automatically when a new thread is created on a user's paired server (for example, to initialize workspace state on that server's Agent), declare `backend.triggers` under `backendContract` `1.1`:
+To react automatically when a new thread is created on a T3 Code server that Kiroshi is connected to (for example, to prepare something for the thread on that server's Agent), declare `backend.triggers` under `backendContract` `1.1`:
 
 ```json
 "triggers": [
@@ -61,7 +61,20 @@ To react automatically when a new thread is created on a user's paired server (f
 ]
 ```
 
-Triggers run under the pairing user's authority through the same access, enablement, grant, and placement checks as direct calls, and pass `{ event: "thread.created", thread: { environmentId, threadId } }` as the operation `input`. Thread content stays behind the user's `thread.read` grant: a trigger that needs thread messages or metadata must declare `thread.read` and fetch them through the authorized `thread.read` host operation.
+A trigger runs once for each new thread, however many people use the server, in every place where a service owner runs your plugin. It gets `{ event: "thread.created", thread: { environmentId, threadId } }` as the operation's `input`.
+
+### Know whose call it is
+
+A call belongs to its thread, or to your team when there is no thread. A person stands behind it only when they began it:
+
+| What began the call | Whose it is | Is there a person? |
+| --- | --- | --- |
+| Your page or widget, or another program with a person's Kiroshi session | The thread it names, and otherwise the team | Yes |
+| A new thread, through a trigger | The thread | No |
+| A job with `"scope": "shared"` | The team | No |
+| A job with `"scope": "user"` | The person who turned the job on | Yes |
+
+A call without a person runs wherever a service owner runs your plugin, also when nobody turned the plugin on for themselves. It has no person's settings, data or secrets: `config.read` returns the team's settings, and asking for a person's data is answered with the error `denied`. The person who opened a thread is not told to your plugin, so do not look for them. Such a call cannot use `thread.read` and `thread.command` yet, and gets the error `unavailable`.
 
 ### Say where your plugin runs
 
@@ -79,7 +92,7 @@ A plugin with only a frontend bundle runs no code in these places. They decide w
 
 ## 2. Implement a backend
 
-Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), version `1.3` lets a package with a backend [say where it is meant to run](#say-where-your-plugin-runs), and version `1.4` adds [settings of each user and of service owners alone](plugin-settings.md#ask-each-user-or-only-service-owners), [connections of your plugin's own](#keep-secrets-out-of-settings-and-stored-data) and [a check of what is left to do on a host](#say-what-is-left-to-do-on-a-host). A package must declare a version that has everything it uses.
+Declare the backend contract version you write against. Version `1.1` adds the `config.read` host operation and `backend.triggers` to `1.0`, version `1.2` adds [shared data](#share-data-between-users), version `1.3` lets a package with a backend [say where it is meant to run](#say-where-your-plugin-runs), version `1.4` adds [settings of each user and of service owners alone](plugin-settings.md#ask-each-user-or-only-service-owners), [connections of your plugin's own](#keep-secrets-out-of-settings-and-stored-data) and [a check of what is left to do on a host](#say-what-is-left-to-do-on-a-host), version `1.5` adds [signed calls](signed-calls.md), and version `1.6` lets your plugin [keep data for a thread and for the team](#keep-data-for-a-thread-the-team-or-a-person). A package must declare a version that has everything it uses.
 
 Both runtimes execute inside disposable worker processes under strict memory, message, host-operation, and deadline ceilings (see [Runtime error reference](runtime-errors.md)).
 
@@ -99,9 +112,63 @@ Compile a core WebAssembly v1 binary with **zero imports** and **no JavaScript w
 - Export `alloc(i32) -> i32`, `invoke(i32, i32) -> i32`, and `resume(i32, i32) -> i32`.
 - Return a pointer to a 12-byte little-endian record `[tag, payloadOffset, payloadLength]` pointing to UTF-8 JSON inside `memory`.
 
+### Keep data for a thread, the team or a person
+
+With `backendContract` `1.6`, `state.read` and `state.write` say in `owner` whose each value is. Go down this list and take the first that fits:
+
+| `owner` | Whose it is | Who gets the same value | Refused as `denied` |
+| --- | --- | --- | --- |
+| `thread` | What was made in a thread or belongs to it, such as its links | Everyone who has the thread open, and what runs for the thread without a person | When the call names no thread |
+| `team` | What your plugin knows that is not about one thread | Everyone, in and out of threads | Never |
+| `person` | How a person's own window looks, or what is theirs by nature, such as their name | That person alone | When no person began the call |
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `state.read` | `{ owner, key }` | `{ key, exists, value }`, with a `value` of `null` when there is none |
+| `state.write` | `{ owner, key, value }` | `{ key, written: true }` |
+
+Kiroshi finds the thread and the person from the call. Your plugin cannot name another one. A key holds up to 128 characters and a value up to 64 KB of JSON.
+
+A manifest for `1.6` lists what it uses in `uses`, in place of `access`:
+
+```json
+"uses": ["state.read", "state.write"],
+"backend": {
+  "runtime": "javascript",
+  "module": "backend.mjs",
+  "backendContract": "1.6",
+  "operations": [
+    {
+      "name": "example.links/v1/keep",
+      "input": { "type": "object", "required": ["links"], "properties": { "links": { "type": "array" } } },
+      "result": { "type": "object" },
+      "access": ["state.write"],
+      "thread": "required"
+    }
+  ]
+}
+```
+
+This backend keeps the links of a thread for everyone in it:
+
+```js
+export function invoke({ input }) {
+  return [1, { operation: "state.write", input: { owner: "thread", key: "links", value: input.links } }];
+}
+
+export function resume(outcome) {
+  if (outcome.error) return [2, { code: "example.links/not-saved", message: "The links could not be saved." }];
+  return [0, {}];
+}
+```
+
+The last write wins. When two people can change the same value at the same time and neither may be lost, use the entries of the next section.
+
+Before `1.6` there is no `owner`, and every value is the person's. A package that moves to `1.6` finds those values under `"owner": "person"`. Kiroshi moves none of them, so decide which ones belong to a thread or the team, and write them there in a call of the person who has them.
+
 ### Share data between users
 
-`state.read` and `state.write` keep data for one user. The `shared.*` operations keep entries that every user of your plugin on the same Controller can list, read, change and delete. They work the same on the Controller and on an Agent.
+The `shared.*` operations keep entries for the team that every user of your plugin on the same Controller can list, read, change and delete, each with a revision, so that nobody overwrites a change they have not seen. They work the same on the Controller and on an Agent.
 
 Request `shared.read` to list and read, and `shared.write` to write and delete, and declare a backend with `backendContract` `1.2`. A package without a backend cannot request them. Each user approves both separately from `state.read` and `state.write`, so they know that your plugin shares data.
 
@@ -112,7 +179,7 @@ Request `shared.read` to list and read, and `shared.write` to write and delete, 
 | `shared.write` | `{ key, value, expectedRevision }` | `{ written: true, entry }` or `{ written: false, current }` |
 | `shared.delete` | `{ key, expectedRevision }` | `{ deleted: true }` or `{ deleted: false, current }` |
 
-An entry is `{ key, value, revision, updatedAt, updatedBy }`. Kiroshi records who made the change, and gives your plugin that person's name as `updatedBy: { name }`, or a `name` of `null` when their sign-in provider gives none. Kiroshi never puts a username or email address there, so show something like “Someone” instead.
+An entry is `{ key, value, revision, updatedAt, updatedBy }`. Kiroshi records who made the change, and gives your plugin that person's name as `updatedBy: { name }`, or a `name` of `null` when their sign-in provider gives none or no person began the call. Kiroshi never puts a username or email address there, so show something like “Someone” instead.
 
 - **Pass the revision you last read as `expectedRevision`,** or `null` to create a key that must not exist yet. When someone else changed the entry first, nothing is saved and `current` holds the entry as it is, or `null` when it was deleted. Show it to the user instead of trying again with the new revision.
 - **Give each thing its own key,** such as `prompt/<id>`. Changes to different keys never conflict.
@@ -138,7 +205,7 @@ export function resume(outcome) {
 
 ### Read a thread and act in it
 
-`thread.read` returns the thread that the user runs your plugin in. `thread.command` sends one of T3 Code's thread commands to it, as `{ command, args }`. Both work through the user's connection to that T3 Code server, which has T3 Code's permissions to read projects and threads and to act in them, and no others.
+`thread.read` returns the thread that the user runs your plugin in. `thread.command` sends one of T3 Code's thread commands to it, as `{ command, args }`. Both work through the connection of the user who began the call to that T3 Code server, which has T3 Code's permissions to read projects and threads and to act in them, and no others.
 
 T3 Code refuses two things that need more, because they change the server for everyone who uses it:
 

@@ -26,7 +26,11 @@ Kiroshi keeps three independent controls separate so installing or enabling a pl
 
 1. **Owner package trust:** a service owner stages a package statically, inspects its manifest and detected lifecycle scripts (which Kiroshi never runs), and pins a specific `(pluginId, version, integrity, runtime)` release. Adding a plugin does this and runs it in the places the owner chose, after showing what its code can read in each. A package that is only trusted runs nowhere until it is placed or a policy binding assigns it.
 2. **Layered configuration:** service owners publish versioned team base layers, which apply to everyone at once, while each user changes their own settings in **Settings → Plugins** in Desktop or manages ordered personal layers in `/controller` (applied immediately). A plugin package declares its settings and their limits, and the team base can only make those limits stricter. Enabling a plugin in configuration grants no permission and assigns no target.
-3. **Per-user permission grants:** each user explicitly approves a plugin's declared `required` and `optional` access names. Revoking a grant interrupts the user's in-flight invocations immediately without affecting other users or owner trust.
+3. **Per-user permission grants:** each user explicitly approves a plugin's declared `required` and `optional` access names. Revoking a grant interrupts the user's in-flight invocations immediately without affecting other users or owner trust. What a thread or the team does without a person, such as a trigger or a shared job, needs nobody's approval: it does what the package declares, where a service owner placed the plugin.
+
+## Whose things are
+
+What a plugin does and keeps belongs to the thread it is about, then to the team, and only then to a person. Everyone who opens a thread sees the same. A trigger runs once for a new thread, however many people use its server, and a shared job is the team's, whichever service owner turned it on. A person owns how their own window looks and what is theirs by nature, such as their name.
 
 ## Disposable worker runtimes
 

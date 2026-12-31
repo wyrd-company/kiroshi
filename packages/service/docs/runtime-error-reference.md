@@ -77,7 +77,7 @@ Reports stay persisted across repeated crashes until the Controller applies its 
 | `maxHostOperations` | `64` | Maximum host operation round-trips per invocation. |
 | `defaultDeadlineMs` | `30000` (30 s) | Default Controller-authoritative deadline when the caller does not specify a shorter one (both `deadlineMs` and `deadlineAt` are capped identically at `maxDeadlineMs`, up to `3600000` ms, for validation and invocation). |
 | `startupTimeoutMs` | `5000` (5 s) | Maximum time a worker bootstrap has to arm its watchdog and report `(pid, startTime)`. |
-| `maxConcurrentPerUser` | `4` | Active workers allowed concurrently for one user. |
+| `maxConcurrentPerUser` | `4` | Active workers allowed concurrently for one user. A thread, and the team, each count as a user for what runs without a person. |
 | `maxConcurrentPerPlugin` | `4` | Active workers allowed concurrently for one plugin. |
 | `maxConcurrentTotal` | `16` | Total active workers allowed concurrently on one Controller or Agent host. The [checks of what is left to do](plugin-installation-and-runtimes.md#ask-what-is-left-to-do-on-a-host) are not among them: at most `maxConcurrentPerUser` of those run beside them. |
 | `maxQueuedPerUser` | `32` | Maximum queued callers waiting for slots for one user. |
