@@ -80,33 +80,38 @@ mount({ element, host }) {
   const parts = host.parts!;
   const more = element.ownerDocument.createElement("div");
   more.textContent = "Resets Friday at noon";
-  more.hidden = true;
-  const row = parts.row({
+  element.append(parts.row({
     icon: chartSvg,
     label: "Storefront",
     value: "18 of 30%",
-    expanded: false,
-    activate() {
-      more.hidden = !more.hidden;
-      row.ariaExpanded = String(!more.hidden);
-    },
-  });
-  element.append(row, more);
+    details: more,
+  }));
 }
 ```
 
-- `row()` gives you an empty line to fill. You can also pass `icon` (an SVG string), `label` and a smaller `value`. Long labels and values have an ellipsis and the full text in their tooltip. Append the row directly to `element` so the hover area reaches the same edges as the rows above it.
-- With `activate`, the whole row is a button. For a disclosure, supply its initial `expanded` state and update `aria-expanded` when you show or hide the content. The last arrow points right when closed and down when open. For a menu, pass `menu: true` instead. Its last arrow always points down. A plain action has no arrow.
-- For a separate action, append `parts.iconButton("Try again", retrySvg, retry)` to a noninteractive row in place of its value. The title is both tooltip and accessible name. Keep buttons out of other buttons.
-- `parts.menu(anchor, items)` shows actions and tracks the menu row's `aria-expanded`. For a custom popup, use `parts.popup(anchor, content)` with an element you made. Either call returns a function that closes it. Escape closes it and returns focus to the anchor. Ending the mount closes it too.
+- `row()` gives you an empty line to fill. You can pass `icon` (an SVG string), `label` and a smaller `value`. Long labels and values have an ellipsis and the full text in their tooltip. Append the row directly to `element` so the hover area reaches the same edges as the rows above it.
+- Pass an element as `details` to put it below the label. The row shows and hides it, updates `aria-expanded` and turns the last arrow from right to down. Add `expanded: true` to start open.
+- Use `action: parts.iconButton("Pin budget", pinSvg, pin)` in place of a value. The button sits before the arrow and works independently of the disclosure. The title is both tooltip and accessible name.
+- Use `tone: "warning"` or `tone: "error"` to color the icon and value. With no value, the label takes the tone. Include words that explain the problem.
+- Use `activate` for a plain button or add `menu: true` for a menu trigger. Its last arrow always points down. If you manage a disclosure yourself, pass `expanded` with `activate` and update the trigger button's `aria-expanded` when the content changes.
+- `parts.menu(anchor, items)` tracks the menu trigger's `aria-expanded`. Each item takes a title, an optional SVG icon and an optional `checked` state. Supply `run` for an action or `items` for one level of actions below it.
+- Use `parts.popup(anchor, content)` for your own content. A plain text or search input uses the popup's frame. Both overlay helpers return a function that closes the overlay. A second press on the anchor or Escape closes it and returns focus to the anchor. Ending the mount closes it too.
 
 ```ts
 const row = parts.row({
   icon: chartSvg,
-  label: "Storefront",
+  label: "Choose budget",
   menu: true,
   activate() {
-    parts.menu(row, budgets.map((title) => ({ title, run: () => choose(title) })));
+    parts.menu(row, [{
+      title: "Storefront",
+      icon: chartSvg,
+      items: budgets.map((title) => ({
+        title,
+        checked: title === current,
+        run: () => choose(title),
+      })),
+    }]);
   },
 });
 element.append(row);
@@ -114,7 +119,7 @@ element.append(row);
 
 ### Check your widget beside T3 Code's rows
 
-The [picture check](../../derivation/web/kiroshi/details-pictures.browser.test.tsx) mounts your widget under T3 Code's own controls in Chromium. It checks the card for horizontal overflow and saves each state in light and dark. Use a disposable [Kiroshi build checkout](../../derivation/README.md#build-it). Set `WEB` to the absolute path of its `source/apps/web` directory. The checkout needs its pinned dependencies and Playwright Chromium installed.
+The [picture check](../../derivation/web/kiroshi/details-pictures.browser.test.tsx) mounts your widget under T3 Code's own controls in Chromium. It uses a 1024 × 720 desktop viewport, checks the card for horizontal overflow and saves each state in light and dark. Compare the last arrow with the branch selector and the expanded text with the label above it. Use a disposable [Kiroshi build checkout](../../derivation/README.md#build-it). Set `WEB` to the absolute path of its `source/apps/web` directory. The checkout needs its pinned dependencies and Playwright Chromium installed.
 
 From your plugin repository, bundle a self-contained `widget.mjs` for the browser. Export a default object with one entry per state. Give each a unique lowercase name starting with a letter, using letters, digits and hyphens. Each entry has a normal widget `mount` and can have an async `show(element)` to drive a control or wait for the result. Use your real mount with made-up data. Stub the operations that supply that data. The check runs without a Controller.
 

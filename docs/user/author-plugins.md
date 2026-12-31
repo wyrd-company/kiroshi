@@ -233,7 +233,7 @@ Call backend operations through `host.callOperation(operationName, { target, inp
 
 Give a `thread-details-widget` one line at rest. Kiroshi supplies the left and right space and the divider. Mount the row directly in `element` without an outer margin. When you have nothing to show, clear the element with `element.replaceChildren()` and the space goes away.
 
-With contract `1.4`, use `host.parts.row({ icon, label, value })` for a row with a small value at the end. Choose `expanded` and `activate` to show more underneath it, or `menu: true` and `activate` to open a menu. Use `host.parts.iconButton` for a separate action, `host.parts.menu` for choices and `host.parts.popup` for your own content. You can draw the whole widget yourself too.
+With contract `1.4`, use `host.parts.row({ icon, label, value })` for a row with a small value at the end. Pass an element as `details` to expand it below the label. Replace the value with `action: host.parts.iconButton(title, icon, run)` for a separate button. Use `tone: "warning"` or `tone: "error"` to draw attention to a problem. For choices, use `menu: true` and call `host.parts.menu` from `activate`. Use `host.parts.popup` for your own content. You can draw the whole widget yourself too.
 
 [Drawing in thread details](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#drawing-in-thread-details) shows how to connect the controls and capture your own plugin in dark and light.
 
