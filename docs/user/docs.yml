@@ -99,6 +99,9 @@ products:
               - devcontainer
               - agent-tools
               - upgrade-and-rollback
+              - update-npm
+              - update-container
+              - update-devcontainer
           - group: Explanation
             pages:
               - how-kiroshi-works
@@ -107,6 +110,7 @@ products:
           - group: How-to guides
             pages:
               - deploy-container
+              - update-shared-container
               - keep-secrets-in-openbao
               - manage-agents
               - sign-people-out

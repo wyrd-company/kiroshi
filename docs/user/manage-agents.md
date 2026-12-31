@@ -56,7 +56,50 @@ After approval, `server_unconfirmed` means neither the Agent's own session nor a
 
 When the Agent reconnects, it removes local packages for plugins that stopped running on that server and removes old versions of plugins that updated while it was offline.
 
-### Pair a server from a program
+## Update an Agent
+
+Update the Controller first, then the Agent on every server, one by one. An Agent keeps its approval and connections and needs no backup. To see which servers still run an older version, open a server under **Servers** on the Controller. A combined installation updates its own Agent together with the Controller.
+
+### With npm
+
+Stop the Agent, install the new version, and start the Agent with the command that you used before:
+
+```sh
+npm install --global --omit=dev --ignore-scripts @wyrd-company/kiroshi@0.7.0
+```
+
+### In a container
+
+For an Agent that you started as in [Separate Agent container](deploy-container.md#separate-agent-container):
+
+```sh
+docker pull ghcr.io/wyrd-company/kiroshi:0.7.0 &&
+docker stop kiroshi-agent &&
+docker rm kiroshi-agent &&
+docker run -d --name kiroshi-agent \
+  --network container:<t3-server-container> \
+  -v kiroshi-agent-state:/var/lib/kiroshi \
+  -v /etc/kiroshi/ca.pem:/tls/ca.pem:ro \
+  -e KIROSHI_ROLE=agent \
+  -e KIROSHI_AGENT_CONTROLLER=https://kiroshi.lan:8443 \
+  -e KIROSHI_AGENT_SERVER=http://127.0.0.1:3773 \
+  -e KIROSHI_AGENT_CA_CERT=/tls/ca.pem \
+  ghcr.io/wyrd-company/kiroshi:0.7.0
+```
+
+If you started yours with other settings, use your own command and change only the version at its end.
+
+### In a Dev Container
+
+As the development user. The command restarts the running Agent on the new version:
+
+```sh
+kiroshi-update 0.7.0
+```
+
+A rebuild installs what the Feature's `version` option says, which is the newest version by default. If you stopped the service before, start it with `sudo /command/s6-svc -u /run/service/kiroshi`.
+
+## Pair a server from a program
 
 T3 Code pairs servers for people by itself. A program that signs in without T3 Code sends the request on its own:
 

@@ -77,9 +77,9 @@ Run the update command as the development user:
 kiroshi-update
 ```
 
-[Make a backup](upgrade-and-rollback.md#back-up-before-you-update) before you update a Controller. The command installs the latest release beside the running one, restarts the service on it, and checks that it stays running. The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
+Before you update a Controller from 0.6.1, follow [Update a Controller in a Dev Container](update-devcontainer.md), which makes a backup first. The command installs the latest release beside the running one, restarts the service on it, and checks that it stays running. A service that you stopped stays stopped until you [start it](#stop-and-restart-the-service). The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
 
-- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too, for a Controller together with [a backup from that version](upgrade-and-rollback.md#back-up-before-you-update). The last version that worked stays installed, and a failed update names it. Going back to an installed version needs no network.
+- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too, for a Controller of 0.7.0 only together with [the backup from before](update-devcontainer.md#go-back-to-061). The last version that worked stays installed, and a failed update names it. Going back to an installed version needs no network.
 - Install now and restart later: `kiroshi-update --no-restart`.
 - See the selected, running, and installed versions: `kiroshi-update --status`.
 
