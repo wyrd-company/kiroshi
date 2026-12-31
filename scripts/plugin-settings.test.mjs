@@ -184,6 +184,19 @@ const until = async (check) => {
 };
 
 describe("the settings controller", () => {
+  test("a plugin refusal belongs to the draft and clears one corrected field at a time", async () => {
+    const { settings, server } = await start();
+    const setup = { ready: false, problem: { name: "Use a full name.", key: "Use a public key." } };
+    server.respond = (method) => method === "PUT" && { status: 422, body: { error: { pluginId: P, setup, message: "Invalid." } } };
+    await settings.edit(P, { settings: { name: "Ana", key: "private" } }, { stage: true });
+    assert.equal(await settings.save(P), false);
+    assert.deepEqual(settings.getState().drafts[P].setup, setup);
+    await settings.edit(P, { settings: { key: "public" } }, { stage: true });
+    assert.deepEqual(settings.getState().drafts[P].setup.problem, { name: "Use a full name." });
+    assert.equal(shownValues(settings.getState(), P).settings.key, "public");
+    assert.deepEqual(server.layers, []);
+  });
+
   test("a clean card saves at once and shows the value while it does", async () => {
     const { settings, server } = await start();
     const saving = settings.edit(P, { settings: { limit: 20 } });
@@ -430,6 +443,16 @@ describe("the settings controller", () => {
     assert.deepEqual(settings.getState().drafts, {}, "a plugin's own failed write leaves no draft");
     activation.become({ status: "signed-out", user: null });
     assert.equal((await host.resetSetting("limit")).code, "unauthenticated");
+  });
+
+  test("a replacement sign-in for the same account asks again and drops the old draft", async () => {
+    const { settings, activation } = await start();
+    const valid = settings.session();
+    await settings.edit(P, { settings: { limit: 500 } });
+    activation.become({ signInSignal: new AbortController().signal });
+    assert.equal(valid(), false);
+    assert.deepEqual([settings.getState().configuration, settings.getState().drafts], [null, {}]);
+    await until(() => settings.getState().configuration !== null);
   });
 
   test("one account's settings and drafts never reach the next", async () => {

@@ -205,8 +205,8 @@ function statusOf(configuration: ConfigurationView, plugin: InstalledPlugin | un
   const enabled = Object.hasOwn(configuration.effective.plugins, pluginId) && configuration.effective.plugins[pluginId]!.enabled;
   const missing = plugin ? null : "Your settings name this plugin, but it is not installed.";
   if (plugin?.setup && needsSetup(plugin) && activation.status !== "reconnecting") {
-    const waits = plugin.setup.missing.settings.length > 0 ? "It needs a few details from you." : "It waits until you allow what it wants to do.";
-    return { label: "Set up needed", tone: "warning", problem: `Your team requires this. ${waits}`, needsPerson: true, action: "Set up" };
+    const problem = typeof plugin.setup.problem === "string" ? plugin.setup.problem : "Your team requires this plugin.";
+    return { label: "Set up needed", tone: "warning", problem, needsPerson: true, action: "Set up" };
   }
   if (!enabled) return { label: "Off", tone: "secondary", problem: missing, needsPerson: false };
   if (activation.status === "reconnecting") return { label: "Paused", tone: "secondary", problem: null, needsPerson: false };

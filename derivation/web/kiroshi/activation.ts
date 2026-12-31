@@ -63,7 +63,7 @@ export interface ServiceConfiguration {
   readonly origin: string;
   readonly apiUrl: string;
   readonly eventsUrl: string;
-  /** Whether the setup of a plugin comes before everything else, so that a person who is not signed in has to sign in first. */
+  /** Present and true when the Controller has an identity provider. */
   readonly signInRequired?: boolean;
 }
 
@@ -191,6 +191,8 @@ export type ActivationStatus =
   | "reconnecting";
 
 export interface LiveActivationState {
+  /** Changes on replacement, even when the account stays the same. */
+  readonly signInSignal?: AbortSignal | undefined;
   readonly status: ActivationStatus;
   readonly config: ServiceConfiguration | null;
   readonly user: KiroshiUser | null;
@@ -290,7 +292,7 @@ export interface LiveActivationController {
    * Sends one API request with the user's session. Rejects when the service cannot be reached or
    * the session ended, which also moves this runtime to the matching state.
    */
-  request(path: string, options?: { readonly method?: string; readonly body?: unknown }): Promise<{ readonly status: number; readonly body: unknown }>;
+  request(path: string, options?: { readonly method?: string; readonly body?: unknown; readonly apiVersion?: string }): Promise<{ readonly status: number; readonly body: unknown }>;
   /** Called when the user's configuration, plugins or targets may have changed on the Controller. */
   onServiceChange(listener: () => void): () => void;
   activeTargets(pluginId: string): readonly ActiveTarget[];
@@ -874,6 +876,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     emitState({
       status: state.config ? "signed-out" : "unavailable",
       user: null,
+      signInSignal: undefined,
       pendingSignIn: null,
       activePlugins: Object.freeze([]),
       suspendedByPlugin: Object.freeze(suspended),
@@ -1221,6 +1224,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     onDefinitionsChange(activeEntries);
     emitState({
       status: "signed-in",
+      signInSignal,
       user: manifest.user,
       revision: manifest.revision,
       pendingSignIn: null,
@@ -1274,13 +1278,14 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
   async function activate(token: string, user: KiroshiUser, expectedGen: number): Promise<boolean> {
     if (!state.config) return false;
     const { origin } = state.config;
-    selectPluginSignIn(origin, user, token);
+    const signInSignal = selectPluginSignIn(origin, user, token);
 
     sessionToken = token;
     waitingServers = [];
     remember({ session: token, account: user.userId, signIn: undefined });
     emitState({
       status: "signed-in",
+      signInSignal,
       user,
       pendingSignIn: null,
       ...readChoices(origin, user.userId),
@@ -1382,7 +1387,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
-  async function request(path: string, { method = "GET", body, redirect, limited }: { readonly method?: string; readonly body?: unknown; readonly redirect?: "error"; readonly limited?: boolean } = {}): Promise<{ readonly status: number; readonly body: unknown }> {
+  async function request(path: string, { method = "GET", body, redirect, limited, apiVersion }: { readonly apiVersion?: string; readonly method?: string; readonly body?: unknown; readonly redirect?: "error"; readonly limited?: boolean } = {}): Promise<{ readonly status: number; readonly body: unknown }> {
     const token = sessionToken;
     if (!state.config || !doFetch) throw new KiroshiOperationError("unavailable", "No Kiroshi service is configured.", 503);
     if (!token) throw new KiroshiOperationError("unauthenticated", "Sign in to Kiroshi first.", 401, "missing");
@@ -1390,7 +1395,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     try {
       response = await send(new URL(path, state.config.apiUrl), {
         method,
-        headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        headers: { Authorization: `Bearer ${token}`, ...(apiVersion && { [KIROSHI_API_VERSION_HEADER]: apiVersion }), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         ...(redirect === undefined ? {} : { redirect }),
       }, limited);

@@ -89,6 +89,13 @@ export interface ConfigurationView {
 /** Why a plugin does not run in one of its places, as the service contract names it. */
 export type PlacementReason = "incompatible" | "exposure_unconfirmed" | "agent_pending" | "agent_disconnected" | "server_unavailable" | "server_unconfirmed" | "server_changed" | "reconciling";
 
+/** The plugin checks the saved settings, or a proposed change. A timeout preserves the last decision. */
+export interface SetupStatus {
+  readonly ready: boolean;
+  readonly unavailable?: boolean;
+  readonly problem?: string | Readonly<Record<string, string>>;
+}
+
 /** The parts of a `GET /api/plugins` entry this page reads. */
 export interface InstalledPlugin {
   readonly pluginId: string;
@@ -100,13 +107,9 @@ export interface InstalledPlugin {
   readonly connections?: readonly ConnectionTitle[];
   readonly access: { readonly required: readonly string[]; readonly optional: readonly string[] };
   readonly userGrants: readonly string[];
-  /** How far the person is with a plugin that their team requires. Absent for every other plugin. */
-  readonly setup?: {
-    /** Whether setting it up comes before everything else. */
-    readonly first: boolean;
-    readonly finished: boolean;
-    readonly missing: { readonly settings: readonly string[]; readonly access: readonly string[] };
-  };
+  readonly use?: "required" | "on" | "off";
+  readonly icon?: string;
+  readonly setup?: SetupStatus;
   readonly trust: { readonly revokedAt: string | null };
   /** Where the package came from. Only service owners get it. */
   readonly source?: { readonly owner?: { readonly kind: "scope"; readonly name: string } | { readonly kind: "maintainers"; readonly names: readonly string[] } };
@@ -121,6 +124,8 @@ export interface InstalledPlugin {
 
 /** Changes a save refused, or that wait for the user to finish repairing conflicts. */
 export interface PluginDraft {
+  /** The refusal of this draft, separate from the status of the saved values. */
+  readonly setup?: SetupStatus;
   readonly edit: PluginEdit;
   readonly conflicts: readonly Conflict[];
   /** Why the last save failed, or null before the first one. */
@@ -211,7 +216,7 @@ export function requiredSettingKeys(configuration: ConfigurationView, pluginId: 
 }
 
 /** Whether the person still has to set up a plugin that their team requires. */
-export const needsSetup = (plugin: Pick<InstalledPlugin, "setup"> | undefined): boolean => plugin?.setup?.finished === false;
+export const needsSetup = (plugin: Pick<InstalledPlugin, "use" | "setup"> | undefined): boolean => plugin?.use === "required" && plugin.setup?.ready === false;
 
 /** The account's suggestion for an unset field, never part of the saved settings by itself. */
 export function suggestedSettingValue(schema: SettingSchema, user: Pick<KiroshiUser, "name" | "email"> | null): string | undefined {
@@ -313,12 +318,13 @@ export function settingsSnapshot(configuration: ConfigurationView, pluginId: str
   };
 }
 
-type WriteResult = { readonly ok: true; readonly configuration: ConfigurationView } | Extract<SettingsUpdateResult, { ok: false }>;
+type WriteResult = { readonly ok: true; readonly configuration: ConfigurationView } | (Extract<SettingsUpdateResult, { ok: false }> & { readonly refusal?: { pluginId: string; setup: SetupStatus } });
 
 export function createPluginSettings(activation: LiveActivationController): PluginSettingsController {
   let state = EMPTY;
   const listeners = new Set<() => void>();
   let account: string | null = null;
+  let signIn: AbortSignal | undefined;
   /** Counts sign-ins and sign-outs. An answer to a request from an earlier one is dropped, even for the same user. */
   let sessionSequence = 0;
   let loadSequence = 0;
@@ -353,7 +359,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
     const sequence = ++loadSequence;
     emit({ loading: true });
     try {
-      const [configuration, plugins] = await Promise.all([activation.request("configuration"), activation.request("plugins")]);
+      const [configuration, plugins] = await Promise.all([activation.request("configuration"), activation.request("plugins", { apiVersion: "1.6" })]);
       if (sequence !== loadSequence) return undefined;
       const failed = [configuration, plugins].find((response) => response.status !== 200);
       if (failed) {
@@ -366,7 +372,10 @@ export function createPluginSettings(activation: LiveActivationController): Plug
         loading: false,
         error: null,
         configuration: loadedConfiguration,
-        plugins: (plugins.body as { plugins: readonly InstalledPlugin[] }).plugins,
+        // The existing Settings page still reads the old access lists. API 1.6 no longer sends them.
+        plugins: (plugins.body as { plugins: readonly InstalledPlugin[] }).plugins.map((plugin) =>
+          plugin.access ? plugin : { ...plugin, access: { required: [], optional: [] }, userGrants: [] },
+        ),
       });
       return true;
     } catch (error) {
@@ -426,8 +435,8 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       return { ok: false, code: "revision_conflict", message: "Your personal settings changed in another window. The latest values are loaded; apply this change again." };
     }
     if (status === 422) {
-      const conflicts = (body as { error?: { conflicts?: readonly Readonly<Record<string, unknown>>[] } }).error?.conflicts ?? [];
-      return { ok: false, code: "validation_failed", message: messageOf(body, "The settings are not valid."), conflicts };
+      const { conflicts = [], pluginId, setup } = (body as { error?: { conflicts?: readonly Readonly<Record<string, unknown>>[]; pluginId?: string; setup?: SetupStatus } }).error ?? {};
+      return { ok: false, code: "validation_failed", message: messageOf(body, "The settings are not valid."), conflicts, ...(pluginId && setup && { refusal: { pluginId, setup } }) };
     }
     if (status >= 500) return { ok: false, code: "service_unreachable", message: messageOf(body, `The Kiroshi service failed to save (HTTP ${status}).`) };
     return { ok: false, code: "request_failed", message: messageOf(body, `The Kiroshi service refused the change (HTTP ${status}).`) };
@@ -456,7 +465,9 @@ export function createPluginSettings(activation: LiveActivationController): Plug
 
   function addToDraft(pluginId: string, edit: Partial<PluginEdit>, extra: Partial<PluginDraft> = {}): void {
     const draft = state.drafts[pluginId];
-    setDraft(pluginId, { conflicts: [], message: null, ...draft, ...extra, edit: mergeEdits(draft?.edit ?? NO_EDIT, edit) });
+    const problem = draft?.setup?.problem;
+    const remaining = typeof problem === "object" ? Object.entries(problem).filter(([key]) => !Object.hasOwn(edit.settings ?? {}, key) && !edit.resets?.includes(key)) : [];
+    setDraft(pluginId, { conflicts: [], message: null, ...extra, ...(remaining.length && { setup: { ready: false, problem: Object.fromEntries(remaining) } }), edit: mergeEdits(draft?.edit ?? NO_EDIT, edit) });
   }
 
   /** After writes begun at `began` succeed, drops the unsaved edits they replace and keeps the later ones. */
@@ -482,9 +493,11 @@ export function createPluginSettings(activation: LiveActivationController): Plug
 
   /** Drops one account's settings before another's page renders, and loads again once the service answers. */
   function sync(): void {
-    const { status, user, config } = activation.getState();
+    const { status, user, config, signInSignal } = activation.getState();
     const next = config && user ? `${config.origin}\u0000${user.userId}` : null;
-    if (next !== account) {
+    const replaced = next !== account || signInSignal !== signIn;
+    if (replaced) {
+      signIn = signInSignal;
       account = next;
       sessionSequence += 1;
       loadSequence += 1;
@@ -492,7 +505,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
       editedAt.clear();
       emit(EMPTY);
     }
-    const returned = status === "signed-in" && lastStatus !== "signed-in";
+    const returned = status === "signed-in" && (replaced || lastStatus !== "signed-in");
     lastStatus = status;
     if (returned && followers > 0) void reload();
   }
@@ -596,7 +609,7 @@ export function createPluginSettings(activation: LiveActivationController): Plug
             delete drafts[id];
             continue;
           }
-          drafts[id] = { edit, message: result.message, conflicts: result.conflicts ? ownConflicts(id, result.conflicts) : (current?.conflicts ?? []) };
+          drafts[id] = { edit, ...(result.refusal?.pluginId === id && { setup: result.refusal.setup }), message: result.message, conflicts: result.conflicts ? ownConflicts(id, result.conflicts) : (current?.conflicts ?? []) };
         }
         emit({ drafts });
         return false;
