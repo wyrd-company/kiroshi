@@ -160,7 +160,9 @@ for (const path of ["plugins/trust", "plugins/pin", "v1/changes"]) {
       if (path === "plugins/pin") return controller.api(path, { ...options, body: { ...pin, confirm } });
       return controller.api(path, { ...options, body: { stagedId: staged.stagedId, confirm: staged.targetExposure } });
     };
-    const staged = path === "plugins/trust" && await stage(controller, session, { kind: "local", directory: writePlugin(here.scratch, "1.1.0") });
+    const directory = path === "plugins/trust" && writePlugin(here.scratch, "1.1.0");
+    const prepare = () => directory && stage(controller, session, { kind: "local", directory });
+    let staged = await prepare();
     const read = async () => [
       (await controller.api("plugins", { session })).body.plugins,
       (await controller.api("controller/history", { session })).body,
@@ -168,17 +170,27 @@ for (const path of ["plugins/trust", "plugins/pin", "v1/changes"]) {
     const answer = async (callId) => (await controller.v1("calls", { method: "POST", session, body: { callId, operation: OPERATION, target: { kind: "controller" }, input: {} } })).body.result?.version;
     const before = await read();
     assert.equal(await answer("before"), "1.0.0");
-    const writes = stopWritesAfter(Infinity, { before: "agents.json", once: true });
-    try {
-      const failed = await send();
-      assert.equal(failed.status, 500, JSON.stringify(failed.body));
-      assert.equal(writes.stopped(), "agents.json");
-      assert.ok(writes.passed.includes("plugins.json"));
-    } finally {
-      writes.restore();
+    const journal = join(controller.state, "controller", "adding.json");
+    for (const once of [true, false]) {
+      const writes = stopWritesAfter(Infinity, { before: "agents.json", once });
+      try {
+        const failed = await send();
+        assert.equal(failed.status, 500, JSON.stringify(failed.body));
+        assert.equal(writes.stopped(), "agents.json");
+        assert.ok(writes.passed.includes("plugins.json"));
+      } finally {
+        writes.restore();
+      }
+      assert.equal(existsSync(journal), !once, "only a disk that refused rollback needs recovery");
+      assert.deepEqual(await read(), before);
+      assert.equal(await answer(once ? "after" : "before-restart"), "1.0.0");
     }
+    await here.stop(controller);
+    controller = await here.again(controller);
+    assert.equal(existsSync(journal), false);
     assert.deepEqual(await read(), before);
-    assert.equal(await answer("after"), "1.0.0");
+    assert.equal(await answer("after-restart"), "1.0.0");
+    staged = await prepare();
     const retried = await send();
     assert.ok([200, 201].includes(retried.status), JSON.stringify(retried.body));
     assert.equal(await answer("retry"), "1.1.0");
