@@ -181,15 +181,19 @@ export interface MenuAction extends MenuItemLabel {
 
 export type MenuItem = MenuAction | (MenuItemLabel & { readonly items: readonly MenuAction[]; readonly run?: never });
 
-/** A plain row, a disclosure, or a menu trigger. Update aria-expanded when toggling a disclosure. */
+/** An action takes the place of the value. Supply details for a disclosure the part manages. */
 export type RowOptions = {
   readonly icon?: string;
   readonly label?: string;
-  readonly value?: string;
+  readonly tone?: "warning" | "error";
 } & (
-  | { readonly activate?: () => void; readonly expanded?: never; readonly menu?: never }
-  | { readonly activate: () => void; readonly expanded: boolean; readonly menu?: never }
-  | { readonly activate: () => void; readonly menu: true; readonly expanded?: never }
+  | { readonly value?: string; readonly action?: never }
+  | { readonly action: HTMLButtonElement; readonly value?: never }
+) & (
+  | { readonly details: HTMLElement; readonly expanded?: boolean; readonly activate?: never; readonly menu?: never }
+  | { readonly details?: never; readonly activate?: () => void; readonly expanded?: never; readonly menu?: never }
+  | { readonly details?: never; readonly activate: () => void; readonly expanded: boolean; readonly menu?: never }
+  | { readonly details?: never; readonly activate: () => void; readonly menu: true; readonly expanded?: never }
 );
 
 /** Optional DOM helpers since 1.4. The plugin decides what to mount. */

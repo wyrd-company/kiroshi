@@ -6,6 +6,7 @@ import type {
   MenuItem,
   MountContext,
   RightPanelTabScope,
+  RowOptions,
   SidebarWidgetScope,
   ThreadFieldContribution,
   ThreadScope,
@@ -73,3 +74,21 @@ export const ambiguousItem: MenuItem = { title: "Set budget", run() {}, items: [
 
 // @ts-expect-error a submenu contains actions only
 export const nestedSubmenu: MenuItem = { title: "Set budget", items: [{ title: "More", items: [] }] };
+
+export function rowOptions(action: HTMLButtonElement, details: HTMLElement): RowOptions[] {
+  return [
+    {},
+    { label: "Alex", action, details, expanded: true },
+    { label: "Checkout", tone: "warning", value: "Held", menu: true, activate() {} },
+    { label: "Not saved", tone: "error", action },
+    { expanded: false, activate() {} },
+    // @ts-expect-error a row has one trailing value or action
+    { action, value: "Held" },
+    // @ts-expect-error a menu cannot expand in place
+    { menu: true, expanded: true, activate() {} },
+    // @ts-expect-error a disclosure needs content or a toggle
+    { expanded: false },
+    // @ts-expect-error tones name a state
+    { tone: "red" },
+  ];
+}

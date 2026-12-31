@@ -12,6 +12,7 @@ import type {
   SettingsSectionHost,
   SettingsUpdateResult,
   ViewInstance,
+  ViewParts,
 } from "../src/index.ts";
 import { fakeContainer } from "./support/fake-dom.ts";
 
@@ -874,5 +875,42 @@ describe("settings section writes", () => {
     assert.equal(openedSettings, 1, "openSettings is dropped after suspension");
     assert.equal(capturedHost?.getSettings?.(), null, "getSettings returns null after suspension");
     assert.equal(unsubscribed, 1, "suspending unsubscribes settings listeners");
+  });
+});
+
+describe("view parts", () => {
+  const fallback = {} as ViewParts;
+  const host = { parts: fallback, reportError() {}, openThread() {}, openPage() {} };
+
+  it("uses the host's parts when no factory is supplied", () => {
+    let received: ViewParts | undefined;
+    const { view } = start(({ host }) => { received = host.parts; }, { host });
+    assert.equal(received, fallback);
+    view.dispose();
+  });
+
+  it("binds parts to each attempt's document and aborts the previous signal on remount", () => {
+    const { element } = fakeContainer();
+    const attempts: { doc: Document; signal: AbortSignal; parts: ViewParts }[] = [];
+    const mounts: MountContext<"sidebar-widget">[] = [];
+    const view = hostView(registered((context) => { mounts.push(context); }), {
+      element, scope: scopeA, host,
+      createParts(doc, signal) {
+        const parts = {} as ViewParts;
+        attempts.push({ doc, signal, parts });
+        return parts;
+      },
+    });
+    view.update(scopeB);
+    assert.equal(attempts.length, 2);
+    assert.equal(mounts.length, 2);
+    for (const [index, attempt] of attempts.entries()) {
+      assert.equal(attempt.doc, element.ownerDocument);
+      assert.equal(attempt.signal, mounts[index]!.signal);
+      assert.equal(attempt.parts, mounts[index]!.host.parts);
+    }
+    assert.deepEqual(attempts.map(({ signal }) => signal.aborted), [true, false]);
+    view.dispose();
+    assert.equal(attempts[1]!.signal.aborted, true);
   });
 });

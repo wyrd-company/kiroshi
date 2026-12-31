@@ -5,10 +5,11 @@ import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_ROW_CLASS,
 } from "../../components/chat/threadDetailsPanelStyles";
-import { Menu, MenuItem, MenuPopup } from "../../components/ui/menu";
+import { CheckIcon } from "lucide-react";
+import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSub, MenuSubPopup, MenuSubTrigger } from "../../components/ui/menu";
 import { Popover, PopoverPopup } from "../../components/ui/popover";
 import { cn } from "../../lib/utils";
-import type { ViewParts } from "../frontend-extensions/index.ts";
+import type { MenuAction, MenuItem as Entry, ViewParts } from "../frontend-extensions/index.ts";
 import { iconMask } from "./composer-buttons.ts";
 
 const control = "flex shrink-0 cursor-pointer items-center border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
@@ -34,6 +35,26 @@ function button(doc: Document, activate: () => void, signal: AbortSignal) {
   node.type = "button";
   node.addEventListener("click", activate, { signal });
   return node;
+}
+
+function menuLabel(item: Entry) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {item.icon && <span aria-hidden className="size-4 shrink-0 bg-current text-muted-foreground mask-contain mask-center mask-no-repeat" style={{ maskImage: iconMask(item.icon) }} />}
+      {item.title}
+      {item.items && item.checked && <CheckIcon aria-label="Selected" />}
+    </span>
+  );
+}
+
+function menuAction(item: MenuAction, index: number, close: () => void) {
+  const activate = () => {
+    close();
+    void item.run();
+  };
+  return item.checked === undefined
+    ? <MenuItem key={index} onClick={activate}>{menuLabel(item)}</MenuItem>
+    : <MenuCheckboxItem key={index} checked={item.checked} indicatorPlacement="end" onClick={activate}>{menuLabel(item)}</MenuCheckboxItem>;
 }
 
 function anchorName(anchor: HTMLElement) {
@@ -93,10 +114,13 @@ export function useViewParts() {
       menu(anchor, items) {
         return show(anchor, (close) => (
           <Menu open onOpenChange={(open) => { if (!open) close(); }}>
-            <MenuPopup aria-label={anchorName(anchor)} anchor={anchor} finalFocus={() => anchor}>
-              {items.map(({ title, run }, index) => (
-                <MenuItem key={index} onClick={() => { close(); run(); }}>{title}</MenuItem>
-              ))}
+            <MenuPopup aria-label={anchorName(anchor)} anchor={anchor} align="start" finalFocus={() => anchor}>
+              {items.map((item, index) => item.items ? (
+                <MenuSub key={index}>
+                  <MenuSubTrigger>{menuLabel(item)}</MenuSubTrigger>
+                  <MenuSubPopup>{item.items.map((child, i) => menuAction(child, i, close))}</MenuSubPopup>
+                </MenuSub>
+              ) : menuAction(item, index, close))}
             </MenuPopup>
           </Menu>
         ));
