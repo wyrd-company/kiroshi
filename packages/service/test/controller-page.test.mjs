@@ -119,6 +119,16 @@ test("the visible People table refreshes while the owner keeps editing", async (
   assert.match(view.textContent, /BenNeeds setup/u);
   assert.doesNotMatch(view.textContent, /Could not load/u);
 
+  const table = () => [...view.all()].find(({ tagName }) => tagName === "table");
+  const status = [...view.all()].find(({ id }) => id === "people-save-status");
+  const before = table();
+  const unsaved = status.children[0];
+  assert.equal(unsaved.textContent, "Not saved yet.");
+  tick();
+  await answer(take(path), roster(false));
+  assert.equal(table(), before);
+  assert.equal(status.children[0], unsaved);
+
   tick();
   await answer(take(path), roster(true));
   assert.match(view.textContent, /BenFinished/u);

@@ -105,6 +105,8 @@ export function createPeople({ pluginId, configuration, request, errorOf, instal
     if (number !== readNumber) return quiet ? null : fresh;
     reading = false;
     if (quiet && (!fresh || document.activeElement?.id === "retry-people")) return null;
+    // Keep the selected text and live status intact on an unchanged background read.
+    if (quiet && !failed && JSON.stringify(fresh) === JSON.stringify(people)) return null;
     failed = !answer.ok;
     if (fresh) people = fresh;
     return fresh;
@@ -114,7 +116,6 @@ export function createPeople({ pluginId, configuration, request, errorOf, instal
     if (quiet && (reading || saving || !people?.length || document.activeElement?.id === "retry-people")) return;
     const fresh = await read({ quiet });
     if (quiet && !fresh) return;
-    drawForm();
     drawPeople();
   }
 
