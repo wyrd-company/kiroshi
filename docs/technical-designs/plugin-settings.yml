@@ -32,7 +32,7 @@ proposed-design:
   high-level-overview: >-
     [Sign-in](sign-in.yml) and required setup come before T3 Code. Settings → Plugins lists installed plugins and opens each one's page. Owners choose how to offer a plugin on the Controller.
   settings-integration: |-
-    The derivation attaches through nine anchors in upstream files, without modifying `routeTree.gen.ts`, `SettingsPath`, `SETTINGS_SECTION_LABELS`, `SETTINGS_SECTION_ICONS` or `settingsSearch.ts`:
+    The derivation attaches through eight anchors in upstream files, without modifying `routeTree.gen.ts`, `SettingsPath`, `SETTINGS_SECTION_LABELS`, `SETTINGS_SECTION_ICONS` or `settingsSearch.ts`:
 
     | Upstream file | What Kiroshi adds |
     | --- | --- |
@@ -40,7 +40,6 @@ proposed-design:
     | `apps/web/src/components/settings/SettingsSidebarNav.tsx` | The **Plugins** entry after the stock groups, inside the stock keyboard navigation, with a mark while a plugin needs the person |
     | `apps/web/src/components/settings/SettingsScopeSentence.tsx` | Both routes as device-only, so the machine, project and checkout picker stays hidden and a disconnected T3 Code server never blocks them |
     | `apps/web/src/components/settings/SettingsBreadcrumb.tsx` | **Plugins**, and after it the plugin's title, with **Plugins** as the way back |
-    | `apps/web/src/components/sidebar/SidebarChrome.tsx` | The [sidebar footer](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/web/src/components/sidebar/SidebarChrome.tsx#L377) stays clear of setup, sign-in and update notices |
     | `apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx` | The [return of a sign-in](sign-in.yml) |
     | `apps/web/src/routes/__root.tsx` | The question [whose account](sign-in.yml) a sign-in ended with, the required setup screen, and the part that [connects this window's servers](service-roles.yml) |
     | `apps/web/src/components/ThreadPopoutHost.tsx` | The notice that covers a [thread in its own window](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/web/src/components/ThreadPopoutHost.tsx#L186) while the setup is open |
