@@ -84,6 +84,43 @@ it("shows only what the plugin names, keeps it once it is right and adds what a 
   await done();
 });
 
+it.each([
+  ["names another setting", { ready: false, problem: { signCommits: "Choose whether to sign." } }, "Choose whether to sign.", ["sshPublicKey", "signCommits"]],
+  ["does not come from the plugin", { ready: false, unavailable: true }, "The plugin did not answer. Try again.", ["sshPublicKey"]],
+  ["does not come from the Controller", null, "The plugins could not be loaded", ["sshPublicKey"]],
+])("stays as it was between a save and an answer that %s", async (_name, answer, text, then) => {
+  await using _screen = await openWindow((world) => (world.required = { [ID]: { settings: ["sshPublicKey"] } }));
+  await key().fill(KEY);
+  const seen = new Set<string>();
+  const watch = new MutationObserver(() => seen.add(shown().join()));
+  watch.observe(document.querySelector("dialog[open]")!, { childList: true, subtree: true });
+  const saved = Promise.withResolvers<void>();
+  const release = controller.hold("plugins");
+  controller.world.after["PUT personal"] = saved.resolve;
+  if (answer) controller.world.setup[ID] = answer;
+  else controller.world.broken = true;
+  try {
+    await finish().click();
+    await saved.promise;
+    await vi.waitFor(() => expect(pluginSettings().getState().plugins[0]?.setup).toEqual({ ready: false }));
+    await expect.element(key()).toHaveValue(KEY);
+    expect(shown()).toEqual(["sshPublicKey"]);
+  } finally {
+    release();
+  }
+  await expect.element(page.getByText(text)).toBeVisible();
+  expect(shown()).toEqual(then);
+  watch.disconnect();
+  expect([...seen].filter((settings) => ![["sshPublicKey"], then].map(String).includes(settings))).toEqual([]);
+  // Nothing that the plugin did not ask for is saved with the next Continue, such as the suggested name.
+  controller.world.broken = false;
+  delete controller.world.setup[ID];
+  controller.world.retry = null;
+  await page.getByRole("button", { name: /^(Continue|Try again)$/u }).last().click();
+  await done();
+  expect(controller.settingsOf(ID)).toEqual({ sshPublicKey: KEY });
+});
+
 it("saves nothing that it does not show, also a suggestion", async () => {
   await using _screen = await openWindow((world) => (world.required = { [ID]: { settings: ["sshPublicKey"] } }));
   await expect.element(key()).toBeVisible();

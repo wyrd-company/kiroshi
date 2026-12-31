@@ -36,10 +36,11 @@ function hasValue(value: unknown): boolean {
 
 /**
  * The settings that the plugin names, or all of them when what it says names none, so that the person can still
- * change what it is about. Undefined while the plugin has not said what is missing.
+ * change what it is about. Undefined while the plugin has not said what is missing, as between a save and
+ * its next answer.
  */
 function settingsNamedBy(answer: SetupStatus | undefined, declared: readonly string[]): readonly string[] | undefined {
-  if (!answer || answer.ready || answer.unavailable) return undefined;
+  if (!answer || answer.ready || answer.unavailable || answer.problem === undefined) return undefined;
   const { fields } = problemsFor(answer, []);
   const named = declared.filter((key) => Object.hasOwn(fields, key));
   return named.length > 0 ? named : declared;
