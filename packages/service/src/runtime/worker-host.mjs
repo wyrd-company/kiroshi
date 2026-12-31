@@ -28,6 +28,7 @@ import {
   invalidReply,
   timeoutError,
 } from "./errors.mjs";
+import { createFailureLog, KEPT_OUTPUT_BYTES } from "./failure-log.mjs";
 import { createFrameReader, encodeFrame, FrameError, writeFrame } from "./framing.mjs";
 import { createWorkerJournal } from "./journal.mjs";
 import { explainJsonSchema, validateJsonSchema } from "./json-schema.mjs";
@@ -38,6 +39,8 @@ const BOOTSTRAP_PATH = fileURLToPath(new URL("./worker-bootstrap.mjs", import.me
 const CONTROL_OVERHEAD_BYTES = 4096;
 // How long an exited worker's control channel may stay open before the call fails without its end.
 const EXIT_CHANNEL_GRACE_MS = 1000;
+// How long the rest of an exited worker's error output may take when another process holds it open.
+const OUTPUT_GRACE_MS = 250;
 const SUPPORTED_RUNTIMES = new Set(["javascript", "wasm"]);
 
 /** Resolves a package-relative backend module path and blocks path traversal or symlink escapes. */
@@ -115,6 +118,7 @@ export function createWorkerHost({
   /** Checks of what is left to do wait for each other alone, so that none takes the place of a call. */
   const checkLimiter = createConcurrencyLimiter(limits);
   const active = new Map();
+  const logFailure = createFailureLog(log);
   let recovered = false;
   let closing = false;
 
@@ -175,6 +179,12 @@ export function createWorkerHost({
     let waiterHandle = null;
     let waitedForSlot = false;
     let wakeInbox = null;
+    let isLoaded = false;
+    let invalidReason;
+    let endedEarly = false;
+    /** The end of what the backend wrote to its error output, and when all of it was read. */
+    let output = Buffer.alloc(0);
+    let outputRead = null;
 
     const donePromise = new Promise((resolve) => {
       resolveDone = resolve;
@@ -365,8 +375,14 @@ export function createWorkerHost({
           if (settled) throw new Error("settled");
           const nodeArgs = [`--max-old-space-size=${heapLimitMiB}`, BOOTSTRAP_PATH, String(limits.maxMessageBytes)];
           child = spawn(process.execPath, nodeArgs, {
-            stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+            // A setup check gets what a person just typed, a password too, so its words go nowhere.
+            stdio: ["ignore", "ignore", mode === "setup" ? "ignore" : "pipe", "pipe", "pipe"],
           });
+          if (child.stderr) {
+            child.stderr.on("error", () => {});
+            child.stderr.on("data", (chunk) => (output = Buffer.concat([output, chunk]).subarray(-KEPT_OUTPUT_BYTES)));
+            outputRead = new Promise((resolve) => child.stderr.once("close", resolve));
+          }
           exitPromise = new Promise((resolve) => {
             child.once("exit", (code, sig) => resolve({ code, signal: sig }));
             child.once("error", () => resolve({ code: 1, signal: null }));
@@ -459,6 +475,7 @@ export function createWorkerHost({
         async sendModule() {
           if (settled) throw new Error("settled");
           progress = "in_worker";
+          isLoaded = true;
           const command =
             mode !== "invoke"
               ? {
@@ -516,12 +533,14 @@ export function createWorkerHost({
             if (error instanceof FrameError && (error.code === "message_too_large" || error.code === "invalid_json" || error.code === "empty_frame" || error.code === "truncated_frame")) {
               settle({ outcome: "error", error: invalidReply(), effects, progress });
             } else {
+              endedEarly = true;
               settle({ outcome: "error", error: backendFailed(), effects, progress });
             }
             return;
           }
 
           if (settled) return;
+          if (typeof message?.reason === "string" && /^[a-z_]{1,40}$/u.test(message.reason)) invalidReason = message.reason;
 
           if (mode === "setup") {
             settle({ answer: message?.type === "setup" ? message.answer : undefined });
@@ -720,9 +739,25 @@ export function createWorkerHost({
       if (rssInterval !== null) clearInterval(rssInterval);
       killWorkerNow();
       // Ensure the worker OS process is completely reaped before closing the journal entry and slot.
+      let exit;
       if (exitPromise) {
-        await Promise.race([exitPromise, new Promise((resolve) => setTimeout(resolve, 1000))]);
+        exit = await Promise.race([exitPromise, new Promise((resolve) => setTimeout(resolve, 1000))]);
       }
+      // The plugin's own answer is no failure, and one that never got its module did not fail.
+      const error = mode === "setup" && settleOutcome?.answer === undefined ? (settleOutcome?.error ?? backendFailed("The setup check gave no answer.")) : settleOutcome?.error;
+      if (isLoaded && error && !error.code.includes("/")) {
+        if (outputRead) await Promise.race([outputRead, new Promise((resolve) => setTimeout(resolve, OUTPUT_GRACE_MS))]);
+        logFailure({
+          pluginId,
+          ...(mode === "invoke" ? { operation: operation.name } : { step: mode === "setup" ? "setup" : "load" }),
+          code: error.code,
+          message: error.message,
+          ...(invalidReason && { reason: invalidReason }),
+          ...(endedEarly && exit && { exit: exit.code ?? exit.signal }),
+          ...(outputRead && { output }),
+        });
+      }
+      child?.stderr?.destroy();
       if (journalEntry && isProcessRunning(journalEntry.pid, journalEntry.startTime)) {
         await terminateMatchingProcess(journalEntry.pid, journalEntry.startTime, { waitMs: 500 });
       }

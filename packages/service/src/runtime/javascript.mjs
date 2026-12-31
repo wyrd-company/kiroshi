@@ -6,7 +6,7 @@
 // - Rejects returned Promises or thenables (top-level or nested), malformed tuples, unknown
 //   tags, non-JSON values (undefined, BigInt, circular structures, functions, symbols), and
 //   serialized UTF-8 replies exceeding `maxMessageBytes` as `invalid_reply`.
-// - Maps thrown exceptions to `backend_failed` while withholding raw error messages and stacks.
+// - Maps thrown exceptions to `backend_failed`, with the error for the log and never for the caller.
 import { pathToFileURL } from "node:url";
 
 import { HOST_OPERATIONS } from "@wyrd-company/kiroshi-service-contract";
@@ -69,8 +69,8 @@ export function normalizeJsStepReply(reply, maxMessageBytes) {
   let badValue;
   try {
     badValue = containsInvalidJsValue(rawPayload);
-  } catch {
-    return { kind: "failed" };
+  } catch (error) {
+    return { kind: "failed", error };
   }
   if (badValue) return { kind: "invalid", reason: badValue };
 
@@ -147,8 +147,8 @@ export async function createJsAdapter(modulePath, { maxMessageBytes }) {
       let raw;
       try {
         raw = mod[stepName](message);
-      } catch {
-        return { kind: "failed" };
+      } catch (error) {
+        return { kind: "failed", error };
       }
       return normalizeJsStepReply(raw, maxMessageBytes);
     },

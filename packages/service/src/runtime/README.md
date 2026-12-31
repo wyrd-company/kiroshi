@@ -13,6 +13,7 @@
 | [`watchdog-thread.mjs`](watchdog-thread.mjs) | Dedicated `worker_threads` watchdog monitoring lifeline fd 3 so owner death (`SIGKILL`) terminates unyielding JS and Wasm loops within moments. |
 | [`journal.mjs`](journal.mjs) | Durable per-role `worker-journal.json` store (`0700`/`0600`, atomic `fsync` + `rename` + dir `fsync`) integrated with `@wyrd-company/kiroshi-service-contract`. |
 | [`wasm.mjs`](wasm.mjs) | Core Wasm binary inspector (zero imports, single 32-bit linear `memory` with bounded maximum, exact `alloc`/`invoke`/`resume` signatures) and copy-before-reentry message adapter. |
+| [`failure-log.mjs`](failure-log.mjs) | The `plugin-failed` entry in the log of the machine that ran a backend: what failed, and the last lines of its error output, cut short and limited per plugin. |
 | [`limits.mjs`](limits.mjs) | Default limits (`DEFAULT_LIMITS`) and fair `ConcurrencyLimiter` without cross-user or cross-plugin head-of-line blocking. |
 | [`framing.mjs`](framing.mjs) | Length-prefixed UTF-8 JSON framing enforcing `maxMessageBytes` on the 4-byte length header before buffering. |
 | [`process-identity.mjs`](process-identity.mjs) | OS process start time (`/proc/<pid>/stat`), Linux RSS inspection (`/proc/<pid>/statm`) and identity-verified termination so reused PIDs are never signalled. |

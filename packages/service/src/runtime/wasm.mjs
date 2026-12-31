@@ -16,8 +16,8 @@ const VALTYPE_I32 = 0x7f;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 export class WasmContractError extends Error {
-  constructor(code, message) {
-    super(message);
+  constructor(code, message, options) {
+    super(message, options);
     this.name = "WasmContractError";
     this.code = code;
   }
@@ -261,8 +261,8 @@ export async function createWasmAdapter(inputBytes, { maxMemoryBytes, maxMessage
   let instance;
   try {
     instance = await WebAssembly.instantiate(module, {});
-  } catch {
-    throw new WasmContractError("backend_failed", "WebAssembly module trapped during instantiation.");
+  } catch (cause) {
+    throw new WasmContractError("backend_failed", "WebAssembly module trapped during instantiation.", { cause });
   }
 
   const exports = instance.exports;
@@ -288,8 +288,8 @@ export async function createWasmAdapter(inputBytes, { maxMemoryBytes, maxMessage
     let inputOffset;
     try {
       inputOffset = exports.alloc(encoded.byteLength) >>> 0;
-    } catch {
-      throw new WasmContractError("backend_failed", "WebAssembly backend trapped during allocation.");
+    } catch (cause) {
+      throw new WasmContractError("backend_failed", "WebAssembly backend trapped during allocation.", { cause });
     }
 
     const memBefore = exports.memory.buffer;
@@ -301,8 +301,8 @@ export async function createWasmAdapter(inputBytes, { maxMemoryBytes, maxMessage
     let recordAddress;
     try {
       recordAddress = exports[stepName](inputOffset, encoded.byteLength) >>> 0;
-    } catch {
-      throw new WasmContractError("backend_failed", "WebAssembly backend trapped during execution.");
+    } catch (cause) {
+      throw new WasmContractError("backend_failed", "WebAssembly backend trapped during execution.", { cause });
     }
 
     // Re-read memory.buffer in case the guest grew linear memory during the step call.

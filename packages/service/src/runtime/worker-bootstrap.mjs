@@ -8,12 +8,15 @@
 // 4. Waits inertly for the owner's command (`validate` or `invoke`) on fd 4; exits cleanly without
 //    loading any plugin code if fd 4 closes before a command arrives.
 // 5. Runs exactly one validation or invocation under backend contract 1.0 (JavaScript or Wasm)
-//    and never leaks raw exceptions or stack traces to the owner.
+//    and never sends raw exceptions or stack traces over the control channel. What the plugin threw goes
+//    to the error output, whose end the owner of the machine finds in the log.
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Socket } from "node:net";
+import { inspect } from "node:util";
 import { Worker } from "node:worker_threads";
 
+import { linesOf } from "./failure-log.mjs";
 import { createFrameReader, FrameError, writeFrame } from "./framing.mjs";
 import { classifyStepReply, createJsAdapter, JsContractError, loadJsBackend } from "./javascript.mjs";
 import { readProcessStartTime } from "./process-identity.mjs";
@@ -33,6 +36,15 @@ async function loadWasmBytes(modulePath, maxModuleBytes) {
     throw new WasmContractError("module_too_large", "WebAssembly module exceeds the maximum module byte limit.");
   }
   return bytes;
+}
+
+/** Writes what the plugin threw below what it wrote itself. */
+function tell(thrown) {
+  try {
+    process.stderr.write(`\n${linesOf(inspect(thrown).slice(0, 20_000)).slice(0, 10).join("\n")}\n`);
+  } catch {
+    // It threw something that cannot be shown.
+  }
 }
 
 function armWatchdog() {
@@ -129,6 +141,9 @@ async function main() {
   }
   await send({ type: "armed", pid: process.pid, startTime });
 
+  // Otherwise what a busy plugin writes waits in its own memory: that ends it, and loses its last words.
+  process.stderr._handle?.setBlocking?.(true);
+
   // Step 2: Wait inertly for the owner's single command (`validate` or `invoke`).
   const command = await nextMessage();
   if (!command || typeof command !== "object") {
@@ -193,6 +208,7 @@ async function main() {
         await finish({ type: "validated", ok: false, reason: error.code, message: error.message });
         return;
       }
+      tell(error);
       await finish({ type: "validated", ok: false, reason: "load_failed", message: "The backend module failed to load." });
     }
     return;
@@ -219,7 +235,7 @@ async function main() {
             if (error instanceof WasmContractError && error.code === "invalid_reply") {
               return { kind: "invalid", reason: "wasm_invalid_reply" };
             }
-            return { kind: "failed" };
+            return { kind: "failed", error: error.cause ?? error };
           }
         };
       } else {
@@ -235,6 +251,7 @@ async function main() {
         await finish({ type: "step_invalid", reason: error.code });
         return;
       }
+      tell(error.cause && error instanceof WasmContractError ? error.cause : error);
       await finish({ type: "step_failed" });
       return;
     }
@@ -250,6 +267,7 @@ async function main() {
     for (;;) {
       const outcome = runStep(stepName, stepInput);
       if (outcome.kind === "failed") {
+        tell(outcome.error);
         await finish({ type: "step_failed" });
         return;
       }
