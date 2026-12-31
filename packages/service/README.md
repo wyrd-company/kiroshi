@@ -230,6 +230,7 @@ Sign-in and pairing keep their state in `<state>/controller/`, a folder only the
 | `thread-sessions.json` | SHA-256 digests of approved thread-session credentials with their user, thread context, approved tools and expiry/revocation state |
 | `adapters.json` | SHA-256 digests of registered local Codex stdio adapter credentials bound to each user and paired environment |
 | `jobs.json` | Controller-owned job instances of the team and of each user, durable occurrence records and as-of assignment/pairing history |
+| `triggers.json` | Which triggers started for which new threads in the last hour, so that a restart runs none of them again |
 | `plugin-state.json` | What each plugin keeps for a thread, for the team and for each user, accessed through `state.read` and `state.write` |
 | `plugin-shared-state.json` | Each plugin's entries shared by all its users, with their revisions and the user ID of whoever last changed them, when a person did |
 | `connections.json` | Where each external connection goes, its allowed actions and limits or the plugin it belongs to, and how its credential is kept: the credential itself when the Controller has no OpenBao, and otherwise its place there and the version Kiroshi wrote. No answer returns a credential |

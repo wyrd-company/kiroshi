@@ -149,12 +149,14 @@ export function createExtensions({
     log,
   });
   const triggers = createTriggerRunner({
+    dir,
     accounts,
     pairings,
     agents,
     events,
     plugins,
     dispatcher,
+    clock,
     log,
   });
   pairings.attachEvents(events);

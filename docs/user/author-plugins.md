@@ -61,7 +61,7 @@ To react automatically when a new thread is created on a T3 Code server that Kir
 ]
 ```
 
-A trigger runs once for each new thread, however many people use the server, in every place where a service owner runs your plugin. It gets `{ event: "thread.created", thread: { environmentId, threadId } }` as the operation's `input`.
+A trigger runs at most once for each new thread, however many people use the server. When the server's Agent is away for a moment, the trigger waits for it for up to ten minutes. One that was interrupted does not run again, so do not count on it alone for something a thread cannot do without. It gets `{ event: "thread.created", thread: { environmentId, threadId } }` as the operation's `input`.
 
 ### Know whose call it is
 

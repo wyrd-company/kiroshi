@@ -147,7 +147,8 @@ export function createFakeServers() {
       return release;
     },
     sessions: (serverUrl) => [...servers.get(serverUrl).sessions.values()],
-    emit: (serverUrl, event) => servers.get(serverUrl).watchers.forEach((watcher) => watcher.push(event)),
+    /** With `only`, one connection alone sees the event: the first to watch is 0. */
+    emit: (serverUrl, event, { only } = {}) => [...servers.get(serverUrl).watchers].filter((_, index) => only === undefined || index === only).forEach((watcher) => watcher.push(event)),
     /** Connections the service holds open to a server. */
     open: (serverUrl) => [...connections].filter((connection) => connection.serverUrl === serverUrl).length,
   };

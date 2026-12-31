@@ -10,6 +10,7 @@ import WebSocket from "ws";
 
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
 import { createPairingPolicy, createSafeFetch } from "../extensions/transport.mjs";
+import { TRIGGER_WAIT_MS } from "../extensions/triggers.mjs";
 import { connectionFailure } from "../plugins/connections.mjs";
 import { createAgentPackageStore } from "../plugins/manager.mjs";
 import { runCheck } from "../runtime/check.mjs";
@@ -106,6 +107,7 @@ export async function startAgent(
   let suppressObservationSend = false;
   let lastServerState = "unconfirmed";
   const pendingSessionRejections = new Map();
+  let heldCreations = []; // new threads seen while no Controller could hear of them: { pairingId, event, at }
   const transcripts = [];
 
   const sendObservationHeartbeat = (observation) => {
@@ -133,8 +135,11 @@ export async function startAgent(
     onObservation: (observation) => sendObservationHeartbeat(observation),
     onThreadEvent: (pairingId, event) => {
       if (activeConn && activeConn.phase === "reconciled") {
-        const message = { type: "event", pairingId, event };
-        if (isAgentValue("ThreadEventMessage", message, activeConn.protocol ?? undefined)) activeConn.sendFrame(message);
+        activeConn.sendEvent(pairingId, event);
+      } else if (event.kind === "thread.created") {
+        // A trigger runs for it. Whoever watches threads reads them anew once the Agent is back.
+        heldCreations = heldCreations.filter(({ at }) => Date.now() - at < TRIGGER_WAIT_MS);
+        heldCreations.push({ pairingId, event, at: Date.now() });
       }
     },
     onSessionRejected: ({ pairingId, sessionId, cause }) => {
@@ -344,6 +349,10 @@ export async function startAgent(
           return true;
         }
         return false;
+      },
+      sendEvent(pairingId, event) {
+        const message = { type: "event", pairingId, event };
+        if (isAgentValue("ThreadEventMessage", message, conn.protocol ?? undefined)) conn.sendFrame(message);
       },
       sendHeartbeat(observation) {
         if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
@@ -923,6 +932,9 @@ export async function startAgent(
             sessionId: rejection.sessionId,
             cause: rejection.cause,
           });
+        }
+        for (const { pairingId, event, at } of heldCreations.splice(0)) {
+          if (Date.now() - at < TRIGGER_WAIT_MS && grantedIds.has(pairingId) && heldAfterReconcile.has(pairingId) && event.environmentId === message.environmentId) conn.sendEvent(pairingId, event);
         }
         log("agent-reconciled", { agentId: enrollment.agentId, revision: message.revision, serverState: serverObs.state, active: syncResult.active.length });
         return;

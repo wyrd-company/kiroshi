@@ -803,11 +803,12 @@ export function createOperationDispatcher({
      * coding agent that works in the thread, and `trigger` for an event of it. Whoever calls this vouches for
      * the thread: it comes from the server that runs it, never from what an agent or a plugin says.
      */
-    async invokeForThread({ origin, thread, operation, target = { kind: "thread-server" }, input, deadlineMs, signal = null, callId = `${origin}-${randomUUID()}` }) {
+    async invokeForThread({ origin, thread, operation, target = { kind: "thread-server" }, input, deadlineMs, signal = null, callId = `${origin}-${randomUUID()}`, onInvocationStarted = null }) {
       const outcome = await executeAuthorized({
         caller: { kind: origin, thread, baseRevision: configuration.latestBaseRevision() },
         rawRequest: { callId, operation, target, input, ...(deadlineMs !== undefined ? { deadlineMs } : {}) },
         signal,
+        onInvocationStarted,
       });
       log("operation-dispatched", {
         owner: "thread",
