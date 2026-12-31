@@ -132,12 +132,17 @@ export function withKiroshiPanelStorage(
   rawStorage?: StateStorage | null,
 ): MergedPanelStorage {
   const pluginStorage = resolvePluginStorage(rawStorage);
-  let lastSaved = readRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY);
+  const read = () => readSavedTabs(readRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY));
+  const save = (tabs: Record<string, SavedPluginTabs>) =>
+    writeRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY, Object.keys(tabs).length ? JSON.stringify(tabs) : null);
+  // Keep this window's own snapshot separate from the other windows' writes.
+  let baseline: Record<string, SavedPluginTabs> = {};
 
   const mergeIntoStock = (
     stock: StorageValue<PanelRecordFields> | null,
   ): StorageValue<PanelRecordFields> | null => {
-    const pluginTabs = Object.entries(readSavedTabs(lastSaved));
+    baseline = read();
+    const pluginTabs = Object.entries(baseline);
     if (pluginTabs.length === 0) return stock;
     const base = stock ?? { version, state: { byThreadKey: {} } };
     const existingThreads = (base.state.byThreadKey ?? {}) as Record<
@@ -209,37 +214,39 @@ export function withKiroshiPanelStorage(
           isOpen: thread.isOpen && stock.length > 0,
         };
       }
-      const next =
-        Object.keys(plugins).length > 0 ? JSON.stringify(plugins) : null;
-      if (next !== lastSaved) {
-        writeRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY, next);
-        lastSaved = next;
+      const changed = new Set([...Object.keys(baseline), ...Object.keys(plugins)]);
+      for (const key of changed) {
+        if (JSON.stringify(plugins[key]) === JSON.stringify(baseline[key])) changed.delete(key);
+      }
+      if (changed.size) {
+        const current = read();
+        for (const key of changed) {
+          const tabs = plugins[key];
+          if (tabs) current[key] = tabs;
+          else delete current[key];
+        }
+        save(current);
+        baseline = plugins;
       }
       return storage.setItem(
         name,
-        next === null
-          ? value
-          : { ...value, state: { ...value.state, byThreadKey: threads } },
+        Object.keys(plugins).length
+          ? { ...value, state: { ...value.state, byThreadKey: threads } }
+          : value,
       );
     },
     removeItem(name) {
-      if (lastSaved !== null) {
-        writeRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY, null);
-        lastSaved = null;
-      }
+      baseline = {};
+      save({});
       return storage.removeItem(name);
     },
     forget(key) {
-      if (lastSaved !== null) {
-        const current = readSavedTabs(lastSaved);
-        if (Object.hasOwn(current, key)) {
-          delete current[key];
-          const next =
-            Object.keys(current).length > 0 ? JSON.stringify(current) : null;
-          writeRawItem(pluginStorage, KIROSHI_PANEL_STORAGE_KEY, next);
-          lastSaved = next;
-        }
+      const current = read();
+      if (Object.hasOwn(current, key)) {
+        delete current[key];
+        save(current);
       }
+      delete baseline[key];
       storage.forget(key);
     },
   };

@@ -183,3 +183,22 @@ test("falls back to in-memory plugin storage when window.localStorage getter thr
     else Object.defineProperty(globalThis, "window", { configurable: true, value: previousWindow });
   }
 });
+
+test("two windows keep independent tabs through reload and forget a thread saved elsewhere", () => {
+  const { entries, open } = setup();
+  const a = open();
+  const b = open();
+  a.getItem(stockKey);
+  b.getItem(stockKey);
+  const x = panel([plugin], plugin.id);
+  const y = panel([nextPlugin], nextPlugin.id);
+  a.setItem(stockKey, state({ x }));
+  b.setItem(stockKey, state({ y }));
+  assert.deepEqual(open().getItem(stockKey).state.byThreadKey, { x, y });
+  assert.doesNotMatch(entries.get(stockKey), /kiroshi/u);
+  b.forget("x");
+  a.setItem(stockKey, state({ x, z: x }));
+  assert.deepEqual(JSON.parse(entries.get(KIROSHI_PANEL_STORAGE_KEY)), { y, z: x });
+  a.setItem(stockKey, state({}));
+  assert.deepEqual(open().getItem(stockKey).state.byThreadKey, { y });
+});
