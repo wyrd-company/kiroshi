@@ -109,6 +109,8 @@ Kiroshi asks such a plugin what is left by itself, once it runs on a server and 
 2. Open **People** to see who has **Finished** and who **Needs setup**. The plugin checks whether each person is ready. Anyone who needs setup [finishes it](use-plugins.md#when-the-setup-comes-before-everything-else) before using Kiroshi. Only that person sees their values and the plugin’s messages. The table refreshes while you keep it open.
 3. To lift the requirement, choose **On by default** or **Optional** and **Save**.
 
+If one plugin cannot start or takes too long to answer, people who have finished its setup stay ready. Everyone still gets the list of plugins, with the other setup results. Anyone waiting for that plugin can choose **Try again** when it recovers. You do not need to restart the Controller for this check.
+
 ![An owner adds Commit Identity as Required and opens People to check readiness](assets/controller-plugin-people.gif)
 
 ![The People tab shows the saved choice and each person's setup status](assets/controller-plugin-people.png)
