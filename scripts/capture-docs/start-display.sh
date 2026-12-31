@@ -3,7 +3,7 @@
 set -eu
 # Containers on the host's network share its X sockets, so each run takes a display of its own.
 export DISPLAY=:$((100 + RANDOM % 900))
-Xvfb "$DISPLAY" -screen 0 1440x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+Xvfb "$DISPLAY" -screen 0 1920x1000x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
 for _ in $(seq 100); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
 eval "$(dbus-launch --sh-syntax)"
 mkdir -p ~/.local/share/keyrings

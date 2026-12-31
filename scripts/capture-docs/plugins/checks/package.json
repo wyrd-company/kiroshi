@@ -1,0 +1,19 @@
+{
+  "name": "@northwind/kiroshi-checks",
+  "version": "1.0.0",
+  "type": "module",
+  "kiroshi": {
+    "pluginId": "northwind.checks",
+    "hostApi": "^1.0.0",
+    "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><rect width=\"48\" height=\"48\" rx=\"11\" fill=\"#be123c\"/><g transform=\"translate(12 12)\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\"/></g></svg>",
+    "uses": [],
+    "configuration": {
+      "title": "Checks",
+      "description": "Says when a check of the branch failed.",
+      "settings": {}
+    },
+    "frontend": {
+      "module": "frontend.mjs"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@northwind/kiroshi-releases",
+  "version": "1.0.0",
+  "type": "module",
+  "kiroshi": {
+    "pluginId": "northwind.releases",
+    "hostApi": "^1.0.0",
+    "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><rect width=\"48\" height=\"48\" rx=\"11\" fill=\"#b45309\"/><g transform=\"translate(12 12)\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 15v5s3-.5 4-2c1-1.500 0-5 0-5\"/><path d=\"M4.500 16.500c-1.500 1.300-2 5-2 5s3.700-.500 5-2c.700-.800.700-2.100-.100-2.900a2.200 2.200 0 0 0-2.900-.100z\"/><path d=\"M9 12a22 22 0 0 1 2-4A12.900 12.900 0 0 1 22 2c0 2.700-.800 7.500-6 11a22.400 22.400 0 0 1-4 2z\"/><path d=\"M9 12H4s.500-3 2-4c1.600-1.100 5 0 5 0\"/></g></svg>",
+    "uses": [],
+    "configuration": {
+      "title": "Releases",
+      "description": "Shows which release the work of a thread goes out with.",
+      "settings": {}
+    },
+    "frontend": {
+      "module": "frontend.mjs"
+    }
+  }
+}

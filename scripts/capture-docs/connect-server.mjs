@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Regenerates plugin-on-your-server.gif of the user documentation, in unmodified T3 Code Desktop:
+// Connects one server in unmodified T3 Code Desktop, checks that the window stays as it was, and records it:
 //
-//   node scripts/capture-docs/connect-server.mjs --build <out>
+//   node scripts/capture-docs/connect-server.mjs --build <out> --out <recording.gif>
 //
-// It takes what capture.mjs takes, except `--git-identity`. The T3 Code server is Desktop's own, a real
+// It takes the `--build`, `--input` and `--network` that desktop.mjs reads. The T3 Code server is Desktop's own, a real
 // Kiroshi Agent runs beside it, and the window connects the two when Ben turns Host Monitor on. The people,
 // the identity provider and the plugin are made up.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,9 +15,9 @@ import { parseArgs } from "node:util";
 import { loadIdentity } from "../../packages/service/src/identity.mjs";
 import { readCallbackPage, signIn } from "../../packages/service/test/support/extensions.mjs";
 import { enrollAndApproveAgent, startController, startOidcProvider, writePluginPackage } from "../../packages/service/test/support/policy-helpers.mjs";
-import { cleanups, PEOPLE, record, run, showPointer, signInFromSettings, sleep, startDesktop } from "./capture.mjs";
+import { cleanups, PEOPLE, record, run, showPointer, signInFromSettings, sleep, startDesktop } from "./desktop.mjs";
 
-const { values } = parseArgs({ strict: false, options: { build: { type: "string" }, out: { type: "string", default: fileURLToPath(new URL("../../docs/user/assets/plugin-on-your-server.gif", import.meta.url)) } } });
+const { values } = parseArgs({ strict: false, options: { build: { type: "string" }, out: { type: "string", default: "connect-server.gif" } } });
 const ID = "acme.host-monitor";
 export const MESSAGE = "Make the shop's front page load faster on phones";
 

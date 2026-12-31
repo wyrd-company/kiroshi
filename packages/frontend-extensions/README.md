@@ -1,6 +1,6 @@
 # Kiroshi frontend extensions
 
-This package holds the TypeScript form of the [frontend extension contract](../../docs/specifications/frontend-extensions.yml): the eight extension points a plugin's browser bundle contributes to in the Kiroshi frontend, and the rules the extension runtime applies to them. Read the [frontend plugin authoring guide](AUTHORING.md) for packaging, live operation wiring, targeting, and lifecycle conventions. The contract's values are defined by the JSON Schema [frontend-extensions.schema.v1.json](../../docs/specifications/frontend-extensions.schema.v1.json) beside the specification, and this package generates its data types and limits from it.
+This package holds the TypeScript form of the [frontend extension contract](../../docs/specifications/frontend-extensions.yml): the extension points a plugin's browser bundle contributes to in the Kiroshi frontend, and the rules the extension runtime applies to them. Authors read [Show a plugin in T3 Code](../../docs/user/plugin-interface.md), and [AUTHORING.md](AUTHORING.md) says how to take pictures of a plugin beside T3 Code's rows. The contract's values are defined by the JSON Schema [frontend-extensions.schema.v1.json](../../docs/specifications/frontend-extensions.schema.v1.json) beside the specification, and this package generates its data types and limits from it.
 
 | Path | Holds |
 | --- | --- |

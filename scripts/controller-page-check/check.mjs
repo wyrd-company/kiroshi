@@ -1016,7 +1016,6 @@ try {
       ["history-computer-light.png", "controller-team-history.png"],
       ["import-computer-light.png", "controller-team-import.png"],
       ["retry-computer-light.png", "controller-server-retry.png"],
-      ["start-installed-computer-light.png", "controller-plugins.png"],
       ["add-list-computer-light.png", "controller-add-list.png"],
       ["add-one-computer-light.png", "controller-add-plugin.png"],
       ["plugin-overview-computer-light.png", "controller-plugin.png"],
@@ -1025,7 +1024,8 @@ try {
       ["update-computer-light.png", "controller-update-plugin.png"],
       ["update-unfit-computer-light.png", "controller-update-unfit.png"],
       ["updating.gif", "controller-update-plugin.gif"],
-      ["settings-computer-light.png", "controller-plugin-settings.png"],
+      // Down to the first value that people cannot change. The rest of the page is every other kind of setting.
+      ["settings-computer-light.png", "controller-plugin-settings.png", 1905],
       ["settings-two-owners-closer.png", "controller-plugin-settings-two-owners.png"],
       ["settings.gif", "controller-plugin-settings.gif"],
       ["step-computer-light.png", "controller-plugin-step.png"],
@@ -1037,7 +1037,11 @@ try {
       ["plugin-people-computer-light.png", "controller-plugin-people.png"],
       ["requiring.gif", "controller-plugin-people.gif"],
     ];
-    for (const [from, to] of captures) if (existsSync(join(out, from))) copyFileSync(join(out, from), join(assets, to));
+    for (const [from, to, height] of captures) {
+      if (!existsSync(join(out, from))) continue;
+      if (height) execFileSync("ffmpeg", ["-v", "error", "-y", "-i", join(out, from), "-vf", `crop=in_w:${height}:0:0`, join(assets, to)]);
+      else copyFileSync(join(out, from), join(assets, to));
+    }
   }
 } catch (error) {
   report.error = error.message;

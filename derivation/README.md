@@ -122,17 +122,9 @@ Retention keeps the loaded document working. A new document request, such as Rel
 
 `scripts/plugin-status.test.mjs` covers every state, and `scripts/plugin-settings.test.mjs` the last two files. [`web/kiroshi/settings-page.browser.test.tsx`](web/kiroshi/settings-page.browser.test.tsx) walks the list and the pages against a made-up Controller, and [`web/kiroshi/required-setup.browser.test.tsx`](web/kiroshi/required-setup.browser.test.tsx) sets up a required plugin as a new person does. [`web/kiroshi/setup-first.browser.test.tsx`](web/kiroshi/setup-first.browser.test.tsx) covers a window in the middle of work and takes every way out. All three run with upstream's `browser` suite. The states have the words that the Controller's page gives them in [`words.js`](../packages/service/src/extensions/ui/words.js), so change both together. The [plugin settings design](../docs/technical-designs/plugin-settings.yml) gives the rules.
 
-When the look of the list or of a plugin's page changes, capture the documentation media again, `settings-plugins.png`, `settings-plugins.gif` and `settings-plugin.png` in `docs/user/assets/`, from a finished build:
+When the look of anything in this app changes, take the pictures of the user documentation again with [`capture.mjs`](../scripts/capture-docs/README.md), from a finished build. The picture tests below are for looking at a change in all its states.
 
-```sh
-node scripts/kiroshi-build.mjs build --input release-inputs/v0.1.18.json --out <out>
-npm pack @wyrd-company/kiroshi-plugin-git-identity@^0.3.0 --pack-destination <out> && tar -xzf <out>/wyrd-company-kiroshi-plugin-git-identity-*.tgz -C <out>
-node scripts/capture-docs/capture.mjs --build <out> --git-identity <out>/package
-```
-
-[`capture.mjs`](../scripts/capture-docs/capture.mjs) needs Docker and ffmpeg. It runs unmodified Desktop in a container against a synthetic service with five plugins, among them the example package of [Add settings to a plugin](../docs/user/plugin-settings.md). It finds the plugin that needs a permission in the list, allows it, and shows the page of the real Git Identity, which the guide uses as its example, with a person's details. The picture needs the settings that Git Identity has since 0.3.0. To show a version that npm does not have, run `npm pack` with the path of `packages/git-identity` in a checkout of [kiroshi-plugins](https://github.com/wyrd-company/kiroshi-plugins) instead. Beside another T3 Code server, run it in a container and pass `--network container:<id>`, because Desktop starts a server of its own.
-
-Capture the sign-in and required setup screens from an applied checkout with dependencies installed, as for the [sidebar](#sidebar-extensions). Run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/host/setup-pictures.browser.test.tsx` in `apps/web`. The test opens the app with a simulated Controller and T3 Code server, checks the accessibility tree and records the steps in `src/kiroshi/host/pictures/`. Copy `signin-dark-1280.png` and `setup-light-1280.png` to `docs/user/assets/` as `kiroshi-sign-in.png` and `kiroshi-required-setup.png`.
+To look at the sign-in and required setup screens in every state, use an applied checkout with dependencies installed, as for the [sidebar](#sidebar-extensions). Run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/host/setup-pictures.browser.test.tsx` in `apps/web`. The test opens the app with a simulated Controller and T3 Code server, checks the accessibility tree and records the steps in `src/kiroshi/host/pictures/`.
 
 When a new release changes how T3 Code listens for keys, hosts its dialogs or draws threads in their own windows, cover a running turn in that Desktop, press a few shortcuts and take the cover away: the anchors of `KiroshiSetup`, `KiroshiPopoutCover` and `isCovered` do not notice such a change.
 
@@ -151,10 +143,10 @@ When a new release changes how T3 Code listens for keys, hosts its dialogs or dr
 
 [`web/kiroshi/servers.tsx`](web/kiroshi/servers.tsx) tells Kiroshi's runtime which T3 Code servers this window has, and makes the pairing link for one that a plugin of the signed-in person waits for. It stands beside the question about the account in `__root.tsx`, draws nothing, and is the only file that uses the person's own access to a server: it calls the stock `createPairingCredential` command once for each link. [`web/kiroshi/activation.ts`](web/kiroshi/activation.ts) asks the Controller which servers wait, decides when to try, and sends the link. The [service roles](../docs/technical-designs/service-roles.yml) `connecting-servers` section gives the rules.
 
-`packages/service/test/connect-servers.test.mjs` runs the runtime against a real Controller and Agents. [`web/kiroshi/servers.browser.test.tsx`](web/kiroshi/servers.browser.test.tsx) checks what is asked of T3 Code, and runs with upstream's `browser` suite. When a new release changes pairing links or their permissions, connect one server in that Desktop. [`connect-server.mjs`](../scripts/capture-docs/connect-server.mjs) does that, checks that the window stays as it was, and records the result. It takes the same options as `capture.mjs` above, except `--git-identity`:
+`packages/service/test/connect-servers.test.mjs` runs the runtime against a real Controller and Agents. [`web/kiroshi/servers.browser.test.tsx`](web/kiroshi/servers.browser.test.tsx) checks what is asked of T3 Code, and runs with upstream's `browser` suite. When a new release changes pairing links or their permissions, connect one server in that Desktop. [`connect-server.mjs`](../scripts/capture-docs/connect-server.mjs) does that, checks that the window stays as it was, and records the result. Desktop starts a server of its own on the host's network. Beside another one, run it in a container and pass `--network container:<id>`:
 
 ```sh
-node scripts/capture-docs/connect-server.mjs --build <out>
+node scripts/capture-docs/connect-server.mjs --build <out> --out <recording.gif>
 ```
 
 ### Identity and notices
@@ -214,7 +206,7 @@ The [thread contribution edits](thread-contributions.mjs) add a widget region af
 
 The default build has an empty registry and no synthetic fixture API. `node --test scripts/thread-panel-focus.test.mjs scripts/thread-panel-storage.test.mjs scripts/frontend-registry.test.mjs` verifies panel focus, persistence, and registry behavior. For a synthetic extension build (for example, during a thin Desktop version-bump or final epic acceptance smoke check), build with `--change-set derivation/fixtures/thread-panels-change-set.mjs` or `--change-set derivation/fixtures/combined-change-set.mjs`.
 
-The [widget picture check](../packages/frontend-extensions/AUTHORING.md#check-your-widget-beside-t3-codes-rows) also runs in a plugin repository. For Kiroshi's examples, run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/host/details-pictures.browser.test.tsx` in the applied checkout's `apps/web` directory. The guide shows the top of the closed and open cards. From `src/kiroshi/host/pictures`, use `magick \( closed-light.png -crop 300x136+20+15 +repage \) \( open-light.png -crop 300x157+20+15 +repage \) -background white +append -strip details-widget.png` to refresh the comparison in `docs/user/assets`.
+The [widget picture check](../packages/frontend-extensions/AUTHORING.md#check-your-widget-beside-t3-codes-rows) also runs in a plugin repository. For Kiroshi's examples, run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/host/details-pictures.browser.test.tsx` in the applied checkout's `apps/web` directory.
 
 ### Composer buttons
 
@@ -224,7 +216,7 @@ One of the [composer edits](composer-changes.mjs) places [`ComposerButtons.tsx`]
 
 The [conversation edits](conversation-changes.mjs) supply the active chat to [the views](web/kiroshi/ConversationPlaces.tsx) under messages, beside the panel toggles and around the message box. Check both locations of assistant actions when updating the timeline. The context strip can be absent, so the host also has a strip for contributions alone. [Cite buttons](web/kiroshi/CiteButtons.tsx) use the stock comment editor's textarea and draft callback. [Thread and group menus](web/kiroshi/ConversationMenus.tsx) use the respective stock menus in the sidebar. Keep thread menu labels aligned with the stock text-only entries on the web and Desktop. Group menus show icons. Only actions at the end of a menu path can be checked.
 
-To check the placements, run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run --maxWorkers=1 src/kiroshi/host/conversation.browser.test.tsx` in the applied checkout's `apps/web`. The fixture turns on thread groups and the context strip, and enables the microphone for comparison in the citation editor. The pictures in `src/kiroshi/host/pictures` include each place with and without the plugin. Crop the comment editor from `light-1120-with-cite.png` for `docs/user/assets/citation-comment.png`.
+To check the placements, run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run --maxWorkers=1 src/kiroshi/host/conversation.browser.test.tsx` in the applied checkout's `apps/web`. The fixture turns on thread groups and the context strip, and enables the microphone for comparison in the citation editor. The pictures in `src/kiroshi/host/pictures` include each place with and without the plugin.
 
 ### Checking a message
 
@@ -239,7 +231,7 @@ To check the placements, run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run --ma
 | [`web/message-check/MessageChecks.tsx`](web/message-check/MessageChecks.tsx) | The line while a message is checked, the choices, and the row that stands in for choices that are not drawn |
 | [`web/message-check/example.fixture.ts`](web/message-check/example.fixture.ts) | The example plugin, a daily allowance for each coding agent |
 
-[`web/message-check/message-check.browser.test.tsx`](web/message-check/message-check.browser.test.tsx) walks all of it in the whole app, and runs with upstream's `browser` suite. When the look changes, take the pictures again, as for the [sidebar](#sidebar-extensions), with `src/kiroshi/message-check/pictures.browser.test.tsx`. `kept-light.png` is `message-check.png` in `docs/user/assets/`.
+[`web/message-check/message-check.browser.test.tsx`](web/message-check/message-check.browser.test.tsx) walks all of it in the whole app, and runs with upstream's `browser` suite. When the look changes, take the pictures again, as for the [sidebar](#sidebar-extensions), with `src/kiroshi/message-check/pictures.browser.test.tsx`.
 
 ### Composer text and app actions
 
@@ -258,13 +250,13 @@ The [composer edits](composer-changes.mjs) add `refuses` and `insertTextAtCursor
 | [`web/sidebar/example.fixture.ts`](web/sidebar/example.fixture.ts) | The example plugin, with a page and two fields |
 | [`web/sidebar/app.fixture.ts`](web/sidebar/app.fixture.ts), [`web/sidebar/team.fixture.ts`](web/sidebar/team.fixture.ts) | The whole app with a made-up team's threads, for the browser tests |
 
-The filter applies in the stock `useSidebarThreads`, right after the stock partition by project, so shelves, counts and search follow it. [`web/sidebar/sidebar.browser.test.tsx`](web/sidebar/sidebar.browser.test.tsx) walks all of it in the whole app, and runs with upstream's `browser` suite. When the look changes, take the pictures again, `sidebar-plugins.png` in `docs/user/assets/` among them, from an applied checkout with its dependencies installed:
+The filter applies in the stock `useSidebarThreads`, right after the stock partition by project, so shelves, counts and search follow it. [`web/sidebar/sidebar.browser.test.tsx`](web/sidebar/sidebar.browser.test.tsx) walks all of it in the whole app, and runs with upstream's `browser` suite. When the look changes, take the pictures of each state from an applied checkout with its dependencies installed:
 
 ```sh
 cd <checkout>/apps/web
 VITE_KIROSHI_PICTURES=1 pnpm exec vp test run src/kiroshi/sidebar/pictures.browser.test.tsx
 ```
 
-They are in `src/kiroshi/sidebar/pictures/` of that checkout. Run the same command with `dots.browser.test.tsx` in place of `pictures.browser.test.tsx` and `--silent=false` for the page and overflow dots beside the stock gift in both themes at 1280 and 390 px. The test logs the size, computed colour and centre relative to the icon’s top right. Crop the bottom left 246 by 47 pixels of `dot-1280-light.png` for `docs/user/assets/sidebar-dot.png`.
+They are in `src/kiroshi/sidebar/pictures/` of that checkout. Run the same command with `dots.browser.test.tsx` in place of `pictures.browser.test.tsx` and `--silent=false` for the page and overflow dots beside the stock gift in both themes at 1280 and 390 px. The test logs the size, computed colour and centre relative to the icon’s top right.
 
 The default change set contains no synthetic fixture modules. Use `--change-set derivation/fixtures/sidebar-change-set.mjs` (or `derivation/fixtures/combined-change-set.mjs`) only when building a synthetic fixture output, which has the example plugin and a retired widget that must stay absent. `node --test scripts/sidebar-anchors.test.mjs` verifies that a missing page or field hook reports its extension point and upstream file.
