@@ -1897,7 +1897,7 @@
       "additionalProperties": false
     },
     "MissingSetup": {
-      "description": "API 1.3. The required settings a person still needs to fill in. This lists their keys and omits their values. `access` is always empty.",
+      "description": "Legacy setup details. Both lists are empty. Personal messages belong to SetupStatus.",
       "type": "object",
       "properties": {
         "settings": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/SettingKey" } },
@@ -1910,7 +1910,7 @@
       "description": "API 1.3. How far the caller is with a required plugin: the `setup` of each one in `GET /plugins`, which leaves it out for a plugin that is not required.",
       "type": "object",
       "properties": {
-        "first": { "type": "boolean", "description": "Whether setting it up comes before everything else in T3 Code. Otherwise the caller is reminded." },
+        "first": { "type": "boolean", "description": "True for every required plugin." },
         "finished": { "type": "boolean", "description": "Whether nothing is missing." },
         "missing": { "$ref": "#/$defs/MissingSetup" }
       },
@@ -1932,7 +1932,7 @@
               "enabled": { "type": "boolean", "description": "Whether the plugin is on for this person, including when the service owner requires it." },
               "finished": { "type": "boolean", "description": "Whether nothing is missing." },
               "missing": { "$ref": "#/$defs/MissingSetup" },
-              "unset": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/SettingKey" }, "description": "Every setting of the person's own that has no value a save would accept now, required or not. It tells an owner whom a further requirement would ask." }
+              "unset": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/SettingKey" }, "description": "Empty for compatibility. Only the person sees their setup messages." }
             },
             "required": ["user", "enabled", "finished", "missing", "unset"],
             "additionalProperties": false
@@ -1951,7 +1951,7 @@
         "origin": { "type": "string", "minLength": 1, "maxLength": 512 },
         "apiUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
         "eventsUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
-        "signInRequired": { "type": "boolean", "description": "API 1.3. Whether people have to sign in before everything else: true while the setup of any required plugin comes first. It names no plugin." }
+        "signInRequired": { "type": "boolean", "description": "True when an identity provider is configured. Omitted without sign-in." }
       },
       "required": ["kind", "version", "origin", "apiUrl", "eventsUrl"],
       "additionalProperties": false

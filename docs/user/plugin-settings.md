@@ -124,7 +124,6 @@ Some settings belong to each user, such as a name, and some are nobody's busines
 ```json
 "configuration": {
   "title": "Git identity",
-  "suggestedRequired": ["name"],
   "settings": {
     "name": { "type": "string", "title": "Name", "own": true, "minLength": 1 },
     "signCommits": { "type": "boolean", "title": "Sign commits" }
@@ -135,10 +134,28 @@ Some settings belong to each user, such as a name, and some are nobody's busines
 }
 ```
 
-- `own` marks a setting that each user fills in. `suggestedRequired` names the ones to ask for when an owner requires your plugin. Add `suggest: "account.name"` or `suggest: "account.email"` to a personal string to fill an unset field from the user's sign-in. The suggestion takes effect when the user saves it.
+- `own` marks a setting that each user fills in. Add `suggest: "account.name"` or `suggest: "account.email"` to a personal string to fill an unset field from the user's sign-in. The suggestion takes effect when the user saves it.
 - `ownerSettings` are for service owners alone, who set them [on your plugin's page](manage-plugins-and-policies.md#set-a-plugins-values-for-everyone) with the same controls. Kiroshi shows nobody else that they exist, gives no browser bundle their values, and gives them to your backend, as the next step shows. They take the members of any other setting except `own` and `suggest`.
 
 Kiroshi keeps both as plain text, so neither is a place for a password or a token.
+
+### Tell Kiroshi when a person is ready
+
+Export `checkSetup` from a JavaScript backend with `backendContract` `1.6`. The Controller runs it even when the plugin runs only on servers and none is online. A plugin without this export has nothing to set up. Kiroshi ignores the old `suggestedRequired` list.
+
+```js
+export function checkSetup({ settings, owner }) {
+  if (!owner.project) return "Ask a service owner to set the project.";
+  if (!settings.name?.trim()) return { name: "Enter the name to use on commits." };
+  return true;
+}
+```
+
+Return `true`, a message for the whole form or messages keyed by the names of personal settings. Keep messages free of private values. Only the person sees them. Owners see who has finished.
+
+On save, `settings` contains the proposed values with team defaults and locks applied. Kiroshi shows your message before any pattern hint. Only an accepted draft that also passes the schema is stored. A throw, an invalid answer or ten seconds without an answer prevents the save and leaves the last readiness decision in force.
+
+Kiroshi asks again on sign-in, on enablement, after a change of team settings or plugin version, and when the person retries. If the answer can change for another reason, add `setup.changed` to `uses` and yield `[1, { operation: "setup.changed", input: {} }]` from your operation. Kiroshi schedules a check for the person who called it, or for everyone when the call has no person, and resumes with an empty result.
 
 ## 2. Read the settings in the backend
 

@@ -51,6 +51,7 @@ products:
       - Runs JavaScript and zero-import WebAssembly plugin backends in disposable worker processes with enforced memory, message, and deadline limits.
       - Supports standalone combined mode, a shared private HTTPS Controller, and Agent-only deployments alongside remote or Dev Container T3 Code servers.
       - Lets owners make a plugin required, on by default or optional. Adding it accepts its declared uses for the team.
+      - Asks each plugin to check your settings before saving them. Only you see what needs fixing.
       - Exposes explicitly registered plugin tools over MCP and binds Codex stdio adapters to user-approved thread sessions.
     media:
       - src: assets/demo.gif

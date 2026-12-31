@@ -72,10 +72,10 @@ The frontend reads `/kiroshi-config.json`, signed like every asset:
 ```json
 { "kind": "kiroshi-service-configuration", "version": 1, "origin": "https://kiroshi.lan:8443",
   "apiUrl": "https://kiroshi.lan:8443/api/", "eventsUrl": "wss://kiroshi.lan:8443/ws",
-  "signInRequired": false }
+  "signInRequired": true }
 ```
 
-It names where the frontend reaches the service. With sign-in configured, `signInRequired` says whether people have to sign in before everything else, which is so while the setup of a required plugin comes first. It names no plugin, and an owner's change is in the next answer. `apiUrl` and `eventsUrl` are the options of the same names that the [Kiroshi client](../service-client/README.md) takes: the base the [service contract](../../docs/specifications/service-contract.yml)'s request paths are relative to, and the event WebSocket. Desktop never forwards `/api`, `/ws` or the other [backend paths](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L2) as frontend assets, and the service answers them with an unsigned 404 there, as the stock development server does.
+It names where the frontend reaches the service. With an identity provider configured, `signInRequired` is true. Otherwise it is absent. After sign-in, read each plugin's setup status from `GET /api/plugins`. `apiUrl` and `eventsUrl` are the options of the same names that the [Kiroshi client](../service-client/README.md) takes: the base the [service contract](../../docs/specifications/service-contract.yml)'s request paths are relative to, and the event WebSocket. Desktop never forwards `/api`, `/ws` or the other [backend paths](https://github.com/pingdotgg/t3code/blob/v0.1.16/packages/shared/src/devProxy.ts#L2) as frontend assets, and the service answers them with an unsigned 404 there, as the stock development server does.
 
 ## What the service accepts and refuses
 

@@ -22,9 +22,9 @@ To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.
 
 1. On **Plugins**, choose **Add plugin**. The page lists the plugins published on npm and those of the [GitHub organizations you added](#list-the-plugins-of-a-github-organization), with who published each and which repository it was built from. A plugin that says **Nothing proves where its code comes from** could have been built from anything. Type in the search box to narrow the list, or type the exact name of a package that is not in it.
 2. Choose **View** beside a plugin. Kiroshi fetches the package and checks it without running its code.
-3. Read **What it can do**: the operations the plugin declares, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it once to check it, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
+3. Read **What it can do**: the operations the plugin declares, and what the plugin's code can read. A plugin with a JavaScript backend can read everything that the account Kiroshi runs under can read, on the Controller's machine, which loads it for validation and setup, and on each server where it runs. A plugin with a part in T3 Code can do everything there that T3 Code's own window can do. Add it only if you trust its publisher.
 4. Choose where it runs. **Everywhere it can run** includes servers you approve later. With **Only where I choose**, a place that cannot run the plugin says why.
-5. Choose who uses it. **Optional** is selected to start with. People turn it on for themselves. **On by default** turns it on for everyone who has no personal choice. They can turn it off. **Required** keeps it on for everyone. You can [choose what people must fill in](#require-a-plugin-and-check-who-has-finished) on the **People** tab.
+5. Choose who uses it. **Optional** is selected to start with. People turn it on for themselves. **On by default** turns it on for everyone who has no personal choice. They can turn it off. **Required** keeps it on for everyone. You can [check who has finished setup](#require-a-plugin-and-check-who-has-finished) on the **People** tab.
 6. Choose **Add**. You accept what the package declares for everyone who uses the plugin. Nobody has to approve it again.
 
 When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
@@ -97,12 +97,11 @@ Kiroshi asks such a plugin what is left by itself, once it runs on a server and 
 
 ### Require a plugin and check who has finished
 
-1. On **Plugins**, open the plugin and choose **People**. You can also follow **Choose which ones are required** from **Each person's own** in **Settings**.
-2. In **Who uses it**, choose **Required**. In **What each person must fill in**, select the settings every person needs to provide. Kiroshi starts with the plugin's suggestions and shows how many people your choices would ask to set up the plugin.
-3. Select **Remind them** if people can work while they finish setup. Choose **Put it before everything else** to show only sign-in and the required setup in T3 Code with Kiroshi until they finish. Running work continues underneath. The bundled frontend, the mobile app and other clients never show this screen. The guide for users shows [the screen and what helps when they cannot finish](use-plugins.md#when-the-setup-comes-before-everything-else).
-4. Choose **Save**. Kiroshi tells you who is asked and when. The **People** table shows who has finished and which settings are still missing. Return to the page to see updated progress.
+1. Open the plugin on the Controller and choose **Required** under **Who uses it**.
+2. Save the choice. Everyone must [finish setup](use-plugins.md#when-the-setup-comes-before-everything-else) before working in Kiroshi. The plugin decides what it needs.
+3. Open **People** to see who has finished. Only the person sees their values and the plugin's messages.
 
-When you put a setup before everything else by mistake, open this page in a browser, choose **Remind them** and then **Save**. The windows of people who are signed in are free at once. One that waits for somebody to sign in follows when it comes to the front, and after a minute at the latest.
+To lift the requirement, choose **On by default** or **Optional** and save.
 
 ### Set a plugin's values for everyone
 
@@ -209,7 +208,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
 
 When an Agent joined or anything else changed what the plugin exposes, Kiroshi refuses with `exposure_unconfirmed` and answers with the list as it is. When only the assignment or the team base changed, it refuses with `revision_conflict`. Stage the package again, and review it. Users who are signed in get the plugin at once.
 
-To install a newer version of a plugin, [update it](#update-a-plugin-through-the-api), which leaves alone who uses it and what you require. Adding it again sets both anew. A plugin that is required already keeps the settings you ask for and whether they come first, when you send `"required"` again and in any request with an API version before `1.3`. With `1.3`, `"on"` and `"off"` lift the requirement.
+To install a newer version of a plugin, [update it](#update-a-plugin-through-the-api), which leaves alone who uses it and what you require. Adding it again sets both anew. An API version before `1.3` preserves an existing requirement. From `1.3`, `"on"` and `"off"` lift the requirement.
 
 To change where a plugin runs, send `{"change":{"kind":"plugin.place","pluginId":"<plugin-id>","places":"everywhere"}}` to `POST /api/v1/changes`. When the answer is `confirmation_required`, send its `exposure` back as `confirm`. `GET /api/plugins` lists the places of each installed plugin.
 
@@ -346,7 +345,7 @@ On the plugin's page, use [People to require it](#require-a-plugin-and-check-who
     "name": "Team base",
     "plugins": { "example.identity": { "enabled": true, "settings": { "signCommits": true } } }
   },
-  "required": { "example.identity": { "settings": ["name"], "first": false } },
+  "required": { "example.identity": { "settings": [], "first": true } },
   "locked": { "example.identity": ["signCommits"] },
   "owner": { "example.identity": { "project": "KIR" } }
 }
@@ -354,15 +353,15 @@ On the plugin's page, use [People to require it](#require-a-plugin-and-check-who
 
 | Member | What it does |
 | --- | --- |
-| `required` | Turns the plugin on for everyone, and nobody can turn it off. `settings` names the settings each user has to fill in, from those the plugin marks as each user's own. `first` puts the setup before everything else in T3 Code. With `false`, users are reminded |
+| `required` | Turns the plugin on for everyone. Send `settings: []` and `first: true` for each required plugin. The Controller ignores earlier field lists and reminder choices |
 | `locked` | Names the settings whose team value holds for everyone |
 | `owner` | Sets the plugin's owner settings. Only service owners and the plugin's backend read them |
 
-T3 Code asks each user who has not filled in everything, once on each computer and again when you require more. A window that is open asks at once. [Set up a plugin that your team requires](use-plugins.md#set-up-a-plugin-that-your-team-requires) shows what they see.
+The plugin checks each person's settings. [Set up a plugin that your team requires](use-plugins.md#set-up-a-plugin-that-your-team-requires) shows what they see.
 
-They apply to everyone at once, also to a user whose own settings conflict with the base. Kiroshi keeps what a user chose, and uses it again when you lift the requirement or the lock. Send each member whole, with every plugin in it. A member that you leave out stays as it was, and `null` clears it. Kiroshi refuses a base that requires, locks or sets something the installed plugin does not have (`invalid_schema`).
+These choices apply to everyone at once, also to a user whose own settings conflict with the base. Kiroshi keeps what a user chose, and uses it again when you lift the requirement or the lock. Send each member whole, with every plugin in it. A member that you leave out stays as it was, and `null` clears it. Kiroshi refuses a base that requires, locks or sets something the installed plugin does not have (`invalid_schema`).
 
-`GET /api/plugins/<plugin-id>/people` with `Kiroshi-Api-Version: 1.3` lists each user with what is `missing`: settings by name, never a value. `unset` also names the settings of their own that you do not require.
+`GET /api/plugins/<plugin-id>/people` with `Kiroshi-Api-Version: 1.6` reports each person's readiness in `finished`. The lists in `missing` and `unset` are empty.
 
 ### When a base conflicts with a user's settings
 

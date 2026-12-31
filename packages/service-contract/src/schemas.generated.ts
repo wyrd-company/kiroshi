@@ -4869,7 +4869,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "MissingSetup": {
-      "description": "API 1.3. The required settings a person still needs to fill in. This lists their keys and omits their values. `access` is always empty.",
+      "description": "Legacy setup details. Both lists are empty. Personal messages belong to SetupStatus.",
       "type": "object",
       "properties": {
         "settings": {
@@ -4899,7 +4899,7 @@ export const API_SCHEMA: unknown = {
       "properties": {
         "first": {
           "type": "boolean",
-          "description": "Whether setting it up comes before everything else in T3 Code. Otherwise the caller is reminded."
+          "description": "True for every required plugin."
         },
         "finished": {
           "type": "boolean",
@@ -4952,7 +4952,7 @@ export const API_SCHEMA: unknown = {
                 "items": {
                   "$ref": "#/$defs/SettingKey"
                 },
-                "description": "Every setting of the person's own that has no value a save would accept now, required or not. It tells an owner whom a further requirement would ask."
+                "description": "Empty for compatibility. Only the person sees their setup messages."
               }
             },
             "required": [
@@ -4999,7 +4999,7 @@ export const API_SCHEMA: unknown = {
         },
         "signInRequired": {
           "type": "boolean",
-          "description": "API 1.3. Whether people have to sign in before everything else: true while the setup of any required plugin comes first. It names no plugin."
+          "description": "True when an identity provider is configured. Omitted without sign-in."
         }
       },
       "required": [

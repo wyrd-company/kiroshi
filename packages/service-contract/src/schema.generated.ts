@@ -1389,7 +1389,7 @@ export interface ExportedTool {
   readonly inputSchema: JsonSchemaObject;
 }
 
-/** API 1.3. The required settings a person still needs to fill in. This lists their keys and omits their values. `access` is always empty. */
+/** Legacy setup details. Both lists are empty. Personal messages belong to SetupStatus. */
 export interface MissingSetup {
   readonly settings: readonly SettingKey[];
   readonly access: readonly AccessName[];
@@ -1397,7 +1397,7 @@ export interface MissingSetup {
 
 /** API 1.3. How far the caller is with a required plugin: the `setup` of each one in `GET /plugins`, which leaves it out for a plugin that is not required. */
 export interface RequiredSetup {
-  /** Whether setting it up comes before everything else in T3 Code. Otherwise the caller is reminded. */
+  /** True for every required plugin. */
   readonly first: boolean;
   /** Whether nothing is missing. */
   readonly finished: boolean;
@@ -1416,7 +1416,7 @@ export interface PluginPeople {
     /** Whether nothing is missing. */
     readonly finished: boolean;
     readonly missing: MissingSetup;
-    /** Every setting of the person's own that has no value a save would accept now, required or not. It tells an owner whom a further requirement would ask. */
+    /** Empty for compatibility. Only the person sees their setup messages. */
     readonly unset: readonly SettingKey[];
   }[];
 }
@@ -1428,7 +1428,7 @@ export interface ServiceConfiguration {
   readonly origin: string;
   readonly apiUrl: string;
   readonly eventsUrl: string;
-  /** API 1.3. Whether people have to sign in before everything else: true while the setup of any required plugin comes first. It names no plugin. */
+  /** True when an identity provider is configured. Omitted without sign-in. */
   readonly signInRequired?: boolean;
 }
 

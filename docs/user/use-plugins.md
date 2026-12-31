@@ -6,7 +6,7 @@ order: 3
 
 # Use and configure plugins
 
-**Settings → Plugins** is where you sign in to Kiroshi, see every plugin and what it needs from you, turn plugins on and off and change their settings. It appears in T3 Code Desktop whenever a Kiroshi service with sign-in serves the window. Without a service it is absent, and Settings is the stock one.
+**Settings → Plugins** is where you see every plugin and what it needs from you, turn plugins on and off and change their settings. It appears in T3 Code Desktop whenever a Kiroshi service with sign-in serves the window. Without a service it is absent, and Settings is the stock one.
 
 ## Open a plugin beside a conversation
 
@@ -20,11 +20,11 @@ Each thread remembers its tabs. If you work in two windows on different threads,
 
 ## Sign in
 
-Choose **Sign in**, in the line at the bottom of the sidebar or in **Settings → Plugins**. Your browser opens your identity provider. After you sign in there, the browser asks whether to open T3 Code. Agree, and the window you left is signed in, on the same thread and with your unsent message.
+When Kiroshi asks, choose **Sign in**. Your browser opens your identity provider. After you sign in there, the browser asks whether to open T3 Code. Agree, and the window you left is signed in, on the same thread and with your unsent message.
 
 The first time on a computer, and when the account changes, T3 Code asks whether to continue as that person. Choose **That's not me** when it is somebody else's.
 
-You stay signed in for 30 days, or for as long as your service owner chose, also when you close Desktop. Chats, tools and every other setting work without signing in, unless your team put [a setup before everything else](#when-the-setup-comes-before-everything-else). **Sign out** in **Settings → Plugins** ends the session and removes your plugins from the window.
+You stay signed in for 30 days, or for as long as your service owner chose, also when you close Desktop. After sign-in, [required setup](#when-the-setup-comes-before-everything-else) comes before T3 Code. **Sign out** in **Settings → Plugins** ends the session and removes your plugins from the window.
 
 ### When T3 Code does not open
 
@@ -63,33 +63,29 @@ The list shows every installed plugin. Those that wait for something from you co
 
 ## Set up a plugin that your team requires
 
-A service owner can require a plugin for everyone and choose what each person fills in. When you have not done so yet, T3 Code asks, as soon as it opens or in the middle of your work. Your thread, a running turn and an unsent message stay as they are.
+The plugin tells you what it needs. A required plugin that needs nothing opens without a setup step. For an optional plugin, look on its page in **Settings → Plugins**.
 
-1. Choose **Set it up**. The plugin's page opens in **Settings → Plugins**. With **Later**, nothing changes, and the line at the bottom of the sidebar keeps offering **Set it up**.
-2. Fill in **Your details**. Your name and email may be there already, **From your sign-in.** Change them when they are not right. A setting marked **(optional)** can stay empty.
-3. Choose **Finish** to save your details.
+1. Fill in the settings the plugin asks for. Check any name or email suggested from your sign-in.
+2. Choose **Save**. The plugin checks your answers before Kiroshi stores them. If it asks you to correct a setting, your previous values stay in place.
+3. If the plugin does not answer, choose **Try again**. Anyone who had already finished stays ready. An unsuccessful save leaves the previous settings in place.
 
-When something is missing or not accepted, the form goes to the first setting to correct and says what it needs.
+Kiroshi keeps your details across computers. The plugin can ask again when your team changes its settings or installs a new version. Only you see the messages about your settings. Service owners see whether you have finished.
 
-Kiroshi keeps your details for you, not for one computer. On another computer, sign in, and the plugin is already set up. You change your details later on the plugin's page.
-
-T3 Code asks once on each computer, however many windows you have open. It asks again when your team requires something more, and then the form has what you entered before. A plugin that your team requires has no switch.
-
-**Settings to repair** in the form lists settings of yours that do not suit your team's, also of another plugin. Change each one or choose **Undo my change**. **Finish** saves them together with your details.
+**Settings to repair** in the form lists settings of yours that do not suit your team's, also of another plugin. Change each one or choose **Undo my change**. Choose **Save** to apply all the changes together.
 
 ### When the setup comes before everything else
 
-A service owner can put a plugin's setup before everything else in T3 Code. A screen then covers the window until you have finished. It can come while you work. Everything beneath goes on: turns and terminals run, unsent messages stay, and an approval, a question or a plugin's choice about a message waits for you.
+Required setup comes before T3 Code. A screen then covers the window until you have finished. It can come while you work. Turns and terminals keep running underneath. Unsent messages, approvals and questions wait for you.
 
 1. When you are not signed in, choose **Sign in**. Your browser opens your identity provider and brings you back.
-2. Fill in **Your details** and choose **Finish**, as [above](#set-up-a-plugin-that-your-team-requires). With several plugins, the next one follows, and the screen says how many are left.
+2. Fill in the settings and choose **Save**, as [above](#set-up-a-plugin-that-your-team-requires). With several plugins, the next one follows, and the screen says how many are left.
 3. The screen goes away, and you are where you were.
 
 A thread in its own window is covered as well and says that the setup is open in the main window. It comes back by itself.
 
 | When you cannot finish | What to do |
 | --- | --- |
-| Kiroshi does not answer, or your plugins could not be loaded | Choose **Go on without it**. T3 Code works without your plugins, and the screen comes back when Kiroshi answers. What you typed is still there then, unless Kiroshi was started again: Desktop loads the window anew after that |
+| Kiroshi does not answer, or your plugins could not be loaded | Try again when the Controller is available. If you need to work without Kiroshi, choose **Restore Bundled Frontend** in Desktop |
 | Your identity provider cannot be reached, or something else is in the way | Choose **Restore Bundled Frontend**, in Desktop. T3 Code opens without Kiroshi, on the same thread. To return, choose **View → Use Custom Frontend…** and enter the address of your team's Kiroshi |
 | It is somebody else's account | Choose **Sign out**, then sign in as yourself |
 | You are a service owner and want to change this | Choose **Change who uses it**. Your browser opens the plugin's **People** page |
