@@ -45,11 +45,11 @@ const configuration = {
 const connections = [{ name: "tracker", title: "Issue tracker", actions: ["read"], credential: true }];
 
 /** A Controller with an owner and the plugin. `options` are more of the Controller's own. */
-async function start(t, { manifest = { configuration, connections }, options } = {}) {
+async function start(t, { manifest = { configuration, connections }, options, backendContract = "1.4" } = {}) {
   const here = await world(t);
   const controller = await here.start({ owners: ["owner-1", "owner-2"], extraOptions: options });
   const owner = await here.session(controller, "owner-1", "Ana");
-  await installLocalPlugin(controller, owner, writePlugin(here.scratch, "1.0.0", { manifest, backend: { backendContract: "1.4" } }));
+  await installLocalPlugin(controller, owner, writePlugin(here.scratch, "1.0.0", { manifest, backend: { backendContract } }));
   return { here, controller, owner, base: async () => (await controller.api("configuration", { session: owner })).body.base.latest };
 }
 
@@ -402,6 +402,15 @@ test("a save sends back what nobody touched exactly as it was: entries, locks an
   window.inputs("team-owners", "-value")[2].type("half@x.y");
   await window.save("Saved. It applies to everyone now.");
   assert.deepEqual((await base()).layer.plugins[PLUGIN].settings.owners, { "old-org": "my@x.y", contoso: "contoso@x.y", half: "half@x.y" });
+});
+
+test("the owner sees who is identified and which calls are allowed before entering an address", async (t) => {
+  const limited = { ...connections[0], name: "votes", title: "Votes", signed: true, personOnly: true, controllerOnly: true };
+  const { controller, owner } = await start(t, { manifest: { configuration, connections: [...connections, limited] }, backendContract: "1.5" });
+  const window = await openSettings(t, controller, owner);
+  const votes = window.at("connection-votes-title").parent;
+  assert.match(votes.textContent, /Kiroshi signs each call.*name and sign-in ID.*started by a person.*stay on the Controller.*Address/u);
+  assert.doesNotMatch(window.at("connection-tracker-title").parent.textContent, /signs each call|started by a person|stay on the Controller/u);
 });
 
 test("an owner enters where a plugin's service is and its credential, and the page never shows it again", async (t) => {

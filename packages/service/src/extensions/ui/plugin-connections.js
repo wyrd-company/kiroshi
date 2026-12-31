@@ -29,6 +29,11 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
 
   function makeForm(connection, said = "") {
     const { name, title, url, credential, needsCredential, keepsCredential } = connection;
+    const notice = [
+      connection.signed && "Kiroshi signs each call. The service learns who uses this plugin, including their name and sign-in ID.",
+      connection.personOnly && "Only calls started by a person are allowed.",
+      connection.controllerOnly && "Calls must stay on the Controller from start to finish.",
+    ].filter(Boolean).join(" ");
     const id = `connection-${name}`;
     const address = `plugins/${pluginId}/connections/${name}`;
     let isTouched = false;
@@ -121,6 +126,7 @@ export function createConnections({ pluginId, nameOf, request, errorOf }) {
         "form",
         { class: "connection", novalidate: true, "aria-labelledby": `${id}-title`, onsubmit: (event) => (event.preventDefault(), !save.disabled && void submit()) },
         h("h3", { id: `${id}-title` }, title),
+        notice && h("p", { class: "muted" }, notice),
         fields,
         problem,
         h("div", { class: "actions" }, save, (url !== null || credential !== null) && h("button", { type: "button", class: "btn btn-danger", id: `${id}-remove`, onclick: remove }, "Remove", h("span", { class: "visually-hidden" }, ` the connection to ${title}`)), status),

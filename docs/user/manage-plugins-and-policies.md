@@ -155,7 +155,7 @@ To change the credential, choose **Replace it**. **Remove** ends the connection 
 
 An update of a plugin can stop asking for a credential, for example when Kiroshi signs its calls instead. The form then asks for none, and Kiroshi neither reads nor sends the one that it has stored. That one stays, so a version that asks for a credential again gets it, at the address that is saved by then. To delete it and keep the address, send `"credential": null` with the address to `PUT /api/plugins/<plugin-id>/connections/<name>`.
 
-A plugin can have Kiroshi sign the calls of a connection. The service then learns who uses the plugin, by their name and by how your sign-in provider identifies them, and whether they, an agent or a job of theirs began each call. The form does not say which connections are signed, so ask the plugin's author or read `kiroshi.connections` in its `package.json`. [Check who began a call to your service](signed-calls.md) says what is sent.
+A plugin can have Kiroshi sign the calls of a connection. The service then learns who uses the plugin, by their name and by how your sign-in provider identifies them, and whether they, an agent or a job of theirs began each call. Above **Address**, the form says when Kiroshi signs calls and when the service accepts only calls started by a person or handled entirely on the Controller. [Check who began a call to your service](signed-calls.md) says what is sent.
 
 ### Update a plugin
 
