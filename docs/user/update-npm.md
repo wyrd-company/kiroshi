@@ -54,10 +54,13 @@ Stop Kiroshi. Then put the backup in place of the state and install 0.6.1. What 
 
 ```sh
 test -s ~/.kiroshi/service-0.6.1/identity/signing-key.pem &&
+test ! -e ~/.kiroshi/service-0.7.0 &&
 mv ~/.kiroshi/service ~/.kiroshi/service-0.7.0 &&
 cp -a ~/.kiroshi/service-0.6.1 ~/.kiroshi/service &&
 diff -r ~/.kiroshi/service-0.6.1 ~/.kiroshi/service &&
 npm install --global --omit=dev --ignore-scripts @wyrd-company/kiroshi@0.6.1
 ```
+
+The command does nothing when `~/.kiroshi/service-0.7.0` is there from an earlier try. If that try ended at `npm install`, the state is back, and you run that last line alone.
 
 Start Kiroshi with the same command as before.

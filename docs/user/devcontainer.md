@@ -8,11 +8,11 @@ order: 2
 
 The Kiroshi Dev Container Feature (`ghcr.io/wyrd-company/kiroshi-features/kiroshi`) installs Kiroshi and runs it as an [s6-overlay](https://github.com/just-containers/s6-overlay) service under the development user. You can [update Kiroshi](#update-kiroshi) in the running container, without a rebuild.
 
-The Feature needs a Debian or Ubuntu image that starts s6-overlay 3, such as `ghcr.io/wyrd-company/devcontainers/base`, and `"overrideCommand": false` so that the image's own entrypoint runs. It installs Kiroshi 0.2.1 or later.
+The Feature needs a Debian or Ubuntu image that starts s6-overlay 3, such as `ghcr.io/wyrd-company/devcontainers/base`, and `"overrideCommand": false` so that the image's own entrypoint runs.
 
 ## Combined mode (personal standalone development container)
 
-Use `role: "combined"` when a personal development container runs its own Controller and local Agent alongside a T3 Code server. Forward the container port to a loopback port on Desktop's machine and set `origin` to that exact loopback origin. During `0.x` releases, reference the Feature as `:latest` or pin an exact version (`:0.3.0`) or minor line (`:0.3`); floating major tags (`:1`) begin at `1.0.0`. The tag selects the Feature, and its `version` option selects Kiroshi.
+Use `role: "combined"` when a personal development container runs its own Controller and local Agent alongside a T3 Code server. Forward the container port to a loopback port on Desktop's machine and set `origin` to that exact loopback origin. The tag, `:latest`, selects the Feature. Its `version` option selects Kiroshi.
 
 ```json
 {
@@ -39,7 +39,7 @@ Kiroshi listens on `127.0.0.1` inside the container, which port forwarding reach
 
 ## Agent-only mode (connected to a shared Controller)
 
-Use `role: "agent"` when a team runs a shared Kiroshi Controller outside its development containers. In Agent-only mode, the Feature exposes no port, starts no frontend HTTP server and no scheduler, and runs one Kiroshi Agent connected outbound to `controllerOrigin`.
+Use `role: "agent"` when your team shares a Controller that runs somewhere else. The Feature then runs an Agent alone, which connects to `controllerOrigin` and opens no port.
 
 ```json
 {
@@ -71,15 +71,17 @@ To change single settings and keep the rest, use `~/.config/kiroshi/config.yml` 
 
 ## Update Kiroshi
 
-Run the update command as the development user:
+**To update a Controller from 0.6.1, follow [Update a Controller in a Dev Container](update-devcontainer.md) instead,** because it makes the backup that you need to go back.
+
+Otherwise run the update command as the development user:
 
 ```sh
 kiroshi-update
 ```
 
-Before you update a Controller from 0.6.1, follow [Update a Controller in a Dev Container](update-devcontainer.md), which makes a backup first. The command installs the latest release beside the running one, restarts the service on it, and checks that it stays running. A service that you stopped stays stopped until you [start it](#stop-and-restart-the-service). The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
+The command installs the latest release beside the running one, restarts the service on it, and checks that it stays running. A service that you stopped stays stopped until you [start it](#stop-and-restart-the-service). The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
 
-- Install a specific release: `kiroshi-update 0.3.0`. Use this to go back too, for a Controller of 0.7.0 only together with [the backup from before](update-devcontainer.md#go-back-to-061). The last version that worked stays installed, and a failed update names it. Going back to an installed version needs no network.
+- Install a specific release: `kiroshi-update 0.7.0`. Use this to go back too, for a Controller of 0.7.0 only together with [the backup from before](update-devcontainer.md#go-back-to-061). The last version that worked stays installed, and a failed update names it. Going back to an installed version needs no network.
 - Install now and restart later: `kiroshi-update --no-restart`.
 - See the selected, running, and installed versions: `kiroshi-update --status`.
 
@@ -104,4 +106,4 @@ The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var
 
 ## Verify the setup
 
-In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. With `dnsName`, use `https://<dnsName>` in both places: the loopback address answers the health check, but Desktop cannot open it. For that address, `<dnsName>` must resolve in the container and on Desktop's machine, and both must trust the certificate that Caddy uses. If the check reports a name or certificate error, fix that in the setup of the [Caddy Feature](https://github.com/wyrd-company/devcontainers/tree/main/src/features/caddy). In Agent-only mode, check that `kiroshi-update --status` shows a running version and approve the pending Agent on your shared Controller as described in [Enroll and manage Kiroshi Agents](manage-agents.md).
+In combined mode, check `curl http://127.0.0.1:3780/healthz` from the host and open `http://127.0.0.1:3780` in Desktop via **View → Use Custom Frontend…**. With `dnsName`, use `https://<dnsName>` in both places: the loopback address answers the health check, but Desktop cannot open it. For that address, `<dnsName>` must resolve in the container and on Desktop's machine, and both must trust the certificate that Caddy uses. If the check reports a name or certificate error, fix that in the setup of the [Caddy Feature](https://github.com/wyrd-company/devcontainers/tree/main/src/features/caddy). In Agent-only mode, check that `kiroshi-update --status` shows a running version and approve the pending Agent on your shared Controller as [Connect your T3 Code servers](manage-agents.md) describes.

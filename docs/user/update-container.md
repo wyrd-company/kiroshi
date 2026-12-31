@@ -24,6 +24,8 @@ Go on only when you read **The backup is complete.** The command writes over no 
 
 ## 2. Update
 
+The command below removes the container and starts a new one. **If you started yours with other settings, keep your own `docker run` command** and change only the version at its end.
+
 ```sh
 docker pull ghcr.io/wyrd-company/kiroshi:0.7.0 &&
 docker rm kiroshi &&
@@ -36,7 +38,7 @@ docker run -d --name kiroshi \
   ghcr.io/wyrd-company/kiroshi:0.7.0
 ```
 
-If you started yours with other settings, use your own command and change only the version at its end. After half a minute, check that the answer is `healthy`:
+After half a minute, check that the answer is `healthy`:
 
 ```sh
 docker inspect --format '{{.State.Health.Status}}' kiroshi
@@ -44,7 +46,7 @@ docker inspect --format '{{.State.Health.Status}}' kiroshi
 
 ## Go back to 0.6.1
 
-This removes what 0.7.0 saved and puts the backup in its place. What people and plugins saved since the backup is lost. The backup stays.
+This removes what 0.7.0 saved and puts the backup in its place. What people and plugins saved since the backup is lost. The backup stays. **If you started your container with other settings, use your own `docker run` command** here too, with the version `0.6.1` at its end.
 
 ```sh
 docker stop kiroshi &&
