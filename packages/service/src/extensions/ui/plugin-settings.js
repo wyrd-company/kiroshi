@@ -200,7 +200,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
     // A row that stays had to be put in again, which takes the focus from its input.
     if (document.activeElement !== focused) focused?.focus({ preventScroll: true });
     const personal = Object.entries(schema.settings).filter(([, rules]) => rules.own);
-    own.replaceChildren(h("h2", {}, "Each person's own"), h("p", {}, `${listed(personal.map(([key, { title }]) => title ?? key))}. Each person fills these in for themselves, in T3 Code under Settings, Plugins. `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "Choose which ones are required"), "."));
+    own.replaceChildren(h("h2", {}, "Each person's own"), h("p", {}, `${listed(personal.map(([key, { title }]) => title ?? key))}. Each person fills these in for themselves, in T3 Code under Settings, Plugins. `, h("a", { href: `${pluginAddress(pluginId)}/people` }, "See who is ready"), "."));
     own.hidden = personal.length === 0;
     bar.hidden = fields.hidden = rows.size === 0;
     form.hidden = rows.size === 0 && personal.length === 0;

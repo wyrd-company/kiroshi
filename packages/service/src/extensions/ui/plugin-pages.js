@@ -639,9 +639,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const view = peopleView(pluginId);
       view.draw();
       const busy = plugin.assignedTargets.some(({ reason }) => reason === "reconciling");
-      const next = added === "required" ? "People are asked to set it up when they open T3 Code." : added === "on" ? "It is on for everyone who is signed in to T3 Code, and each person can turn it off." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
+      const next = added === "required" ? "Anyone who needs to set it up does that before using Kiroshi." : added === "on" ? "It is on for everyone who is signed in to T3 Code, and each person can turn it off." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
       return [
-        added && !busy && box("success", `${nameOf(plugin)} is added`, next, added === "required" && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Review setup")),
+        added === plugin.use && !busy && box("success", `${nameOf(plugin)} is added`, next, added === "required" && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Check who is ready")),
         updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, "The places below use it now. A server that is offline gets it when it is back."),
         plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version${plugin.update ? "" : " under Advanced"}.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
@@ -719,7 +719,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
 
   const peopleViews = new Map();
   function peopleView(pluginId) {
-    if (!peopleViews.has(pluginId)) peopleViews.set(pluginId, createPeople({ pluginId, configuration, request, errorOf }));
+    if (!peopleViews.has(pluginId)) peopleViews.set(pluginId, createPeople({ pluginId, configuration, request, errorOf, installed: () => installedPlugin(pluginId), readInstalled }));
     return peopleViews.get(pluginId);
   }
 

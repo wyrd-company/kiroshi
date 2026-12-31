@@ -39,7 +39,7 @@ test("the People form keeps concurrent edits and sends a required map only when 
     },
   }, ana);
   await window.go(`${ADDRESS}/settings`);
-  await window.follow("Choose which ones are required");
+  await window.follow("See who is ready");
   const at = (id) => window.byId(id);
   const published = () => window.sent.filter(({ path }) => path === "configuration/base").at(-1).body;
   const save = async () => {
@@ -51,9 +51,13 @@ test("the People form keeps concurrent edits and sends a required map only when 
   await save();
   assert.equal(Object.hasOwn(published(), "required"), false);
   await window.refresh();
-  await window.says("Using it", "If it needs setup, T3 Code asks people to finish it when they open the app.");
+  await window.says("Using it", "When it needs setting up, people do that before they can use Kiroshi.");
 
   at("use-required").choose();
+  assert.equal(at("require-name"), null);
+  assert.equal(at("setup-first"), null);
+  assert.equal(at("setup-remind"), null);
+
   const { revision, layer } = await base();
   const other = await controller.api("configuration/base", {
     method: "POST",

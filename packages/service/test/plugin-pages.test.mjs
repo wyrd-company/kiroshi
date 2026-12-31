@@ -141,7 +141,7 @@ test("a list that changed while the owner looked is shown again before anything 
   assert.deepEqual([pins, bindings, base[1]], [[[PLUGIN, "1.0.0", ["config.read"]]], ["managed-1:everywhere"], { [PLUGIN]: false }]);
 
   window.byId("use-required").choose();
-  assert.ok(window.byId("setup-first").checked);
+  assert.equal(window.byId("setup-first"), null);
   window.byId("save-people").press();
   await window.says("Saved. It applies to everyone now.");
   await window.go("/controller");

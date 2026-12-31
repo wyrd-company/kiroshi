@@ -1,7 +1,5 @@
 // The owner's choices for who uses a plugin, and each person's progress with the saved requirement.
 import { box, choice, h, tone } from "./dom.js";
-import { hintOf } from "./setting-controls.js";
-import { counted, listed } from "./words.js";
 
 export const USES = {
   required: ["Required", "On for everyone, and nobody can turn it off. When it needs setting up, people do that before they can use Kiroshi."],
@@ -19,9 +17,8 @@ export function useChoices(chosen, change) {
   return { element, select: (use) => { inputs.get(use).checked = true; } };
 }
 
-export function createPeople({ pluginId, configuration, request, errorOf }) {
+export function createPeople({ pluginId, configuration, request, errorOf, installed, readInstalled }) {
   let team;
-  let schema;
   let saved;
   let draft;
   let people = null;
@@ -30,21 +27,17 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
   let reading = false;
   let saving = false;
   let message = "";
-  const checks = new Map();
-
-  const use = useChoices("on", (next) => { draft.use = next; edited(); });
-  const settings = h("fieldset", { class: "people-choices" });
-  const reminder = choice("radio", { id: "setup-remind", name: "setup", onchange: () => { draft.first = false; edited(); } }, "Remind them", "They can keep working. The reminder stays until they finish.");
-  const first = choice("radio", { id: "setup-first", name: "setup", onchange: () => { draft.first = true; edited(); } }, "Put it before everything else", h("span", {},
-    "T3 Code shows only the sign-in and the setup until they finish, even in the middle of their work. What was running goes on beneath it.",
-    h("span", { class: "muted" }, "Only T3 Code with Kiroshi shows this screen. The bundled frontend, the mobile app and other clients never show it."),
-  ));
-  const level = h("fieldset", { class: "people-choices" }, h("legend", {}, "Until someone has finished"), reminder, first);
+  const use = useChoices("off", (next) => {
+    draft = next;
+    message = "";
+    problem.replaceChildren();
+    drawForm();
+  });
   const status = h("span", { id: "people-save-status", class: "muted", role: "status", tabindex: "-1" });
   const newerChoices = h("div", {});
   const problem = h("div", {});
   const save = h("button", { type: "submit", id: "save-people", class: "btn btn-primary" }, "Save");
-  const controls = h("fieldset", { "aria-label": "Plugin use and setup" }, use.element, settings, level);
+  const controls = use.element;
   const form = h("form", {
     class: "panel",
     onsubmit(event) {
@@ -55,98 +48,33 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
   const roster = h("div", {});
   const progress = h("section", { class: "panel" }, h("h2", {}, "People"), roster);
 
-  const titleOf = (key) => schema?.settings[key]?.title ?? key;
-  const required = ({ use, first, keys }) => use === "required" ? { settings: [...checks.keys()].filter((key) => keys.has(key)), first } : undefined;
-  const sameRequirement = (a, b) => a?.first === b?.first && a?.settings.length === b?.settings.length && (a?.settings.every((key) => b.settings.includes(key)) ?? true);
-  const changed = () => draft.use !== saved.use || !sameRequirement(required(draft), team.required?.[pluginId]);
-
-  /** Keep only the parts the owner edited. The rest follow the latest team settings. */
-  function take({ base: { latest }, schemas } = configuration()) {
-    if (saving || latest.revision < team?.revision) return;
-    const before = saved;
-    const previousRequirement = team?.required?.[pluginId];
-    const hadEdits = draft && changed();
+  /** The installed plugin says how it is offered. The team revision protects the owner's edit. */
+  function take({ base: { latest } } = configuration()) {
+    const current = installed()?.use;
+    if (saving || !current || latest.revision < team?.revision) return;
     team = latest;
-    const nextSchema = schemas[pluginId];
-    if (JSON.stringify(schema) !== JSON.stringify(nextSchema)) {
-      schema = nextSchema;
-      layOut();
-    }
-    const requirement = latest.required?.[pluginId];
-    saved = {
-      use: requirement ? "required" : latest.layer.plugins[pluginId]?.enabled ? "on" : "off",
-      first: requirement?.first ?? true,
-      keys: new Set(requirement?.settings ?? schema?.suggestedRequired),
-    };
-    if (!hadEdits) {
-      draft = { ...saved, keys: new Set(saved.keys) };
-    } else if (before.use === saved.use) {
-      if (draft.first === before.first) draft.first = saved.first;
-      for (const key of checks.keys()) {
-        if (draft.keys.has(key) !== before.keys.has(key)) continue;
-        if (saved.keys.has(key)) draft.keys.add(key);
-        else draft.keys.delete(key);
-      }
-    }
-    // Changing use also changes which choices the form can show. Keep the draft together across that change.
-    if (before && (before.use !== saved.use || !sameRequirement(previousRequirement, requirement))) {
-      message = "";
-      if (changed()) showNewerChoices();
-      else if (hadEdits) message = "These choices already apply to everyone.";
-    }
-  }
-
-  function layOut() {
-    checks.clear();
-    const rows = Object.entries(schema?.settings ?? {}).filter(([, rules]) => rules.own).map(([key, rules]) => {
-      const row = choice("checkbox", {
-        id: `require-${key}`,
-        onchange({ currentTarget }) {
-          if (currentTarget.checked) draft.keys.add(key);
-          else draft.keys.delete(key);
-          edited();
-        },
-      }, titleOf(key), [rules.suggest && "Suggested from their sign-in.", hintOf(rules)].filter(Boolean).join(" "));
-      checks.set(key, row.children[0]);
-      return row;
-    });
-    settings.replaceChildren(h("legend", {}, "What each person must fill in"), h("p", { class: "muted" }, "The rest stays optional."), ...rows);
-  }
-
-  function edited() {
-    message = "";
-    problem.replaceChildren();
-    drawForm();
+    if (saved === current) return;
+    const edited = draft !== saved;
+    saved = current;
+    if (!edited) draft = saved;
+    message = edited && draft === saved ? "These choices already apply to everyone." : "";
+    if (draft !== saved) showNewerChoices();
   }
 
   function drawForm() {
-    const next = draft.use === "required";
-    use.select(draft.use);
-    settings.hidden = !next || checks.size === 0;
-    level.hidden = !next;
-    reminder.children[0].checked = !draft.first;
-    first.children[0].checked = draft.first;
-    for (const [key, input] of checks) input.checked = draft.keys.has(key);
-    const unsaved = changed();
+    use.select(draft);
+    const unsaved = draft !== saved;
     if (!unsaved) newerChoices.replaceChildren();
+    save.hidden = !unsaved;
     save.disabled = saving || !unsaved;
-    if (!unsaved || !next || !people || failed) {
-      status.textContent = message || (unsaved ? "Not saved yet." : "");
-      return;
-    }
-    const askedFor = required(draft).settings;
-    const asked = people.filter(({ unset }) => askedFor.some((key) => unset.includes(key))).length;
-    const total = people.length;
-    if (asked === 0) status.textContent = "Everyone already has what they need.";
-    else if (total === 1) status.textContent = "1 person will be asked to set it up.";
-    else status.textContent = `${asked} of ${counted(total, "person", "people")} will be asked to set it up.`;
+    status.textContent = message || (unsaved ? "Not saved yet." : "");
   }
 
   const nameOf = ({ name, email, subject }) => name || email || subject;
 
   function drawPeople() {
-    const waiting = saved.use === "required";
-    const row = ({ user, enabled, finished, missing }) => {
+    const waiting = saved === "required";
+    const row = ({ user, enabled, finished }) => {
       const name = nameOf(user);
       let state;
       if (waiting) state = finished ? tone("success", "Finished") : tone("warning", "Needs setup");
@@ -154,9 +82,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
       else state = tone("success", "Using it");
       return h("tr", {},
         h("td", {}, name, user.userId === configuration().user.userId && " (you)", user.email && user.email !== name && h("span", { class: "muted" }, user.email)),
-        h("td", {}, state,
-          waiting && missing.settings.length > 0 && h("span", { class: "muted" }, `Still needs to fill in ${listed(missing.settings.map(titleOf))}.`),
-        ),
+        h("td", {}, state),
       );
     };
 
@@ -192,37 +118,22 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     drawPeople();
   }
 
-  function describe({ use, first, keys }) {
-    if (use !== "required") return `${USES[use][0]}.`;
-    const names = [...keys].map(titleOf);
-    return `Required. ${names.length > 0 ? `Asks for ${listed(names)}. ` : "No settings required. "}${first ? "Setup comes first." : "People are reminded."}`;
-  }
-
   function showNewerChoices() {
     newerChoices.replaceChildren(box("warning", "Another owner saved first", [
       h("p", {}, "Your changes are still here and not saved yet. Look at the current choices, then save again."),
-      h("p", {}, h("strong", {}, "In force now."), " ", describe(saved)),
+      h("p", {}, h("strong", {}, "In force now."), " ", `${USES[saved][0]}.`),
     ]));
   }
 
-  function afterSaving(fresh) {
-    const waiting = saved.use === "required" ? (fresh ?? []).filter(({ finished }) => !finished) : [];
-    if (waiting.length === 0) return "Saved. It applies to everyone now.";
-    const names = listed(waiting.map(({ user }) => nameOf(user)));
-    if (saved.first) return `Saved. ${names} ${waiting.length === 1 ? "sees" : "see"} the setup now, or when they open T3 Code.`;
-    return `Saved. ${names} will be asked when they open T3 Code.`;
-  }
-
   async function submit() {
-    const next = required(draft);
     const { layer, revision, required: requirements } = team;
     const previous = layer.plugins[pluginId];
-    const enabled = draft.use !== "off";
+    const enabled = draft !== "off";
     const nextLayer = enabled === (previous?.enabled ?? false) ? layer : { ...layer, plugins: { ...layer.plugins, [pluginId]: { ...previous, enabled } } };
     const body = { expectedRevision: revision, summary: `Changed who uses ${pluginId}`, layer: nextLayer };
-    if (!sameRequirement(next, requirements?.[pluginId])) {
+    if (draft === "required" || saved === "required") {
       body.required = { ...requirements };
-      if (next) body.required[pluginId] = next;
+      if (draft === "required") body.required[pluginId] = { settings: [], first: true };
       else delete body.required[pluginId];
     }
 
@@ -237,17 +148,18 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
     const conflict = error?.code === "revision_conflict";
     const lost = error?.reason === "unreachable" || answer.status >= 500;
     const newest = conflict || lost ? await request("configuration") : null;
+    if (answer.ok || newest?.ok) await readInstalled();
     saving = controls.disabled = false;
     save.textContent = "Save";
     if (answer.ok) {
-      draft = undefined;
-      take(answer.body.configuration);
+      saved = draft;
+      team = answer.body.configuration.base.latest;
     } else if (newest?.ok) take(newest.body);
     take();
 
-    // The answer can be lost after the Controller has already saved these choices.
-    const confirmed = answer.ok || (!changed() && (newest?.ok || team.revision > revision));
-    if (confirmed) message = afterSaving(null);
+    // A lost response can still be confirmed by reading the saved choice.
+    const confirmed = answer.ok || (draft === saved && (newest?.ok || team.revision > revision));
+    if (confirmed) message = "Saved. It applies to everyone now.";
     else if (conflict && newest?.ok) showNewerChoices();
     else problem.replaceChildren(box("error", lost && !newest?.ok ? "Could not confirm your save" : "Could not save your choices", "Your changes are still here. Try saving again."));
     drawForm();
@@ -256,16 +168,7 @@ export function createPeople({ pluginId, configuration, request, errorOf }) {
       const target = (focused === save && save.disabled) || !focused.isConnected ? status : focused;
       target.focus({ preventScroll: true });
     }
-    if (confirmed || newest?.ok) {
-      const savedUse = saved.use;
-      const savedRequirement = team.required?.[pluginId];
-      const fresh = await read();
-      if (confirmed && !changed() && savedUse === saved.use && sameRequirement(savedRequirement, team.required?.[pluginId])) {
-        message = afterSaving(fresh);
-      }
-      drawForm();
-      drawPeople();
-    }
+    if (confirmed || newest?.ok) await refreshPeople();
   }
 
   return {

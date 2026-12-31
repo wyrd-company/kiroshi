@@ -909,11 +909,6 @@ textarea {
   cursor: pointer;
 }
 
-.btn-wide {
-  inline-size: 100%;
-  margin-block: var(--space-4) var(--space-3);
-}
-
 .back {
   display: inline-flex;
   align-items: center;
@@ -1429,13 +1424,6 @@ img.mark {
   max-inline-size: 28rem;
 }
 
-.columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
-  align-items: start;
-  gap: var(--space-5);
-}
-
 fieldset {
   min-inline-size: 0;
   margin: 0;
@@ -1486,6 +1474,10 @@ legend {
   block-size: 1.25rem;
   margin: 0.125rem 0 0;
   accent-color: var(--text);
+}
+
+.form-actions:has(#save-people[hidden] + :empty) {
+  margin-block-start: 0;
 }
 
 .plugin-use legend {
@@ -1961,10 +1953,6 @@ legend {
 }
 
 @media (width < 52rem) {
-  .columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .setting, .setting-owner {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2030,20 +2018,6 @@ legend {
   }
 }
 
-fieldset.people-choices {
-  border-block-start: 1px solid var(--border);
-  margin-block-start: var(--space-4);
-  padding-block-start: var(--space-3);
-}
-
-.people-choices legend {
-  float: inline-start;
-}
-
-.people-choices legend + * {
-  clear: inline-start;
-}
-
 .plugin-people th:first-child {
   inline-size: 36%;
 }
@@ -2058,11 +2032,6 @@ fieldset.people-choices {
   text-align: start;
 }
 
-.plugin-people .muted,
-.people-choices .muted {
+.plugin-people .muted {
   display: block;
-}
-
-.people-choices .choice .muted {
-  margin-block-start: var(--space-1);
 }
