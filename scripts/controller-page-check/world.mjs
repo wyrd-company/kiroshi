@@ -45,7 +45,7 @@ const REVIEW_DESK = {
   id: "northwind.review-desk",
   title: "Review Desk",
   version: "1.0.0",
-  contract: "1.4",
+  contract: "1.5",
   access: ["config.read", "connection.call:northwind.review-desk.tracker", "connection.call:northwind.review-desk.builds"],
   description: "Collects what waits for a review and asks the right people for it.",
   settings: {
@@ -77,7 +77,7 @@ const REVIEW_DESK = {
     archive: { type: "boolean", title: "Keep finished reviews" },
   },
   connections: [
-    { name: "tracker", title: "Issue tracker", actions: ["issues.read", "issues.comment"], credential: true },
+    { name: "tracker", title: "Issue tracker", actions: ["issues.read", "issues.comment"], credential: true, signed: true, personOnly: true, controllerOnly: true },
     { name: "builds", title: "Build server", actions: ["status"], credential: false },
   ],
   daysAgo: 12,

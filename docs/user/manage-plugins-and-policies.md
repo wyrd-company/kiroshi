@@ -129,7 +129,7 @@ The recording opens **Settings** on the page of Review Desk. It enters the addre
 4. Beside a value, choose whether people can change it. With **No, same for all**, your value holds for everyone, and T3 Code shows it without a control. What a user chose before comes back when you choose **Yes** again.
 5. Choose **Save**. Your changes apply to everyone at once.
 
-![The Settings view of a plugin with its connections, the settings for owners and a control for each kind of setting](assets/controller-plugin-settings.png)
+![Review Desk settings showing which calls Kiroshi signs, which calls the issue tracker accepts and a connection without limits](assets/controller-plugin-settings.png)
 
 **Each person's own** names the settings that every user fills in for themselves in T3 Code, such as a name. You cannot set those.
 
