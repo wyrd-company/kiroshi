@@ -60,6 +60,8 @@ function fakeController({ owner = false, userId = "ana", plugins = team() as Ins
     /** The servers of this window that wait to be connected. */
     waiting: [] as { environmentId: string; plugins: string[]; reason?: string }[],
     down: false,
+    /** What the signed configuration says. Without an identity provider it says nothing. */
+    signInRequired: true as boolean | undefined,
     revision: 1,
     requests: [] as string[],
     pluginAnswers: [] as string[],
@@ -91,7 +93,7 @@ function fakeController({ owner = false, userId = "ana", plugins = team() as Ins
     const { pathname } = new URL(String(input), CONTROLLER);
     const method = init?.method ?? "GET";
     if (method !== "GET") world.requests.push(`${method} ${pathname} ${String(init?.body)}`);
-    if (pathname === "/kiroshi-config.json") return json({ kind: "kiroshi-service-configuration", version: 1, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws" });
+    if (pathname === "/kiroshi-config.json") return json({ kind: "kiroshi-service-configuration", version: 1, signInRequired: world.signInRequired, origin: CONTROLLER, apiUrl: `${CONTROLLER}/api/`, eventsUrl: "ws://127.0.0.1:3780/ws" });
     if (world.down) throw new TypeError("Failed to fetch");
     if (pathname === "/api/auth/session") return json({ user });
     if (pathname === "/api/auth/sign-out") return json({});
@@ -199,6 +201,20 @@ it.each(["plugins", "kiroshi"])("opens the Plugins list from the %s search", asy
   await search.fill(query);
   await screen.getByRole("option", { name: /^Plugins\s*Kiroshi$/ }).click();
   await expect.element(screen.getByRole("link", { name: "Settings: Issue Links" })).toBeVisible();
+});
+
+it("offers no sign-in without an identity provider", async () => {
+  await signIn();
+  controller.world.signInRequired = undefined;
+  await activation.signOut();
+  await activation.readConfiguration();
+  await using screen = await openSettings();
+  await expect.element(screen.getByText(/^Plugins need a Kiroshi service/u)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Sign in" }).elements()).toHaveLength(0);
+  // As soon as the Controller has a provider, the page offers it.
+  controller.world.signInRequired = true;
+  await activation.readConfiguration();
+  await expect.element(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
 });
 
 it("opens an installed plugin with the keyboard and shows its title as text", async () => {

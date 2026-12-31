@@ -215,10 +215,10 @@ export function KiroshiPluginsSettingsPage() {
     // The router keeps this component between its two routes. Each page starts at its top all the same.
     // Packages bring their own text, and an address in it breaks before it runs over a control.
     <SettingsPageContainer key={pluginId ?? ""} className="wrap-break-word">
-      {activation.config === null ? (
-        <p className="px-3 text-sm text-muted-foreground sm:px-4">Plugins need a Kiroshi service, and this app is not served by one.</p>
-      ) : activation.status === "signed-in" || activation.status === "reconnecting" ? (
+      {activation.status === "signed-in" || activation.status === "reconnecting" ? (
         <SignedIn activation={activation} pluginId={pluginId} />
+      ) : activation.config?.signInRequired === undefined ? (
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">Plugins need a Kiroshi service with sign-in, and this app is not served by one.</p>
       ) : activation.status === "idle" ? (
         <Loading />
       ) : (
