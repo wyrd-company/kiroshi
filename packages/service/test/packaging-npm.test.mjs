@@ -14,6 +14,7 @@ import { startSyntheticT3Server, writeSyntheticMemoPlugin } from "../../../scrip
 import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { readCallbackPage } from "./support/extensions.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
+import { isolatedCliEnv } from "./support/cli-env.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RELEASE_INPUT = join(REPO_ROOT, "release-inputs", "v0.1.18.json");
@@ -96,9 +97,11 @@ async function signInBrowser(origin) {
   return done;
 }
 
+const cliEnv = isolatedCliEnv(scratch);
+
 function spawnBin(binPath, args, { env = {} } = {}) {
   const child = spawn(process.execPath, [binPath, ...args], {
-    env: { PATH: process.env.PATH, ...env },
+    env: { ...cliEnv, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -250,7 +253,7 @@ test("packed @wyrd-company/kiroshi installs cleanly outside checkout, runs signe
   assert.match(readFileSync(join(pkgDirV1, "NOTICE.txt"), "utf8"), /unofficial build of the T3 Code web app/u);
   assert.match(readFileSync(join(pkgDirV1, "LICENSE"), "utf8"), /Apache License/u);
 
-  const verRes = spawnSync(process.execPath, [binV1, "version", "--json"], { encoding: "utf8" });
+  const verRes = spawnSync(process.execPath, [binV1, "version", "--json"], { encoding: "utf8", env: cliEnv });
   assert.equal(verRes.status, 0, verRes.stderr);
   const verJson = JSON.parse(verRes.stdout);
   assert.equal(verJson.name, "@wyrd-company/kiroshi");

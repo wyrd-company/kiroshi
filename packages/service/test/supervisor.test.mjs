@@ -12,6 +12,7 @@ import { acquireStoreLock, isStoreLockHeld } from "../src/extensions/store.mjs";
 import { readSupervisorStatus, runSupervisor, startSupervised, stopSupervised, SUPERVISOR_LOCK_FILE } from "../src/supervisor.mjs";
 import { packageInfo } from "../src/version.mjs";
 import { makeBuild } from "./support/builds.mjs";
+import { isolatedCliEnv } from "./support/cli-env.mjs";
 
 const bin = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-supervisor-"));
@@ -26,7 +27,8 @@ const freePort = () =>
     });
   });
 
-const cli = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env: { PATH: process.env.PATH } });
+const env = isolatedCliEnv(scratch);
+const cli = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env });
 
 const isAlive = (pid) => {
   try {

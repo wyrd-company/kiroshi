@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { makeBuild } from "./support/builds.mjs";
+import { isolatedCliEnv } from "./support/cli-env.mjs";
 
 const bin = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-service-cli-"));
@@ -20,7 +21,8 @@ const freePort = () =>
       probe.close(() => done(port));
     });
   });
-const cli = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env: { PATH: process.env.PATH } });
+const env = isolatedCliEnv(scratch);
+const cli = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env });
 
 test("usage and configuration errors exit 2 with the reason", () => {
   assert.equal(cli().status, 2);
@@ -44,7 +46,7 @@ test("serve logs the fingerprint and build, fingerprint and status read the same
   const state = join(scratch, "state");
   const build = makeBuild(join(scratch, "build"), "cli");
   const origin = `http://127.0.0.1:${await freePort()}`;
-  const child = spawn(process.execPath, [bin, "serve", "--state", state, "--build", build, "--origin", origin], { env: { PATH: process.env.PATH } });
+  const child = spawn(process.execPath, [bin, "serve", "--state", state, "--build", build, "--origin", origin], { env });
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
   await new Promise((done, reject) => {
@@ -84,7 +86,7 @@ test("a promotion that fails to listen changes nothing a restart or rollback ser
   });
   const serve = (...args) =>
     new Promise((done) => {
-      const child = spawn(process.execPath, [bin, "serve", "--state", state, "--origin", origin, ...args], { env: { PATH: process.env.PATH } });
+      const child = spawn(process.execPath, [bin, "serve", "--state", state, "--origin", origin, ...args], { env });
       children.add(child);
       let output = "";
       let error = "";

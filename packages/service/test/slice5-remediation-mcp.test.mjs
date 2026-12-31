@@ -36,6 +36,7 @@ import {
   waitFor,
   writePluginPackage,
 } from "./support/policy-helpers.mjs";
+import { isolatedCliEnv } from "./support/cli-env.mjs";
 
 const CLI_BIN = resolve(fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url)));
 
@@ -575,8 +576,10 @@ test("Finding 8 (P1): shipped kiroshi-service mcp-adapter CLI subprocess perform
     assert.equal(reg.status, 201);
     const keychainFile = join(scratch, "cli-keychain.json");
 
+    const cliEnv = { ...isolatedCliEnv(scratch), T3CODE_THREAD_ID: "thread-cli" };
     await new Promise((resolveDone, rejectDone) => {
       const setup = spawn(process.execPath, [CLI_BIN, "mcp-adapter", "store-registration", "--mcp-adapter-adapter-id", reg.body.adapterId, "--mcp-adapter-keychain", keychainFile], {
+        env: cliEnv,
         stdio: ["pipe", "pipe", "pipe"],
       });
       setup.on("exit", (code) => (code === 0 ? resolveDone() : rejectDone(new Error(`store-registration exited ${code}`))));
@@ -603,7 +606,7 @@ test("Finding 8 (P1): shipped kiroshi-service mcp-adapter CLI subprocess perform
         "10s",
       ],
       {
-        env: { ...process.env, T3CODE_THREAD_ID: "thread-cli" },
+        env: cliEnv,
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
@@ -657,7 +660,7 @@ test("Finding 8 (P1): shipped kiroshi-service mcp-adapter CLI subprocess perform
       const renewProc = spawn(
         process.execPath,
         [CLI_BIN, "mcp-adapter", "--mcp-adapter-controller", controller.origin, "--mcp-adapter-adapter-id", reg.body.adapterId, "--mcp-adapter-keychain", keychainFile, "--renew", "--renew-only"],
-        { env: { ...process.env, T3CODE_THREAD_ID: "thread-cli" }, stdio: ["pipe", "pipe", "pipe"] },
+        { env: cliEnv, stdio: ["pipe", "pipe", "pipe"] },
       );
       renewProc.on("exit", (code) => resolveDone(code));
     });

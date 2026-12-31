@@ -21,16 +21,18 @@ import {
 } from "../src/config/index.mjs";
 import { ConfigurationError, resolveConfiguration, validateEffectiveConfiguration } from "../src/main.mjs";
 import { extractConfigArgsFromCmdline, runHealthcheck } from "../../../packaging/container/healthcheck.mjs";
+import { isolatedCliEnv } from "./support/cli-env.mjs";
 
 const BIN = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "kiroshi-app-config-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
+const cliEnv = isolatedCliEnv(scratch);
 const runCli = (args, { env = {}, cwd = scratch } = {}) =>
   spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: "utf8",
-    env: { PATH: process.env.PATH, HOME: join(scratch, "empty-home"), ...env },
+    env: { ...cliEnv, HOME: join(scratch, "empty-home"), ...env },
   });
 
 test("schema registry has unique env vars, aliases, and CLI flags, no reserved collisions, and no literal secret CLI flags", () => {
@@ -991,7 +993,11 @@ test("the Dev Container Feature's launcher keeps user settings above the Feature
     join(versionDir, "bin", "kiroshi"),
     `const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
-if (args[0] === "config") process.exit(spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: "inherit" }).status ?? 1);
+if (args[0] === "config") {
+  const testConfig = require("node:path").join(process.env.HOME, ".config", "kiroshi", "config.yml");
+  const env = { ...process.env, KIROSHI_CONFIG: testConfig };
+  process.exit(spawnSync(process.execPath, [${JSON.stringify(BIN)}, ...args], { env, stdio: "inherit" }).status ?? 1);
+}
 const { KIROSHI_AGENT_SERVER: server = null } = process.env;
 require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ args, server, ...(process.env.KIROSHI_LISTEN === ":4000" && { malformedListen: true }) }));
 `,
@@ -1002,7 +1008,7 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
   const launch = ({ configFile = "", listen = "", yaml = null, env = {} }) => {
     const home = join(root, `home-${(homes += 1)}`);
     mkdirSync(join(home, ".config", "kiroshi"), { recursive: true });
-    if (yaml) writeFileSync(join(home, ".config", "kiroshi", "config.yml"), yaml);
+    writeFileSync(join(home, ".config", "kiroshi", "config.yml"), yaml ?? "{}\n");
     const featureEnv = join(home, "config.env");
     writeFileSync(
       featureEnv,

@@ -20,6 +20,7 @@ import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { APP, freePort, openEvents, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
+import { isolatedCliEnv } from "./support/cli-env.mjs";
 
 const exec = promisify(execFile);
 const BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "kiroshi-service.mjs");
@@ -136,7 +137,7 @@ test("Finding 1: CLI rejects mismatched Agent-only --heartbeat-ms and Agent B ke
       SERVER_A,
       "--heartbeat-ms",
       "100",
-    ]),
+    ], { env: isolatedCliEnv(scratch) }),
     (err) => err.code === 2,
     "kiroshi-service agent must reject --heartbeat-ms so peers cannot drift out of sync on the CLI",
   );

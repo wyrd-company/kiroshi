@@ -21,6 +21,7 @@ import { fetchAsset, openWatch } from "./support/desktop.mjs";
 import { APP, freePort, openEvents, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
 import { startProvider } from "./support/oidc-provider.mjs";
+import { isolatedCliEnv } from "./support/cli-env.mjs";
 
 const exec = promisify(execFile);
 const BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "kiroshi-service.mjs");
@@ -954,14 +955,17 @@ test("Controller drops an Agent connection after three missed heartbeats", async
 });
 
 test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-only, and prints its Agent fingerprint", async () => {
+  const env = isolatedCliEnv(scratch);
+  const agentCli = (...args) => exec(process.execPath, [BIN, ...args], { env });
+
   // Missing required options -> exit 2.
   await assert.rejects(
-    exec(process.execPath, [BIN, "agent", "--state", join(scratch, "cli-bad")]),
-    (err) => err.code === 2,
+    agentCli("agent", "--state", join(scratch, "cli-bad")),
+    (err) => err.code === 2 && /agent\.controller/u.test(err.stderr),
   );
   // Plain HTTP non-loopback Controller -> exit 2.
   await assert.rejects(
-    exec(process.execPath, [BIN, "agent", "--state", join(scratch, "cli-bad2"), "--agent-controller", "http://kiroshi.lan:8443", "--agent-server", "http://127.0.0.1:3773"]),
+    agentCli("agent", "--state", join(scratch, "cli-bad2"), "--agent-controller", "http://kiroshi.lan:8443", "--agent-server", "http://127.0.0.1:3773"),
     (err) => err.code === 2,
   );
 
@@ -980,53 +984,39 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
   try {
     const owner = await as(controller, OWNER);
     const cliState = join(scratch, "cli-agent-state");
-    const enrolled = await exec(
-      process.execPath,
-      [
-        BIN,
-        "agent",
-        "--state",
-        cliState,
-        "--agent-controller",
-        controller.origin,
-        "--agent-server",
-        t3Url,
-        "--enroll-only",
-      ],
-    );
+    const enrolled = await agentCli("agent", "--state", cliState, "--agent-controller", controller.origin, "--agent-server", t3Url, "--enroll-only");
     const event = enrolled.stdout.split("\n").map((line) => line.trim()).filter(Boolean)
       .map((line) => JSON.parse(line)).find(({ event }) => event === "agent-enrolled");
     assert.equal(event?.approveAt, controller.origin + "/controller/servers");
 
-    const fp = await exec(process.execPath, [BIN, "fingerprint", "--state", cliState]);
+    const fp = await agentCli("fingerprint", "--state", cliState);
     assert.match(fp.stdout, /^fingerprint: SHA256:[A-Za-z0-9_-]{43}\npublic key: [A-Za-z0-9_-]+\n$/u);
 
     // A first start needs only the two addresses: the Agent keeps its state in the default private folder.
-    const env = { ...process.env, XDG_STATE_HOME: join(scratch, "xdg-state"), XDG_CONFIG_HOME: join(scratch, "xdg-config") };
     const addresses = ["--agent-controller", controller.origin, "--agent-server", t3Url];
-    const bare = await exec(process.execPath, [BIN, "agent", ...addresses, "--enroll-only"], { env });
+    const bare = await agentCli("agent", ...addresses, "--enroll-only");
     const bareFingerprint = JSON.parse(bare.stdout.split("\n").find((line) => line.includes('"agent-enrolled"'))).fingerprint;
     const defaultState = join(scratch, "xdg-state", "kiroshi", "agent");
     assert.equal(statSync(defaultState).mode & 0o777, 0o700);
-    assert.ok((await exec(process.execPath, [BIN, "fingerprint"], { env })).stdout.includes(bareFingerprint));
-    const shown = JSON.parse((await exec(process.execPath, [BIN, "config", "show", "--json", "--role", "agent", ...addresses], { env })).stdout);
+    assert.ok((await agentCli("fingerprint")).stdout.includes(bareFingerprint));
+    const shown = JSON.parse((await agentCli("config", "show", "--json", "--role", "agent", ...addresses)).stdout);
     assert.equal(shown.config.agent.state, defaultState);
     // An Agent for another server must not take over that identity.
     await assert.rejects(
-      exec(process.execPath, [BIN, "agent", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9", "--enroll-only"], { env }),
+      agentCli("agent", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9", "--enroll-only"),
       (err) => err.code === 3 && /set its own folder with --state/u.test(err.stderr),
     );
     try {
       // The supervisor hands its child the default folder explicitly; the check still applies.
       await assert.rejects(
-        exec(process.execPath, [BIN, "supervise", "start", "--role", "agent", "--supervisor-max-restarts", "0", "--supervisor-ready-timeout", "10s", "--", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9"], { env }),
+        agentCli("supervise", "start", "--role", "agent", "--supervisor-max-restarts", "0", "--supervisor-ready-timeout", "10s", "--", "--agent-controller", controller.origin, "--agent-server", "http://127.0.0.1:9"),
         (err) => err.code === 3 && /set its own folder with --state/u.test(err.stderr + readFileSync(join(defaultState, "supervisor.log"), "utf8")),
       );
       // For the same server, the supervised Agent keeps its enrollment.
-      await exec(process.execPath, [BIN, "supervise", "start", "--role", "agent", "--", ...addresses], { env });
+      await agentCli("supervise", "start", "--role", "agent", "--", ...addresses);
       assert.match(readFileSync(join(defaultState, "supervisor.log"), "utf8"), new RegExp(`"agent-ready".*"enrolled":true.*${bareFingerprint}`, "u"));
     } finally {
-      await exec(process.execPath, [BIN, "supervise", "stop", "--role", "agent"], { env });
+      await agentCli("supervise", "stop", "--role", "agent");
     }
 
     // Standalone CLI process stays alive across `pending` authentication failures, reconnects once
@@ -1036,6 +1026,7 @@ test("kiroshi-service agent CLI validates configuration, enrolls with --enroll-o
       process.execPath,
       [BIN, "agent", "--state", daemonState, "--agent-controller", controller.origin, "--agent-server", t3Url],
       {
+        env,
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
