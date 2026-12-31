@@ -644,6 +644,7 @@ export function validatePluginManifest(
               if (!tName) issues.push({ field: `${prefix}.tool.name`, message: "Invalid tool name." });
               else if (seenTools.has(tName)) issues.push({ field: `${prefix}.tool.name`, message: `Duplicate tool name \`${tName}\`.` });
               else seenTools.add(tName);
+              places = placesWithTool(places, requires, tTarget);
               if (!tTarget) issues.push({ field: `${prefix}.tool.target`, message: "Tool target must be `controller` or `thread-server`." });
               if (!isRecord(rawOp.input) || rawOp.input.type !== "object") {
                 issues.push({ field: `${prefix}.input`, message: "MCP tool `input` schema must declare `type: \"object\"` at its root." });
@@ -849,6 +850,14 @@ export function placeKinds({ places, backend, uses }: Pick<ParsedPluginManifest,
     backend !== undefined &&
     (uses.includes("agent.tools") || (backend.jobs ?? []).some((job) => job.target !== "controller") || (backend.triggers ?? []).some((trigger) => trigger.target === "thread-server"));
   return addressesServers ? ["controller", "server"] : ["controller"];
+}
+
+/**
+ * Where a manifest from before 1.6 has its plugin run, as `places` says it, given the target of one of its tools.
+ * Agents have such a tool no longer, but the plugin's window may call the same operation beside the server.
+ */
+export function placesWithTool(places: readonly PlaceKind[] | undefined, requires: readonly string[], target: unknown): readonly PlaceKind[] | undefined {
+  return places ?? (target === "thread-server" && !requires.includes("server-host") ? PLACE_KINDS : undefined);
 }
 
 /** A manifest as the placement and access rules read it. The operation that checks a target is none that a caller can name. */

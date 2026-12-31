@@ -30,6 +30,7 @@ import {
   exposure as computeModelExposure,
   leavesTargets,
   olderVersion,
+  placesWithTool,
   pluginRelease,
   satisfiesRange,
   toInstalledPluginsModel,
@@ -180,8 +181,12 @@ export function createPluginManager({
         manifest.uses = [...manifest.access.required, ...manifest.access.optional];
         delete manifest.access;
       }
-      // Older stores copied the operation's MCP declaration into the public descriptor.
-      for (const operation of manifest.backend?.operations ?? []) delete operation.tool;
+      // Older stores copied the operation's MCP declaration into the public descriptor. It also said where the plugin runs.
+      for (const operation of manifest.backend?.operations ?? []) {
+        const places = placesWithTool(manifest.places, manifest.backend.requires, operation.tool?.target);
+        if (places) manifest.places = places;
+        delete operation.tool;
+      }
       manifest.release = pluginRelease(manifest);
     }
   }

@@ -536,7 +536,9 @@ describe("plugin package schema and rules", () => {
     assert.deepEqual(places(job("controller")), ["controller"]);
     assert.deepEqual(places(job("server")), ["controller", "server"]);
     assert.deepEqual(places({ backend: { ...backend, backendContract: "1.1", triggers: [{ name: "greet", event: "thread.created", operation: operation!.name, target: "thread-server" }] } }), ["controller", "server"]);
-    assert.deepEqual(places({ backend: { ...backend, operations: [{ ...operation, tool: { name: "echo", target: "thread-server" } }] } }), ["controller"], "a legacy tool declaration has no effect");
+    assert.deepEqual(places({ backend: { ...backend, operations: [{ ...operation, tool: { name: "echo", target: "thread-server" } }] } }), ["controller", "server"], "a 0.6 plugin with a tool beside the server still runs there");
+    assert.deepEqual(places({ backend: { ...backend, operations: [{ ...operation, tool: { name: "echo", target: "controller" } }] } }), ["controller"]);
+    assert.deepEqual(places({ backend: { ...backend, requires: ["server-host"], operations: [{ ...operation, tool: { name: "echo", target: "thread-server" } }] } }), ["server"]);
     const current = { backend: { ...backend, backendContract: "1.3" } };
     assert.deepEqual(places({ ...current, places: ["server"] }), ["server"], "what the manifest says wins");
     const bundle = validatePluginManifest({ ...pkg, kiroshi: { pluginId: "example.notes", hostApi: "^1.0.0", frontend: { module: "ui.mjs" } } });
