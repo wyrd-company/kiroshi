@@ -1,3 +1,4 @@
+import { pageFailed } from "./page-health.ts";
 import { useViewParts } from "../host/view-parts.tsx";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -101,6 +102,9 @@ function MountedView({ contribution, scope, host, focusOnOpen, restoreFocus }: {
       }),
       onStateChange: (next) => {
         if (disposing) return;
+        if (contribution.observeDot && (next.status === "failed" || next.status === "mounted")) {
+          pageFailed(contribution).setState(next.status === "failed");
+        }
         setState(next);
       },
       onFocusLeave: () => {

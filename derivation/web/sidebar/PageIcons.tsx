@@ -2,16 +2,18 @@
 // ones in the footer's row, and one menu for the pages that do not fit.
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { BlocksIcon, CheckIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type FocusEvent } from "react";
-import { pageHref, parsePageHref, type RegisteredContribution } from "../frontend-extensions/index.ts";
+import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
+import { defaultErrorHandler, MOUNT_TIMEOUT_MS, observerHost, pageHref, parsePageHref, type RegisteredContribution } from "../frontend-extensions/index.ts";
 import { visibleIcons } from "../host/composer-buttons.ts";
 import { KiroshiMark } from "../host/identity.tsx";
-import { useVisibleContributions } from "../host/activation-react.ts";
+import { useContributionHostBridge, usePluginSuspensionReason, useVisibleContributions } from "../host/activation-react.ts";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
+import { useStore } from "zustand";
+import { pageFailed } from "./page-health.ts";
 import { ContributionIcon } from "./ContributionIcon.tsx";
 
 type Page = RegisteredContribution<"sidebar-page">;
@@ -97,6 +99,54 @@ function useFocusAlong(row: HTMLElement | null, pages: readonly Page[], visible:
   };
 }
 
+/** Keep observing while an icon moves into or out of the menu, even when the menu is closed. */
+function ObserveDot({ page, publish }: { page: Page; publish: (page: Page, text?: string) => void }) {
+  const failed = useStore(pageFailed(page));
+  const host = useContributionHostBridge(page.pluginId);
+  const suspended = usePluginSuspensionReason(page.pluginId);
+  useLayoutEffect(() => {
+    const { observeDot, signInSignal } = page;
+    if (!observeDot || failed || suspended || signInSignal?.aborted) return;
+    const owner = new AbortController();
+    const { signal } = owner;
+    const stop = () => {
+      if (signal.aborted) return;
+      owner.abort();
+      clearTimeout(timer);
+      publish(page);
+    };
+    const fail = (error: unknown) => {
+      if (signal.aborted) return;
+      stop();
+      defaultErrorHandler({ qualifiedId: page.qualifiedId, phase: "observe", error });
+    };
+    const timer = setTimeout(() => fail(new Error("The dot observer took too long to start.")), MOUNT_TIMEOUT_MS);
+    signInSignal?.addEventListener("abort", stop, { signal });
+    try {
+      const ready = observeDot.call(page.contribution, {
+        ...observerHost(host, signal, (phase, error) => {
+          stop();
+          defaultErrorHandler({ qualifiedId: page.qualifiedId, phase, error });
+        }),
+        ...(signInSignal && { signInSignal }),
+        setDot(visible, text) {
+          if (!signal.aborted) publish(page, visible ? (typeof text === "string" ? text.trim() : "") : undefined);
+        },
+      });
+      void Promise.resolve(ready).then(() => clearTimeout(timer), fail);
+    } catch (error) {
+      fail(error);
+    }
+    return stop;
+  }, [page, host, suspended, failed, publish]);
+  return null;
+}
+
+// The gift in SidebarChrome. In the popup the icon itself anchors the dot.
+function Dot({ menu = false }: { menu?: boolean }) {
+  return <span aria-hidden data-kiroshi-dot="" className={cn("pointer-events-none absolute size-2 rounded-full bg-primary ring-2", menu ? "-right-1 -top-1 ring-popover" : "right-1 top-1 ring-sidebar")} />;
+}
+
 export function KiroshiPageIcons(props: PageIconsProps) {
   const pages = useVisibleContributions("sidebar-page");
   return pages.length === 0 ? null : <PageIcons {...props} pages={pages} />;
@@ -117,6 +167,18 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
   const findRow = (item: HTMLElement | null) => {
     if (item) setRow(item.parentElement);
   };
+  // An empty string is a dot with just the page title. A missing key means no dot.
+  const [dots, setDots] = useState(() => new Map<Page, string>());
+  const publish = useCallback((page: Page, text?: string) => {
+    setDots((current) => {
+      if (current.get(page) === text) return current;
+      const next = new Map(current);
+      if (text === undefined) next.delete(page);
+      else next.set(page, text);
+      return next;
+    });
+  }, []);
+  const label = (page: Page) => dots.get(page) ? `${page.title} — ${dots.get(page)}` : page.title;
   const shown = pages.slice(0, visible);
   const rest = pages.slice(visible);
   const press = (page: Page) => {
@@ -131,6 +193,7 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
   const item = cn("min-w-0 *:max-w-full", pages.length > 1 && visible > 0 && "shrink-99");
   return (
     <>
+      {pages.map((page) => page.observeDot ? <ObserveDot key={page.qualifiedId} page={page} publish={publish} /> : null)}
       {shown.map((page) => {
         const isOpen = page.qualifiedId === openId;
         return (
@@ -138,7 +201,7 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
             <SharedTooltipTrigger
               render={
                 <SidebarMenuButton
-                  aria-label={page.title}
+                  aria-label={label(page)}
                   aria-current={isOpen ? "page" : undefined}
                   isActive={isOpen}
                   onClick={() => press(page)}
@@ -146,9 +209,10 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
                   data-kiroshi-page-entry={page.qualifiedId}
                 />
               }
-              label={page.title}
+              label={label(page)}
             >
               <ContributionIcon icon={page.icon} general={BlocksIcon} />
+              {dots.has(page) ? <Dot /> : null}
             </SharedTooltipTrigger>
           </SidebarMenuItem>
         );
@@ -172,16 +236,24 @@ function PageIcons({ pages, closeMobile, leave }: PageIconsProps & { readonly pa
               label="Kiroshi plugins"
             >
               <KiroshiMark />
+              {rest.some((page) => dots.has(page)) ? <Dot /> : null}
             </SharedTooltipTrigger>
             <MenuPopup side="top" align="start">
               {rest.map((page) => (
                 <MenuItem
                   key={page.qualifiedId}
+                  aria-label={label(page)}
+                  title={dots.has(page) ? label(page) : undefined}
                   aria-current={page.qualifiedId === openId ? "page" : undefined}
                   onClick={() => press(page)}
                   data-kiroshi-page-entry={page.qualifiedId}
                 >
-                  <ContributionIcon icon={page.icon} general={BlocksIcon} />
+                  {dots.has(page) ? (
+                    <span className="relative -mx-0.5 size-4.5 shrink-0 sm:size-4">
+                      <ContributionIcon icon={page.icon} general={BlocksIcon} className="size-full text-muted-foreground opacity-80" />
+                      <Dot menu />
+                    </span>
+                  ) : <ContributionIcon icon={page.icon} general={BlocksIcon} />}
                   {page.title}
                   {page.qualifiedId === openId ? <CheckIcon aria-hidden className="ms-auto" /> : null}
                 </MenuItem>

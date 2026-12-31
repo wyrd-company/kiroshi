@@ -5,7 +5,7 @@ const ROUTER = "apps/web/src/router.ts";
 const CHROME = "apps/web/src/components/sidebar/SidebarChrome.tsx";
 const MAIN_APP = "apps/web/src/components/sidebar/mainAppLocation.ts";
 const SCOPE_MENU = "apps/web/src/components/sidebar/SidebarProjectScopeMenu.tsx";
-const SIDEBAR_CONTRACT_VERSION = "1.3";
+const SIDEBAR_CONTRACT_VERSION = "1.4";
 
 function hook(point, id, file, reason, anchor, mode, text) {
   return { id: `${point}/${id}`, purpose: "extension-point", point, contractVersion: SIDEBAR_CONTRACT_VERSION, kind: "edit", file, reason, anchor, mode, text };
