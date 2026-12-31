@@ -1330,7 +1330,7 @@ export interface PluginDisclosure {
 /** A message for the whole form or messages keyed by the plugin's personal settings. */
 export type SetupProblem = string | Readonly<Record<string, string>>;
 
-/** Backend 1.6. The return value of checkSetup. */
+/** Backend 1.6. The return value of checkSetup. The Controller allows five seconds for the answer. */
 export type SetupAnswer = true | SetupProblem;
 
 /** API 1.6. The caller's setup on an installed plugin. A fault preserves the last successful readiness decision, initially false. */

@@ -4629,7 +4629,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "SetupAnswer": {
-      "description": "Backend 1.6. The return value of checkSetup.",
+      "description": "Backend 1.6. The return value of checkSetup. The Controller allows five seconds for the answer.",
       "oneOf": [
         {
           "const": true
