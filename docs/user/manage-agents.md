@@ -10,7 +10,9 @@ A Kiroshi Agent runs alongside one T3 Code server and connects outbound to a sin
 
 ## 1. Start the Agent
 
-Start the Agent beside its local T3 Code server with the Controller's address and the local server URL:
+Run the Agent where T3 Code runs, under the same service account with the same `T3CODE_HOME` and `t3` on its path. T3 Code needs access to the Agent's Node.js command, script and private socket. See [Use plugin tools in a thread](agent-tools.md#on-the-server) for details.
+
+Start the Agent with the Controller's address and the local server URL.
 
 ```sh
 kiroshi agent \
@@ -28,7 +30,7 @@ The Agent creates an Ed25519 key pair in `<state>/agent-key.pem` (mode `0600`), 
 1. As a service owner, open **Servers** on the Controller. Requests to join appear at the top, with the fingerprint of each Agent.
 2. Compare the fingerprint with the one the Agent printed where it runs. Reject requests you do not recognize. Anyone who can reach the Controller can ask to join using any server name.
 3. Select **Approve** next to the server name. Review which plugins will run on the server and what their code can read. If the request replaces an Agent, approving it also ends the old Agent's pairings, and T3 Code connects the people who use it again.
-4. Select **Approve server**. Kiroshi connects within about 10 seconds. **Not paired yet** means that Kiroshi has no connection to the T3 Code server for anyone yet. It makes one when somebody who uses a plugin there opens T3 Code with this server, and the server says **Not paired yet** until that succeeds. When it stays, ask that person what the plugin's page in **Settings → Plugins** says: their access to the server may not allow it, they may have ended the connection, or the attempt failed. [What to do in each case](use-plugins.md#when-a-server-cannot-be-connected) is in the guide for plugins.
+4. Select **Approve server**. The Agent can confirm its server through its own session before anyone pairs. If **Not paired yet** stays on the page, check the Agent's local access. When the Agent shares only the network, a person can still [connect through a plugin](use-plugins.md#when-a-server-cannot-be-connected).
 
 ![Servers with a waiting request at the top and the fingerprint to compare](assets/controller-servers.png)
 
@@ -44,7 +46,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/v1/changes \
 
 When plugins run everywhere, the answer is `confirmation_required` and lists what their code can read on this server. Review it, and send the request again with that list as `confirm`.
 
-After approval, the Agent reconciles and reports `server_unconfirmed` until the first person is connected to that T3 Code server through it.
+After approval, `server_unconfirmed` means neither the Agent's own session nor a pairing has confirmed the server yet. A pairing lets a person use plugins there. Only the Agent's own session can serve a thread without a person.
 
 When the Agent reconnects, it removes local packages for plugins that stopped running on that server and removes old versions of plugins that updated while it was offline.
 

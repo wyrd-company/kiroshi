@@ -57,6 +57,8 @@ docker run -d --name kiroshi-controller \
 
 ## Separate Agent container
 
+This setup supports people's pairings. Coding agents on this server get no tools from Kiroshi and thread calls without a person are unavailable. To [offer tools](agent-tools.md#on-the-server), install the Agent where T3 Code runs. Sharing the data directory alone still leaves the command and socket out of reach.
+
 Run a separate Agent container sharing the network namespace of its T3 Code server (`--network container:<t3-server-container>`) so it reaches the loopback server at `http://127.0.0.1:3773` and connects outbound to the Controller without exposing an inbound port:
 
 ```sh

@@ -173,7 +173,8 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       const description = assigned.length ? listed(assigned.map(nameOf).sort((a, b) => a.localeCompare(b))) : "No plugins run here";
       const detail = agent.reason === "server_unconfirmed" ? "It connects by itself when somebody who uses a plugin here opens T3 Code with this server." : state.detail;
       return h("li", { class: "item" }, mark("server"), h("div", {}, h("h2", {}, agent.name), h("p", {}, description), detail && muted(detail),
-        agent.ownSession === false && muted("Share this T3 Code server’s data directory with its Kiroshi Agent to enable agent tools and thread calls without a person.")),
+        agent.ownSession === false && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
+          h("a", { href: "https://wyrd.foo/docs/kiroshi/agent-tools#on-the-server", target: "_blank", rel: "noopener noreferrer" }, "How to enable tools")])),
         h("div", { class: "item-end" }, tone(state.tone, state.label)));
     };
     const firstServer = approved.length === 0 && pending.length === 0;
