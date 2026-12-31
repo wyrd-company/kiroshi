@@ -37,7 +37,9 @@ function entriesFor<P extends MenuPoint>(menu: RegisteredMenu<P>, scope: ScopeBy
   };
   let entries: Entry[] = [];
   try {
-    entries = menu.items.call(menu.contribution, { scope, host, signal })
+    // As a view gets it, so that a plugin can keep what it knows for one sign-in.
+    const own = menu.signInSignal ? { ...host, signInSignal: menu.signInSignal } : host;
+    entries = menu.items.call(menu.contribution, { scope, host: own, signal })
       .filter((item) => !item.items || item.items.length)
       .map((item) => {
         if (!item.items) return action(item);

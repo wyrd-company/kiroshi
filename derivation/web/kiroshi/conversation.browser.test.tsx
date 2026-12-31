@@ -263,18 +263,18 @@ const menus = {
   contractVersion: "1.4",
   contributions: [
     { point: "thread-menu", id: "one", title: "Budget",
-      items({ scope, signal }) {
+      items({ scope, host, signal }) {
         if (scope.thread.threadId !== "address") return [];
         return [
-          { title: "Set budget", checked: true, icon: budgetIcon, items: [{ title: "Small", checked: true, run() { picked(scope.thread, signal); } }] },
-          { title: "Use my Git identity", icon, run() { picked(scope.thread, signal); } },
+          { title: "Set budget", checked: true, icon: budgetIcon, items: [{ title: "Small", checked: true, run() { picked(scope.thread, signal, host.signInSignal); } }] },
+          { title: "Use my Git identity", icon, run() { picked(scope.thread, signal, host.signInSignal); } },
         ];
       } },
     { point: "group-menu", id: "all", title: "Group budget",
-      items({ scope, signal }) {
+      items({ scope, host, signal }) {
         return [{ title: "Set budget for the group", checked: true, icon: budgetIcon, items: [
-          { title: "Small", checked: true, run() { picked(scope, signal); } },
-          { title: "Large", checked: false, run() { picked(scope, signal); } },
+          { title: "Small", checked: true, run() { picked(scope, signal, host.signInSignal); } },
+          { title: "Large", checked: false, run() { picked(scope, signal, host.signInSignal); } },
         ] }];
       } },
   ],
@@ -308,7 +308,7 @@ it("uses the clicked thread, and captures the threads of a group on opening", as
   await item("Set budget").hover();
   await expect.element(page.getByRole("menuitemradio", { name: "Small" })).toBeChecked();
   await page.getByRole("menuitemradio", { name: "Small" }).click();
-  await vi.waitFor(() => expect(picked).toHaveBeenCalledWith(expect.objectContaining({ threadId: "address" }), expect.objectContaining({ aborted: true })));
+  await vi.waitFor(() => expect(picked).toHaveBeenCalledWith(expect.objectContaining({ threadId: "address" }), expect.objectContaining({ aborted: true }), expect.objectContaining({ aborted: false })));
   (groupMenu().element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(item("Set budget for the group")).toBeVisible();
@@ -319,6 +319,9 @@ it("uses the clicked thread, and captures the threads of a group on opening", as
   expect(picked.mock.calls[1]![0].groupId).toBe("shop");
   expect(picked.mock.calls[1]![0].threads.map((thread: { threadId: string }) => thread.threadId).sort()).toEqual(["address", "shipping"]);
   expect(picked.mock.calls[1]![1].aborted).toBe(true);
+  // Both menus are in the same sign-in, which outlives them.
+  expect(picked.mock.calls[0]![2]).toBeInstanceOf(AbortSignal);
+  expect(picked.mock.calls[1]![2]).toBe(picked.mock.calls[0]![2]);
 });
 
 function tooltip() {
