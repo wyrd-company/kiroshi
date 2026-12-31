@@ -17,6 +17,16 @@ Kiroshi derives a custom T3 Code web frontend from pinned stock upstream release
 - Read [derivation/README.md](derivation/README.md) when editing `derivation/` or refreshing a release input, and [packages/service/README.md](packages/service/README.md) when changing the plugin-host service.
 - Do not edit generated upstream checkouts inside temporary build directories and expect changes to persist; every upstream edit belongs in [derivation/change-set.mjs](derivation/change-set.mjs) or `derivation/web/`.
 
+## Who things belong to
+
+Kiroshi is for a team that works in the same threads. Give everything the owner it is about, and go down this list only with a reason:
+
+1. **The thread** owns what is made in it or attached to it, and every call a coding agent makes. Everyone who can open the thread sees the same.
+2. **The team** owns what a plugin knows or does that is not about one thread. This is the default when there is no thread.
+3. **A person** owns two things only: how their own window looks, and what is theirs by nature, such as their name, their keys and their passwords.
+
+Do not add a person to a call, a tool, a trigger or stored data because the code has a place for one. Code that needs a person where this list says thread or team is what has to change. The [ownership decision](docs/decisions/thread-and-team-own-things.yml) gives the reasons and what it changes.
+
 ## Testing policy
 
 Keep verification fast, layered, and proportional to what changed. Upstream `apps/web` already maintains `boot`, `unit`, and Playwright `browser` test suites that verify inherited stock UI behavior; Kiroshi's own tests focus on Kiroshi's derivation, extension points, and plugin-host service.

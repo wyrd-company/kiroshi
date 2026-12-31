@@ -6,6 +6,8 @@ description: >-
 properties:
   plugins: >-
     Views and actions you can add to T3 Code, including tools built by your team.
+  shared-threads: >-
+    What a plugin or an agent adds to a thread is there for everyone who opens it.
   shared-configurations: >-
     A common starting point for a team, with room for each person to choose their own tools.
 features:

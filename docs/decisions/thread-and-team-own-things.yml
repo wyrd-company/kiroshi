@@ -1,0 +1,31 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Threads and teams own things, and a person only what is theirs
+relationships:
+  related-to:
+    - plugin-host
+    - service-roles
+    - plugin-settings
+description: >-
+  Kiroshi serves a team that works in the same threads, but its design gives almost everything to one person. A call needs a user, a plugin's first place to keep data belongs to a user, and a trigger for a new thread runs once for each person who paired the server. Data for all users came later, as an exception with permissions of its own. New designs copied that, down to bookmarks on a thread that only one person would have seen. This decision settles who owns what.
+considered-options:
+  "1": >-
+    **The thread first, then the team, then a person:** Each thing belongs to what it is about. A person owns how their window looks, and their name, keys and passwords.
+  "2": >-
+    **A person first, with sharing where a plugin asks for it:** This is the design until 0.6.0.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    People open each other's threads, and agents do most of the work in them. What an agent or a plugin adds to a thread is about the thread, whoever started it. Option 2 makes the common case the exception, and each plugin has to find out that it needs it.
+expected-outcomes:
+  positive:
+    - >-
+        A tool call by a coding agent belongs to its thread. It needs no person, no pairing of one and no approval by one.
+    - >-
+        A plugin says for each value whether it belongs to the thread, the team or a person. No choice is the silent default, and the guides for authors start with the thread.
+    - >-
+        A trigger for a new thread runs once for the thread, however many people use the server.
+  negative:
+    - >-
+        Calls, stored data, triggers and permissions all name a user today, so the service contract and the backend contract change.
+    - >-
+        Values that plugins keep for one user today stay there until each plugin moves them.
