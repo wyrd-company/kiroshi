@@ -455,7 +455,7 @@ export function validatePluginManifest(
   }
   // Match the frontend image limits without a DOM. The browser parses the image before rendering.
   const icon = k.icon;
-  if (icon !== undefined && (k.uses === undefined || typeof icon !== "string" || icon.length > 8192 || /\p{Surrogate}/u.test(icon) || !/^\s*<svg\s[^>]*\bxmlns=(["'])http:\/\/www\.w3\.org\/2000\/svg\1/u.test(icon) || encodeURIComponent(icon).replace(/%../gu, ".").length > 8192)) {
+  if (icon !== undefined && (k.uses === undefined || typeof icon !== "string" || icon.length > 8192 || /\p{Surrogate}/u.test(icon) || !icon.includes("http://www.w3.org/2000/svg") || encodeURIComponent(icon).replace(/%../gu, ".").length > 8192)) {
     issues.push({ field: "kiroshi.icon", message: "An icon needs uses and a standalone SVG image of at most 8192 UTF-8 bytes." });
   }
   const declaredAccess = new Set<AccessName>([...requiredAccess, ...optionalAccess]);
@@ -508,6 +508,7 @@ export function validatePluginManifest(
   }
 
   if (k.backend === undefined) {
+    if (k.uses !== undefined && declaredAccess.has("agent.tools")) issues.push({ field: "kiroshi.backend", message: "`agent.tools` needs a backend to export the tools." });
     // Only a backend can use shared data, and its contract version is what says the plugin needs it.
     for (const access of ["shared.read", "shared.write"]) {
       if (declaredAccess.has(access)) issues.push({ field: "kiroshi.backend", message: `Access \`${access}\` needs a backend with \`backendContract\` ${ACCESS_CONTRACT_VERSIONS[access]} or a later minor version.` });

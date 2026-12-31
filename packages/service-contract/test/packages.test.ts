@@ -438,6 +438,10 @@ describe("plugin package schema and rules", () => {
     assert.ok(valid.ok);
     assert.deepEqual(valid.manifest.uses, ["state.read", "state.write"]);
     const icon = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const frontend = { frontend: { module: "index.js" }, backend: undefined };
+    assert.equal(listed("1.6", { ...frontend, uses: ["agent.tools"] }).ok, false);
+    assert.equal(listed("1.6", { ...frontend, uses: ["message.check"] }).ok, true);
+    assert.equal(listed("1.6", { uses: ["agent.tools"] }).ok, true);
     const withIcon = listed("1.6", { icon });
     assert.ok(withIcon.ok);
     assert.equal(withIcon.manifest.icon, icon);
