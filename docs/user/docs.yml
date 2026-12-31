@@ -23,6 +23,7 @@ assets:
   - assets/demo.gif
   - assets/details-widget.png
   - assets/message-check.png
+  - assets/panel-surfaces.png
   - assets/plugin-on-your-server.gif
   - assets/required-plugin.gif
   - assets/required-plugin.png
@@ -61,6 +62,7 @@ products:
     highlights:
       - Serves a signed Kiroshi frontend build to unmodified T3 Code Desktop without replacing stock connections, sign-in, or servers.
       - Gives plugin authors rows, icon buttons, menus and popups that follow T3 Code's theme.
+      - Lists plugin surfaces alongside T3 Code’s own in the right panel, with icons and keyboard shortcuts.
       - Runs JavaScript and zero-import WebAssembly plugin backends in disposable worker processes with enforced memory, message, and deadline limits.
       - Supports standalone combined mode, a shared private HTTPS Controller, and Agent-only deployments alongside remote or Dev Container T3 Code servers.
       - Separates owner package trust, layered team-and-personal configuration, and per-user permission grants across every caller surface.

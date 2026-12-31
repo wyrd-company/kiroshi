@@ -10,6 +10,16 @@ order: 3
 
 **Settings → Plugins** is where you sign in to Kiroshi, see every plugin and what it needs from you, turn plugins on and off, allow what they want to do and change their settings. It appears in T3 Code Desktop whenever a Kiroshi service with sign-in serves the window. Without a service it is absent, and Settings is the stock one.
 
+## Open a plugin beside a conversation
+
+Open the right panel in a thread. Choose the plugin’s surface under **Open a surface**. If you already have a tab open, choose **+** in the tab strip to see the same list. Plugin surfaces follow T3 Code’s own.
+
+![Open a surface lists Bookmarks after Device, with the letter K beside it](assets/panel-surfaces.png)
+
+While the list or menu is open, you can press the letter beside a surface. In this example, **K** opens Bookmarks. Typing in a text field leaves the panel alone.
+
+Each thread remembers its tabs. If you work in two windows on different threads, both sets of tabs return when you reload.
+
 ## Sign in
 
 Choose **Sign in**, in the line at the bottom of the sidebar or in **Settings → Plugins**. Your browser opens your identity provider. After you sign in there, the browser asks whether to open T3 Code. Agree, and the window you left is signed in, on the same thread and with your unsent message.

@@ -69,6 +69,14 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 
 `settings-section` arrived with contract version `1.1`, so a bundle that contributes one declares `contractVersion: "1.1"` or later. Its host adds `updateSettings(patch, { reset })` and `resetSetting(key)`, which save to the user's personal configuration layers and answer with a result instead of throwing. [Add settings to a plugin](../../docs/user/plugin-settings.md) walks through a complete package with declared settings, a backend that reads them through `config.read`, and a panel.
 
+## Adding a surface to the right panel
+
+A `right-panel-tab` appears after T3 Code’s surfaces in **Open a surface** and **+**. With `contractVersion: "1.4"`, give it a standalone SVG `icon` and request a shortcut with `letter: "K"`. Both are optional. The [typed example](fixtures/places.ts) shows the declaration.
+
+Use one color on a 24 by 24 grid with strokes 2 units wide. Kiroshi draws the image as a mask in the list, menu and tab. When you omit it, Kiroshi uses the package icon, then a puzzle piece if neither is available.
+
+The letter is a single ASCII letter, compared without regard to case. T3 Code reserves its letters even for disabled surfaces. The first plugin surface in registration order (by `order`, plugin ID, then contribution ID) gets each remaining letter. The picker handles the key outside editable fields. Your plugin needs no keyboard listener.
+
 ## Drawing in thread details
 
 Mount your content directly into `element`. The card supplies the same left and right inset as T3 Code's controls and separates each visible widget with a divider. Leave off outer margins and padding. When there is nothing to say, use `element.replaceChildren()`. Even a widget that appears later can leave the card completely empty in the meantime.
