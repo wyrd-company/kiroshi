@@ -1,5 +1,6 @@
 // A control for each kind of setting, made from the setting's schema. T3 Code's Settings page has the same
 // kinds and says the same. A control says what is wrong beside the input that is wrong.
+import { choiceLabel } from "./choice-label.js";
 import { h, icon } from "./dom.js";
 
 /** What a control holds while its text is no value, such as letters in a number or an entry without a name. */
@@ -8,7 +9,6 @@ export const UNREADABLE = Symbol("unreadable");
 const isScalar = (type) => ["string", "number", "integer"].includes(type);
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const written = (value) => (typeof value === "string" ? value : JSON.stringify(value));
-const plain = (value) => (typeof value === "boolean" ? (value ? "On" : "Off") : written(value));
 export const same = (a, b) => a === b || (![a, b].includes(UNREADABLE) && JSON.stringify(a) === JSON.stringify(b));
 
 /** The formats that the Controller checks, by its own expressions. */
@@ -51,9 +51,9 @@ export function hintOf({ description, minimum, maximum, minLength, maxLength, mi
 /** A value in words, a line for each entry or item. One of another kind than the schema says, because the setting changed meanwhile, is shown as it is. */
 export function linesOf(schema, value) {
   const kind = kindOf(schema);
-  if (kind === entriesControl && isRecord(value)) return Object.entries(value).map(([key, text]) => `${key}: ${plain(text)}`);
-  if (kind === groupsControl && Array.isArray(value) && value.every(isRecord)) return value.map((item) => Object.entries(item).map(([key, member]) => `${schema.items.properties[key]?.title ?? key}: ${plain(member)}`).join(", "));
-  return kind === listControl && Array.isArray(value) ? value.map(plain) : [plain(value)];
+  if (kind === entriesControl && isRecord(value)) return Object.entries(value).map(([key, text]) => `${key}: ${choiceLabel(text)}`);
+  if (kind === groupsControl && Array.isArray(value) && value.every(isRecord)) return value.map((item) => Object.entries(item).map(([key, member]) => `${schema.items.properties[key]?.title ?? key}: ${choiceLabel(member, schema.items.properties[key]?.enum)}`).join(", "));
+  return kind === listControl && Array.isArray(value) ? value.map((item) => choiceLabel(item, schema.items.enum)) : [choiceLabel(value, schema.enum)];
 }
 
 /**
@@ -112,7 +112,7 @@ export function textControl({ id, schema, value, by, whyNot = (now) => problemWi
 
 function choiceControl({ id, schema: { enum: choices }, value, by, none = "Not set", changed }) {
   const read = () => (input.value === "" ? undefined : choices[Number(input.value)]);
-  const input = h("select", { id, "aria-describedby": described(id, by), onchange: () => (problem.say(null), changed(read())) }, h("option", { value: "" }, none), choices.map((choice, index) => h("option", { value: String(index) }, plain(choice))));
+  const input = h("select", { id, "aria-describedby": described(id, by), onchange: () => (problem.say(null), changed(read())) }, h("option", { value: "" }, none), choices.map((choice, index) => h("option", { value: String(index) }, choiceLabel(choice, choices))));
   const index = choices.findIndex((choice) => same(choice, value));
   input.value = index === -1 ? "" : String(index);
   const problem = problemOf(id, input);
@@ -132,7 +132,7 @@ function toggleControl({ id, label, value, by, changed }) {
     },
   });
   function show(now) {
-    state.replaceChildren(now === undefined ? "Not set" : plain(now));
+    state.replaceChildren(now === undefined ? "Not set" : choiceLabel(now));
     clear.hidden = now === undefined;
   }
   const input = h("input", {
@@ -168,7 +168,7 @@ function listControl({ id, label, schema, value, by, changed }) {
   }
   function draw() {
     // Items can repeat, so each is removed by its place.
-    list.replaceChildren(...(items ?? []).map((item, at) => h("li", {}, h("span", {}, plain(item)), h("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${plain(item)}`, onclick: () => (put(items.filter((_, index) => index !== at)), input.focus()) }, icon("close")))));
+    list.replaceChildren(...(items ?? []).map((item, at) => h("li", {}, h("span", {}, choiceLabel(item, choices)), h("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${choiceLabel(item, choices)}`, onclick: () => (put(items.filter((_, index) => index !== at)), input.focus()) }, icon("close")))));
     list.hidden = !items?.length;
   }
   function add() {

@@ -78,6 +78,22 @@ async function openSettings(t, controller, session) {
   });
 }
 
+test("a locked choice uses the same words as its menu and saves the declared key", async (t) => {
+  const mode = { type: "string", title: "When to bind", enum: ["on-thread-open", "Manually"] };
+  const { controller, owner, base } = await start(t, { manifest: { configuration: { ...configuration, settings: { mode } } } });
+  const window = await openSettings(t, controller, owner);
+  window.at("team-mode").pick("On thread open");
+  window.at("team-mode-lock").pick("No, same for all");
+  await window.save("Saved.");
+  assert.equal((await base()).layer.plugins[PLUGIN].settings.mode, "on-thread-open");
+  assert.deepEqual((await base()).locked[PLUGIN], ["mode"]);
+  await window.refresh();
+  window.at("source-team-mode").press();
+  await window.says("Team setting · On thread open");
+  assert.deepEqual(linesOf(mode, "Manually"), ["Manually"]);
+  assert.deepEqual(linesOf({ type: "string" }, "on-thread-open"), ["on-thread-open"]);
+});
+
 test("an owner sets every kind of setting in the form, and only what changed is sent", async (t) => {
   const { controller, owner, base } = await start(t);
   const window = await openSettings(t, controller, owner);

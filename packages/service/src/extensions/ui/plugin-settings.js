@@ -126,7 +126,7 @@ export function createSettings({ pluginId, installed, configuration, request, er
         { class: `setting${part === "owner" ? " setting-owner" : ""}${isWide(rules) ? " setting-wide" : ""}` },
         h("div", {}, name, hint && h("span", { class: "hint", id: `${id}-hint` }, hint)),
         h("div", { class: "setting-value" },
-          h("div", { class: "setting-input" }, holder, sourceButton(configuration, pluginId, key, title, part)),
+          h("div", { class: "setting-input" }, holder, sourceButton(configuration, pluginId, key, title, part, rules)),
           state, note, ruleNote),
         part === "team" && h("div", { class: "setting-lock" }, lockLabel, lock, lockProblem),
       ),

@@ -125,7 +125,7 @@ The recording opens **Settings** on the page of Review Desk. It enters the addre
 
 1. On **Plugins**, choose the plugin, and then **Settings**.
 2. Under **Only for owners**, fill in what the plugin asks of service owners. Users never see these settings.
-3. Under **For everyone**, set the values that users start with. **Not set** means that a setting has no value for everyone. Empty the input, or choose **Clear**, to return to that.
+3. Under **For everyone**, set the values that users start with. A choice such as `on-thread-open` appears as **On thread open** and keeps its original value when saved. **Not set** means that a setting has no value for everyone. Empty the input, or choose **Clear**, to return to that.
 4. Beside a value, choose whether people can change it. With **No, same for all**, your value holds for everyone, and T3 Code shows it without a control. What a user chose before comes back when you choose **Yes** again.
 5. Choose **Save**. Your changes apply to everyone at once.
 

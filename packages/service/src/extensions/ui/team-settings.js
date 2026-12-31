@@ -1,4 +1,5 @@
 // Team settings travel together. A file cannot change its own publication metadata or the revision it replaces.
+import { linesOf } from "./setting-controls.js";
 import { ask, h, icon } from "./dom.js";
 import { menu } from "./placement.js";
 import { nameOf } from "./words.js";
@@ -110,7 +111,7 @@ export function historyDetails(revision, configuration, plugins, request, showTo
   return { content, load };
 }
 
-export function sourceButton(configuration, pluginId, key, title, part) {
+export function sourceButton(configuration, pluginId, key, title, part, rules) {
   const label = `Where the value of ${title} comes from`;
   return h("button", { type: "button", class: "info-button", id: `source-${part}-${key}`, "aria-label": label, title: label, onclick() {
     const { base, effective, session } = configuration();
@@ -120,11 +121,12 @@ export function sourceButton(configuration, pluginId, key, title, part) {
     const owner = part === "owner";
     const value = owner ? base.latest.owner?.[pluginId]?.[key] : base.latest.layer.plugins[pluginId]?.settings?.[key];
     const applied = plugin?.settings[key];
+    const display = (setting) => rules.enum || rules.items?.enum ? linesOf(rules, setting).join(", ") || print(setting) : print(setting);
     const origin = personal ? `Your settings in “${source.layerName}”` : "Team settings";
     ask({
       title, dismiss: "Close",
-      content: [h("p", {}, value === undefined ? "The team has no saved value." : `${owner ? "Only for owners" : "Team setting"} · ${print(value)}`),
-        ...(!owner && (personal || print(applied) !== print(value) || session.rolledBack) ? [h("p", {}, `${origin} · ${print(applied)} for you.${session.rolledBack ? " Your settings conflict with a newer team change." : ""}`)] : []),
+      content: [h("p", {}, value === undefined ? "The team has no saved value." : `${owner ? "Only for owners" : "Team setting"} · ${display(value)}`),
+        ...(!owner && (personal || print(applied) !== print(value) || session.rolledBack) ? [h("p", {}, `${origin} · ${display(applied)} for you.${session.rolledBack ? " Your settings conflict with a newer team change." : ""}`)] : []),
         base.latest.publishedBy && h("p", { class: "muted" }, `${base.latest.publishedBy.name || base.latest.publishedBy.email || base.latest.publishedBy.subject} last saved team settings on ${new Date(base.latest.publishedAt).toLocaleDateString()}.`),
         h("a", { href: "/controller/activity" }, "Earlier values")],
     });
