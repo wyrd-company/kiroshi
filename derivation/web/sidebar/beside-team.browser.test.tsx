@@ -1,6 +1,4 @@
-// What a service owner and a team's requirement add to the sidebar, beside what plugins add to it: the one
-// line above the footer, for a plugin update or a setup that is left, and the icons of the plugins' pages in
-// the stock row beneath it. In the whole app, with upstream's browser suite.
+// Page icons use the stock footer even when a plugin has an update.
 import type * as Context from "effect/Context";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -8,7 +6,7 @@ import { page } from "vite-plus/test/browser";
 import "../../index.css";
 import "../../components/ChatView";
 import { ENVIRONMENT_ID, type FakeDriver } from "../../../test/fakeEnvironment";
-import { activation, ID, plugin, serveFrontends, startOver } from "../host/setup.fixture.ts";
+import { activation, plugin, serveFrontends, startOver } from "../host/setup.fixture.ts";
 import { openTeamApp } from "./app.fixture.ts";
 import { expectFooter, footer, icon } from "./footer.fixture.ts";
 import { useFieldView } from "./fields.tsx";
@@ -25,11 +23,6 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 });
 
 const RELEASES = "example.releases";
-const line = () => document.querySelector<HTMLElement>("[data-kiroshi-sidebar-line]");
-const lines = () => [...document.querySelectorAll<HTMLElement>("[data-kiroshi-sidebar-line]")].map((element) => element.dataset.kiroshiSidebarLine);
-/** The line stands above the row of icons, and neither is wider than the sidebar. */
-const isAboveTheRow = () => line()!.getBoundingClientRect().bottom <= footer().getBoundingClientRect().top && line()!.scrollWidth <= line()!.clientWidth && footer().scrollWidth <= footer().clientWidth;
-
 /** The app for a service owner who is signed in, with a plugin that has a page and fields and a newer version. */
 async function open(required: Record<string, { settings: string[]; first: boolean }>) {
   const app = await openTeamApp();
@@ -49,36 +42,19 @@ afterEach(async () => {
   useFieldView.setState(useFieldView.getInitialState(), true);
 });
 
-it("shows the notice of a plugin update above the page icons, and both work", async () => {
+it("keeps updates out of the footer", async () => {
   await using app = await open({});
-  await expect.element(page.getByText("Releases 2.0.0 is available")).toBeVisible();
   await expect.element(icon("Releases")).toBeVisible();
+  expect(document.querySelector("[data-kiroshi-sidebar-line]")).toBeNull();
   await expectFooter("Releases");
-  expect([lines(), isAboveTheRow()]).toEqual([["update"], true]);
-  const review = page.getByRole("link", { name: "Review update" });
-  await expect.element(review).toHaveAttribute("href", `http://127.0.0.1:3780/controller/plugins/${RELEASES}/update`);
-
   await icon("Releases").click();
   await expect.element(page.getByText("Spring: 3 threads")).toBeVisible();
   await expectFooter("Releases");
-  expect([app.router.state.location.pathname, lines()]).toEqual([`/kiroshi/${RELEASES}/plan`, ["update"]]);
+  expect(app.router.state.location.pathname).toBe(`/kiroshi/${RELEASES}/plan`);
   await icon("Releases").click();
   await vi.waitFor(() => expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/shipping`));
 
   document.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!.style.setProperty("--sidebar-width", "208px");
   await expectFooter("Releases");
-  expect(isAboveTheRow()).toBe(true);
-});
-
-it("gives the line to a setup that the team requires, with the page icons beneath it as before", async () => {
-  await using app = await open({ [ID]: { settings: ["sshPublicKey"], first: false } });
-  await page.getByRole("button", { name: "Later" }).click();
-  await expect.element(page.getByText("Set up Git Identity")).toBeVisible();
-  await expect.element(icon("Releases")).toBeVisible();
-  await expectFooter("Releases");
-  expect([lines(), isAboveTheRow()]).toEqual([["setup"], true]);
-  await icon("Releases").click();
-  await expect.element(page.getByText("Spring: 3 threads")).toBeVisible();
-  await page.getByRole("button", { name: "Set it up" }).click();
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe(`/settings/plugins/${ID}`));
+  expect(footer().scrollWidth).toBeLessThanOrEqual(footer().clientWidth);
 });

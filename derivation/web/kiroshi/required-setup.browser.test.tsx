@@ -13,7 +13,6 @@ import { ASKED_SETUPS_STORAGE_KEY } from "./asked-setups.ts";
 import { KiroshiSetupDialog } from "./required-setup.tsx";
 import { KiroshiPluginsSettingsPage } from "./settings-page.tsx";
 import { activation, announce, CONTROLLER, controller, ID, KEY, startOver } from "./setup.fixture.ts";
-import { KiroshiSidebarLine } from "./sign-in.tsx";
 
 /** Signs Ana in and opens the window on a thread, with a message that is not sent. */
 async function openWindow(change: Parameters<typeof startOver>[0] = () => {}, path = "/") {
@@ -27,7 +26,6 @@ function showWindow(path = "/") {
     component: () => (
       <div className="bg-background text-foreground">
         <textarea aria-label="Message" />
-        <KiroshiSidebarLine />
         <KiroshiSetupDialog />
         <Outlet />
       </div>

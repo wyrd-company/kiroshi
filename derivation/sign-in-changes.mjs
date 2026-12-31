@@ -1,6 +1,5 @@
 const COORDINATOR = "apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx";
 const ROOT = "apps/web/src/routes/__root.tsx";
-const SIDEBAR_CHROME = "apps/web/src/components/sidebar/SidebarChrome.tsx";
 const POPOUTS = "apps/web/src/components/ThreadPopoutHost.tsx";
 const SHORTCUTS = "apps/web/src/shortcuts/dispatcher.ts";
 
@@ -8,8 +7,7 @@ function edit(id, file, reason, anchor, mode, text) {
   return { id: `sign-in/${id}`, purpose: "runtime", kind: "edit", file, reason, anchor, mode, text };
 }
 
-// Signing in to Kiroshi outside Settings: the link back from the browser, the question whose account it
-// is, and the line in the sidebar. The sign-in design says why the sign-in returns in a pairing link.
+// Signing in to Kiroshi outside Settings: the link back from the browser, the account check and required setup. The sign-in design says why the sign-in returns in a pairing link.
 // A signed-in person's servers are connected from here too, which the service roles design describes.
 export const signInChanges = [
   edit("link-import", COORDINATOR, "Read the links that return a Kiroshi sign-in.",
@@ -38,9 +36,4 @@ export const signInChanges = [
     'import { isCovered } from "../kiroshi/host/cover";\n'),
   edit("setup-menu", SHORTCUTS, "The keys of Desktop's menu do nothing in a covered window, as every other shortcut of the app.",
     "export function dispatchMenuAction(action: string): void {\n", "after", "  if (isCovered()) return;\n"),
-  edit("line-import", SIDEBAR_CHROME, "Import the sidebar line.",
-    'import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";\n', "after",
-    'import { KiroshiSidebarLine } from "../../kiroshi/host/sign-in";\n'),
-  edit("line", SIDEBAR_CHROME, "Offer to sign in, or to set up a required plugin, above the stock footer. The line is absent when nobody has to act.",
-    '    <SidebarFooter className="@container">\n', "after", "      <KiroshiSidebarLine />\n"),
 ];

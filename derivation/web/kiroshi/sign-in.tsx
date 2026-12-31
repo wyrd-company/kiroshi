@@ -1,12 +1,9 @@
-// Signing in to Kiroshi, where the person meets it: the card in Settings → Plugins, the line above the
-// sidebar's footer, the question whose account it is, and the link that comes back from the browser.
+// Signing in to Kiroshi, where the person meets it: the card in Settings → Plugins, the opening screen, the question whose account it is, and the link that comes back from the browser.
 // The runtime in activation.ts does the work.
-import { useNavigate } from "@tanstack/react-router";
 import { useId, useState, type FormEvent } from "react";
 
 import { DialogWindow } from "../../components/DialogWindow";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -21,11 +18,9 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Spinner } from "../../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { getKiroshiActivation, KIROSHI_PLUGINS_PATH, type KiroshiUser, type LiveActivationState } from "./activation.ts";
+import { getKiroshiActivation, type KiroshiUser, type LiveActivationState } from "./activation.ts";
 import { useKiroshiActivationState } from "./activation-react.ts";
-import { PluginUpdateNotice } from "./plugin-updates.tsx";
-import { waitingSetups } from "./required-setup.tsx";
-import { BUSY, pluginRoute, useBusy, usePluginSettings } from "./settings-parts.tsx";
+import { BUSY, useBusy } from "./settings-parts.tsx";
 
 const LINK_PREFIX = "kiroshi-signin:";
 
@@ -161,53 +156,6 @@ export function SignInCard({ state, first = false }: { state: LiveActivationStat
         {typing ? <CodeForm key={pending.attemptId} error={message} /> : null}
       </SettingsRow>
     </SettingsSection>
-  );
-}
-
-function SignedInSidebarLine({ activation }: { activation: LiveActivationState }) {
-  const settings = usePluginSettings();
-  const navigate = useNavigate();
-  const [next] = waitingSetups(settings, activation);
-  if (!next) return <PluginUpdateNotice activation={activation} settings={settings} sidebar />;
-  return (
-    // The stock description colour falls below 4.5:1 on this surface.
-    <Alert variant="sidebar" role="status" className="[&_[data-slot=alert-description]]:text-sidebar-foreground" data-kiroshi-sidebar-line="setup">
-      <AlertTitle>{`Set up ${next.title}`}</AlertTitle>
-      <AlertDescription>Your team requires it.</AlertDescription>
-      <AlertAction>
-        <Button size="xs" variant="outline" onClick={() => void navigate({ to: pluginRoute(next.pluginId) })}>
-          Set it up
-        </Button>
-      </AlertAction>
-    </Alert>
-  );
-}
-
-/** The sidebar has one line: sign-in first, required setup next, then plugin updates. */
-export function KiroshiSidebarLine() {
-  const activation = useKiroshiActivationState();
-  const { status, pendingSignIn, lastError } = activation;
-  const navigate = useNavigate();
-  if (status === "signed-in") return <SignedInSidebarLine activation={activation} />;
-  if (status !== "signed-out" && status !== "signing-in") return null;
-  return (
-    // The stock description colour falls below 4.5:1 on this surface.
-    <Alert variant="sidebar" role="status" className="[&_[data-slot=alert-description]]:text-sidebar-foreground" data-kiroshi-sidebar-line={status}>
-      <AlertTitle>{pendingSignIn ? "Finish signing in in your browser" : "Sign in to Kiroshi"}</AlertTitle>
-      {pendingSignIn ? null : <AlertDescription>{lastError ?? "Your team's plugins load after you sign in."}</AlertDescription>}
-      <AlertAction>
-        {pendingSignIn ? (
-          // The route joins the tree when the router starts, so the generated route types do not list it.
-          <Button size="xs" variant="outline" onClick={() => void navigate({ to: KIROSHI_PLUGINS_PATH as "/settings/about" })}>
-            Show options
-          </Button>
-        ) : (
-          <Button size="xs" variant="outline" onClick={() => void getKiroshiActivation().beginSignIn()}>
-            Sign in
-          </Button>
-        )}
-      </AlertAction>
-    </Alert>
   );
 }
 

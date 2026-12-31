@@ -19,8 +19,6 @@ import { setKiroshiDefinitions } from "./registry-store.ts";
 import { pluginSettings } from "./settings-parts.tsx";
 import validation from "./settings-validation.fixture.json";
 import { KiroshiPluginsNavItem, KiroshiPluginsSettingsPage } from "./settings-page.tsx";
-import { KiroshiSidebarLine } from "./sign-in.tsx";
-import { KiroshiSetup } from "./setup-first.tsx";
 import { KiroshiDetailsWidgets } from "./ThreadContributions.tsx";
 import { SidebarFieldText, useObservedThreads, useSidebarFields } from "../sidebar/fields.tsx";
 
@@ -147,7 +145,6 @@ function openSettings(path = "/settings/plugins", { beside = null, bare = false,
           <SettingsBreadcrumb pathname={pathname} />
           <Outlet />
         </main>
-        <KiroshiSidebarLine />
         {beside}
       </SidebarProvider>
     );
@@ -591,26 +588,10 @@ it("sends owners to the Controller's page, and tells everybody else who adds plu
   expect(screen.getByRole("link").elements()).toHaveLength(0);
 });
 
-it("shows the line in the sidebar only while there is a sign-in to start", async () => {
-  await signIn();
-  await using screen = await openSettings("/settings/plugins/host-monitor");
-  await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
-  const line = () => screen.container.querySelector("[data-kiroshi-sidebar-line]");
-  expect(line()).toBeNull();
-  await activation.signOut();
-  await vi.waitFor(() => expect(line()?.textContent).toContain("Sign in to Kiroshi"));
-  // The page asks for the sign-in too, and is this plugin's page again after it.
-  await expect.element(screen.getByText("Sign in to use plugins")).toBeVisible();
-  await signIn();
-  await expect.element(screen.getByText("Waiting for build box")).toBeVisible();
-  expect(line()).toBeNull();
-});
-
-it("shows owners new versions in the sidebar, list and plugin page, and clears them on a plugins event", async () => {
+it("shows owners new versions in the list and plugin page, and clears them on a plugins event", async () => {
   const plugins: Installed[] = team();
   await signIn({ owner: true, plugins });
   await using screen = await openSettings();
-  const line = () => screen.container.querySelector("[data-kiroshi-sidebar-line]");
   const notice = () => screen.container.querySelector("[data-kiroshi-update-notice]");
   await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
 
@@ -619,25 +600,24 @@ it("shows owners new versions in the sidebar, list and plugin page, and clears t
   branchNames.update = { version: "1.3.0" };
   const change = connectPluginsTopic();
   const title = "<b>Branch</b> Names 1.3.0 is available";
-  await vi.waitFor(() => expect(line()?.textContent).toContain(title));
+  await vi.waitFor(() => expect(notice()?.textContent).toContain(title));
   expect(notice()?.textContent).toContain(title);
   expect(notice()?.querySelector("b")).toBeNull();
-  expect(line()?.querySelector("b")).toBeNull();
   for (const link of screen.getByRole("link", { name: "Review update", exact: true }).elements()) {
     expect(link).toHaveAttribute("href", `${CONTROLLER}/controller/plugins/branch-names/update`);
     expect(link).toHaveAttribute("target", "_blank");
   }
-  expect(screen.getByRole("link", { name: "Review update", exact: true }).elements()).toHaveLength(2);
+  expect(screen.getByRole("link", { name: "Review update", exact: true }).elements()).toHaveLength(1);
   expect(screen.container.querySelector('[data-kiroshi-plugin="branch-names"] [data-slot="badge"]')?.textContent).toBe("Update");
 
   const issueLinks = plugins[0]!;
   issueLinks.update = { version: "1.3.0" };
   change("update_changed", issueLinks.pluginId);
-  await vi.waitFor(() => expect(line()?.textContent).toContain("2 plugin updates"));
+  await vi.waitFor(() => expect(notice()?.textContent).toContain("2 plugin updates"));
   expect(notice()?.textContent).toContain("2 plugin updates are available");
   expect(notice()?.textContent).toContain("Issue Links and <b>Branch</b> Names");
   expect(screen.getByRole("link", { name: "Review updates", exact: true }).elements().map((link) => link.getAttribute("href"))).toEqual([
-    `${CONTROLLER}/controller`, `${CONTROLLER}/controller`,
+    `${CONTROLLER}/controller`,
   ]);
 
   await screen.getByRole("link", { name: "Settings: Issue Links" }).click();
@@ -647,50 +627,15 @@ it("shows owners new versions in the sidebar, list and plugin page, and clears t
   branchNames.update = null;
   change("updated", issueLinks.pluginId);
   await expect.element(screen.getByText("Version 1.3.0, by northwind")).toBeVisible();
-  expect(line()).toBeNull();
   expect(notice()).toBeNull();
   await expect.element(screen.getByRole("link", { name: /Review updates?/ })).not.toBeInTheDocument();
-});
-
-it("gives setup priority in the sidebar, and removes update notices during setup first or sign-out", async () => {
-  const plugins: Installed[] = team();
-  plugins[0]!.update = { version: "1.3.0" };
-  const incomplete = { finished: false, missing: { settings: [], access: ["thread.read"] } };
-  const required = plugins[1]!;
-  Object.assign(required, { setup: { ...incomplete, first: false } });
-  await signIn({ owner: true, plugins });
-  await using screen = await openSettings("/settings/plugins", { beside: <KiroshiSetup /> });
-  const line = () => screen.container.querySelector("[data-kiroshi-sidebar-line]");
-  const notice = () => screen.container.querySelector("[data-kiroshi-update-notice]");
-  await expect.element(screen.getByText("Issue Links 1.3.0 is available")).toBeVisible();
-  expect(line()?.textContent).toContain("Set up Deploy Status");
-
-  Object.assign(required, { setup: { ...incomplete, first: true } });
-  receive!({ type: "event", event: { topic: "configuration" } });
-  await expect.element(screen.getByRole("heading", { name: "Set up Deploy Status", level: 1 })).toBeVisible();
-  expect(notice()).toBeNull();
-  expect(screen.container.querySelector("[data-kiroshi-sidebar-line=update]")).toBeNull();
-  expect(screen.container.querySelector('a[href$="/update"]')).toBeNull();
-
-  await activation.signOut();
-  await expect.element(screen.getByText("Sign in to use plugins")).toBeVisible();
-  expect(line()?.textContent).toContain("Sign in to Kiroshi");
-  expect(notice()).toBeNull();
-
-  // The same window then signs in with a session that gets no update field from the Controller.
-  await signIn({ plugins });
-  await expect.element(screen.getByRole("heading", { name: "Issue Links" })).toBeVisible();
-  expect(controller.world.pluginAnswers.length).toBeGreaterThan(0);
-  expect(controller.world.pluginAnswers.every((answer) => !answer.includes('"update"'))).toBe(true);
-  expect(notice()).toBeNull();
-  expect(screen.container.querySelector('a[href$="/update"]')).toBeNull();
 });
 
 it("drops an update notice if the plugin list cannot be read and shows new results when it answers again", async () => {
   const plugins: Installed[] = team();
   plugins[0]!.update = { version: "1.3.0" };
   await signIn({ owner: true, plugins });
-  await using screen = await openSettings("/settings/general");
+  await using screen = await openSettings("/settings/plugins");
   const title = screen.getByText("Issue Links 1.3.0 is available");
   await expect.element(title).toBeVisible();
   const change = connectPluginsTopic();
@@ -698,7 +643,7 @@ it("drops an update notice if the plugin list cannot be read and shows new resul
   controller.world.pluginError = true;
   change("updated", plugins[0]!.pluginId);
   await expect.element(title).not.toBeInTheDocument();
-  await expect.element(screen.getByText("Cannot read plugins")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Cannot read plugins")).toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Review update" })).not.toBeInTheDocument();
 
   controller.world.pluginError = false;
@@ -734,7 +679,6 @@ it("discards a late update answer from the owner's session after the window chan
   await reload;
 
   expect(pluginSettings().getState().plugins.map(({ update }) => update)).toEqual(plugins.map(() => undefined));
-  expect(screen.container.querySelector("[data-kiroshi-sidebar-line=update]")).toBeNull();
   expect(screen.container.querySelector("[data-kiroshi-update-notice]")).toBeNull();
   await expect.element(screen.getByRole("link", { name: "Review update" })).not.toBeInTheDocument();
 });

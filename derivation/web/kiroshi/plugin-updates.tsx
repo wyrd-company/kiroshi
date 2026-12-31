@@ -15,16 +15,16 @@ export function useShowPluginUpdates({ status, user }: LiveActivationState, { er
   return !covered && error === null && status === "signed-in" && user?.owner === true;
 }
 
-export function PluginUpdateLink({ pluginId, sidebar = false }: { pluginId: string | undefined; sidebar?: boolean }) {
+export function PluginUpdateLink({ pluginId }: { pluginId: string | undefined }) {
   const path = pluginId === undefined ? "" : `/plugins/${encodeURIComponent(pluginId)}/update`;
   return (
-    <Button size={sidebar ? "xs" : "sm"} variant="outline" render={<a href={controllerPage(path)} target="_blank" rel="noopener noreferrer" />}>
+    <Button size="sm" variant="outline" render={<a href={controllerPage(path)} target="_blank" rel="noopener noreferrer" />}>
       {pluginId === undefined ? "Review updates" : "Review update"} <ExternalLinkIcon aria-hidden="true" />
     </Button>
   );
 }
 
-export function PluginUpdateNotice({ activation, settings, sidebar = false }: { activation: LiveActivationState; settings: PluginSettingsState; sidebar?: boolean }) {
+export function PluginUpdateNotice({ activation, settings }: { activation: LiveActivationState; settings: PluginSettingsState }) {
   const show = useShowPluginUpdates(activation, settings);
   const { configuration, plugins } = settings;
   if (!show || configuration === null) return null;
@@ -37,20 +37,14 @@ export function PluginUpdateNotice({ activation, settings, sidebar = false }: { 
   const single = updates.length === 1;
   const title = single
     ? `${first.title} ${first.version} is available`
-    : `${updates.length} plugin updates${sidebar ? "" : " are available"}`;
+    : `${updates.length} plugin updates are available`;
 
   return (
-    <Alert
-      variant={sidebar ? "sidebar" : "info"}
-      role="status"
-      className={sidebar ? "wrap-anywhere [&_[data-slot=alert-description]]:text-sidebar-foreground" : "wrap-anywhere"}
-      data-kiroshi-sidebar-line={sidebar ? "update" : undefined}
-      data-kiroshi-update-notice={sidebar ? undefined : ""}
-    >
-      {sidebar ? null : <CircleArrowUpIcon aria-hidden="true" />}
+    <Alert variant="info" role="status" className="wrap-anywhere" data-kiroshi-update-notice="">
+      <CircleArrowUpIcon aria-hidden="true" />
       <AlertTitle dir="auto">{title}</AlertTitle>
       {single ? null : <AlertDescription dir="auto">{listed(updates.map(({ title }) => title))}</AlertDescription>}
-      <AlertAction><PluginUpdateLink pluginId={single ? first.pluginId : undefined} sidebar={sidebar} /></AlertAction>
+      <AlertAction><PluginUpdateLink pluginId={single ? first.pluginId : undefined} /></AlertAction>
     </Alert>
   );
 }
