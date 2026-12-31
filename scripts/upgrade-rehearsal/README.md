@@ -42,3 +42,21 @@ A refused or failed build changes nothing that is already running. Nothing is bu
 - **Return to the known-good release.** Install the matching Desktop after verifying its installer as [Release inputs](../../release-inputs/README.md#verify-the-matching-desktop-and-server-downloads) describes. Check **About T3 Code**, then choose **View → Use Custom Frontend…**, paste the known-good build's `source/apps/web/dist` and choose **Trust and Use**.
 - **Stored data.** A newer server migrates its database forward. Do not move a profile a newer release has opened back to an older Desktop without a backup of its database.
 - **Repair.** Fix the change set on a new branch, as above. Run the routine again from a new directory, and promote only when every gate passes on the same revision.
+
+## Take a team from 0.6.1 to this checkout
+
+[`from-0-6-1.mjs`](from-0-6-1.mjs) runs the published Kiroshi 0.6.0 and 0.6.1 and the released Git Identity, Quick Prompts and Broam plugins against synthetic T3 Code servers and a synthetic identity provider. It gives a team of four people and fifteen servers data on 0.6.1, starts this checkout's Controller on that data with the old Agents still running, updates servers one by one, and returns to 0.6.1 from a backup. At each stage it compares what people and owners read through the API with what 0.6.1 answered.
+
+Download the packages once, about 160 MB. Then run it, in about 20 seconds:
+
+```sh
+packages=$(mktemp -d)
+for version in 0.6.0 0.6.1; do npm install --ignore-scripts --omit=dev --prefix "$packages/kiroshi-$version" "@wyrd-company/kiroshi@$version"; done
+npm install --ignore-scripts --prefix "$packages/plugins" @wyrd-company/kiroshi-plugin-git-identity@0.3.0 @wyrd-company/kiroshi-plugin-quick-prompts@0.1.0 @wyrd-company/kiroshi-plugin-broam@0.1.1
+pnpm --dir packages/service install --frozen-lockfile
+KIROSHI_REHEARSAL_PACKAGES=$packages node --test scripts/upgrade-rehearsal/from-0-6-1.mjs
+```
+
+It needs no network after the download, writes only below the system's temporary directory and reads no Kiroshi configuration of the machine. It does not run in CI, because of the download. [`stored-by-0-6.test.mjs`](../../packages/service/test/stored-by-0-6.test.mjs) keeps the fault it found from coming back.
+
+It does not open the built frontend. The people's window is represented by the module that activates plugins and reads what somebody hid.
