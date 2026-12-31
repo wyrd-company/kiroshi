@@ -29,6 +29,9 @@ export type Identifier = string;
 /** Opaque T3 Code ID. Preserve the exact string. Compare for equality and encode at a path, URL or composite key boundary. */
 export type T3CodeId = string;
 
+/** T3 Code's session ID. Identifier through API and Agent protocol 1.5. T3CodeId from 1.6. */
+export type AuthSessionId = Identifier;
+
 /** Identifier through API and Agent protocol 1.5. T3CodeId from 1.6. */
 export type EnvironmentId = Identifier;
 
@@ -716,7 +719,7 @@ export type SessionState = (typeof SESSION_STATES)[number];
 export interface RecordedSession {
   readonly userId: Identifier;
   readonly environmentId: EnvironmentId;
-  readonly sessionId: Identifier;
+  readonly sessionId: AuthSessionId;
   readonly state: SessionState;
   /** The last known access token expiry. Not the server's deadline for the session. */
   readonly tokenExpiry?: Timestamp;
@@ -725,7 +728,7 @@ export interface RecordedSession {
 /** `POST /v1/sessions/mark-revoked`: records that the server's owner revoked a session or found it gone from the stock session list, which Kiroshi cannot verify. A service owner, or the user whose session it was, records it, and the answer is the recorded session. */
 export interface SessionMark {
   readonly environmentId: EnvironmentId;
-  readonly sessionId: Identifier;
+  readonly sessionId: AuthSessionId;
 }
 
 /** `GET /v1/sessions`: every recorded session of an ended pairing that is not `marked_revoked`. */
@@ -1485,7 +1488,7 @@ export type DeletionStep = (typeof DELETION_STEPS)[number];
 /** The holder's acknowledgement that it ended a pairing. `steps` lists what it did, in order; the Controller records `deleted` only for the four steps in their order. */
 export interface DeletionAck {
   readonly pairingId: Identifier;
-  readonly sessionId: Identifier;
+  readonly sessionId: AuthSessionId;
   readonly steps: readonly DeletionStep[];
 }
 
@@ -1806,7 +1809,7 @@ export interface Paired {
   readonly type: "paired";
   readonly pairingId: Identifier;
   readonly environmentId: EnvironmentId;
-  readonly sessionId: Identifier;
+  readonly sessionId: AuthSessionId;
   readonly tokenExpiry?: Timestamp;
 }
 
@@ -1835,7 +1838,7 @@ export interface PairingEnded {
 export interface SessionRejected {
   readonly type: "session_rejected";
   readonly pairingId: Identifier;
-  readonly sessionId: Identifier;
+  readonly sessionId: AuthSessionId;
   readonly cause: "session_expired" | "session_revoked";
 }
 

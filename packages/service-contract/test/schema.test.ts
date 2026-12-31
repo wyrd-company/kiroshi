@@ -164,6 +164,29 @@ describe("the schemas", () => {
     }
   });
 
+  it("uses opaque IDs only for T3 Code sessions from 1.6", () => {
+    const environmentId = "env";
+    const pairingId = "pair";
+    const opaque = " session/🗝?%2f " + "x".repeat(128);
+    for (const version of ["1.4", "1.5", "1.6"]) {
+      for (const sessionId of ["old-session", opaque, "", "a\nb", "x".repeat(4097)]) {
+        const expected = sessionId === "old-session" || (version === "1.6" && sessionId === opaque);
+        const mark = { environmentId, sessionId };
+        const recorded = { ...mark, userId: "ana", state: "deleted" };
+        const paired = { type: "paired", pairingId, ...mark };
+        const rejected = { type: "session_rejected", pairingId, sessionId, cause: "session_expired" };
+        const ack = { pairingId, sessionId, steps: ["stop_requests", "stop_renewal", "close_transports", "delete_credentials"] };
+        assert.equal(isApiValue("SessionMark", mark, version), expected);
+        assert.equal(isApiValue("RecordedSession", recorded, version), expected);
+        assert.equal(isApiValue("SessionList", { sessions: [recorded] }, version), expected);
+        assert.equal(isAgentValue("AgentMessage", paired, version), expected);
+        assert.equal(isAgentValue("AgentMessage", rejected, version), expected);
+        assert.equal(isAgentValue("DeletionAck", ack, version), expected);
+        assert.equal(isAgentValue("Paired", { ...paired, pairingId: opaque }, version), false);
+      }
+    }
+  });
+
   it("never take a member named like an inherited property for a defined one", () => {
     const request = { callId: "c", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: {} };
     valid("CallRequest", request);

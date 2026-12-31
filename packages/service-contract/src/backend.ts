@@ -42,7 +42,7 @@ export type PluginManifest = PluginDisclosure & {
 type Settings = Readonly<Record<string, JsonValue>>;
 type Awaitable<T> = T | PromiseLike<T>;
 
-/** The Controller supplies proposed effective values before a save, otherwise the current ones, plus owner settings. */
+/** The Controller supplies proposed effective values before saving changes to this plugin's settings, otherwise the current ones, plus owner settings. */
 export type CheckSetup = (context: { readonly settings: Settings; readonly owner: Settings }) => Awaitable<SetupAnswer>;
 
 /** Calls the same host operations as tag 1 of invoke. */

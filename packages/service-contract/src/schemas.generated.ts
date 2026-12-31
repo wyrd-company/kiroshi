@@ -193,6 +193,10 @@ export const API_SCHEMA: unknown = {
       "maxLength": 4096,
       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
     },
+    "AuthSessionId": {
+      "description": "T3 Code's session ID. Identifier through API and Agent protocol 1.5. T3CodeId from 1.6.",
+      "$ref": "#/$defs/Identifier"
+    },
     "EnvironmentId": {
       "description": "Identifier through API and Agent protocol 1.5. T3CodeId from 1.6.",
       "$ref": "#/$defs/Identifier"
@@ -2530,7 +2534,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/EnvironmentId"
         },
         "sessionId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/AuthSessionId"
         },
         "state": {
           "$ref": "#/$defs/SessionState"
@@ -2556,7 +2560,7 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/EnvironmentId"
         },
         "sessionId": {
-          "$ref": "#/$defs/Identifier"
+          "$ref": "#/$defs/AuthSessionId"
         }
       },
       "required": [
@@ -5239,7 +5243,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
         },
         "sessionId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/AuthSessionId"
         },
         "steps": {
           "type": "array",
@@ -6343,7 +6347,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId"
         },
         "sessionId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/AuthSessionId"
         },
         "tokenExpiry": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp"
@@ -6434,7 +6438,7 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
         },
         "sessionId": {
-          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier"
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/AuthSessionId"
         },
         "cause": {
           "enum": [

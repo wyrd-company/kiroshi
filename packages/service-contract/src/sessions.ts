@@ -2,7 +2,7 @@
 // connection, what its server's state is, how it ends a pairing, and the state the Controller
 // records for an ended pairing's stock session.
 import { DELETION_STEPS } from "./schema.generated.ts";
-import type { ApiError, CallerKind, DeletionAck, EnvironmentId, Identifier, RecordedSession, ServerObservation, SessionMark, SessionState } from "./schema.generated.ts";
+import type { ApiError, AuthSessionId, CallerKind, DeletionAck, EnvironmentId, Identifier, RecordedSession, ServerObservation, SessionMark, SessionState } from "./schema.generated.ts";
 
 /** What happened to a request or connection the holder made with a pairing's session. */
 export type ServerFailure =
@@ -38,7 +38,7 @@ export function classifyServerFailure(failure: ServerFailure): ServerFailureEffe
 
 /** One session an Agent holds, as its server confirmation sees it. */
 export interface HeldSession {
-  readonly sessionId: Identifier;
+  readonly sessionId: AuthSessionId;
   /** Whether an authenticated connection with this session is open, and the identity it reported. */
   readonly connection: { readonly open: false } | { readonly open: true; readonly environmentId: EnvironmentId };
 }
@@ -75,7 +75,7 @@ export interface PairingHolder {
  * after both, so `deleted` is never recorded for a session a live connection still uses. A
  * failed step throws, and no acknowledgement is sent.
  */
-export async function endPairing(holder: PairingHolder, pairingId: Identifier, sessionId: Identifier): Promise<DeletionAck> {
+export async function endPairing(holder: PairingHolder, pairingId: Identifier, sessionId: AuthSessionId): Promise<DeletionAck> {
   await holder.stopRequests();
   await holder.stopRenewal();
   await holder.closeTransports();

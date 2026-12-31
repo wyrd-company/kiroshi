@@ -86,7 +86,7 @@ function resolve(ref: string, base: string, ids: IdRules): { readonly schema: Sc
   const root = documents.get(document);
   let name = /^\/\$defs\/([A-Za-z][A-Za-z0-9]*)$/.exec(pointer ?? "")?.[1];
   if (document === API_ID) {
-    if (ids === "opaque" && (name === "ThreadId" || name === "EnvironmentId" || name === "JobTargetKey")) name = "T3CodeId";
+    if (ids === "opaque" && (name === "ThreadId" || name === "EnvironmentId" || name === "AuthSessionId" || name === "JobTargetKey")) name = "T3CodeId";
     else if (ids === "legacy" && name === "ThreadId") name = "Identifier";
   }
   const definitions = root?.$defs as Record<string, Schema> | undefined;
