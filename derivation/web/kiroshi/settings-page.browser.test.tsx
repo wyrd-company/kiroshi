@@ -1078,3 +1078,28 @@ it("shows a general check result even with no fields and retries a failed check"
   await expect.element(screen.getByText("Connect your calendar.")).toBeVisible();
   await expect.element(screen.getByRole("switch", { name: "Use Standup Notes" })).toBeChecked();
 });
+
+it("uses the same words for locked and editable choices and stores the declared value", async () => {
+  const timing = { type: "string", enum: ["on-thread-open", "before-push", "Ask me first"] };
+  const settings = {
+    mode: { ...timing, title: "When to sign" },
+    check: { ...timing, title: "When to check" },
+    list: { title: "Events", type: "array", items: timing },
+    rules: { title: "Rules", type: "array", items: { type: "object", properties: { mode: { ...timing, title: "When" } } } },
+  };
+  await signIn({ plugins: [{ ...identity, configuration: { ...identity.configuration, settings } }] });
+  controller.world.teamSettings[IDENTITY] = { mode: "on-thread-open", check: "on-thread-open", list: ["before-push"], rules: [{ mode: "before-push" }] };
+  controller.world.locked[IDENTITY] = ["mode", "list", "rules"];
+  await using screen = await openSettings(IDENTITY_PATH);
+  const check = screen.getByRole("combobox", { name: "When to check" });
+  await expect.element(check).toHaveTextContent("On thread open");
+  const row = (key: string) => screen.container.querySelector(`[data-kiroshi-setting="${key}"]`)!.textContent;
+  expect(row("mode")).toContain("On thread open");
+  expect(row("list")).toContain("Before push");
+  expect(row("rules")).toContain("When: Before push");
+  await check.click();
+  await expect.element(page.getByRole("option", { name: "Ask me first" })).toBeVisible();
+  await page.getByRole("option", { name: "Before push" }).click();
+  await vi.waitFor(() => expect(identityValues()?.check).toBe("before-push"));
+  await expect.element(check).toHaveTextContent("Before push");
+});

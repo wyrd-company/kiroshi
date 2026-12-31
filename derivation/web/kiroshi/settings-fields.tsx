@@ -11,6 +11,7 @@ import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
 import { useCommitOnBlur } from "../../hooks/useCommitOnBlur";
 import { cn } from "../../lib/utils";
+import { choiceLabel } from "../choice-label.js";
 import { FORMAT_RULES, wholeValue } from "../setting-text.ts";
 import type { Conflict, LayerSource, SettingItemSchema, SettingSchema } from "./plugin-settings.ts";
 
@@ -29,8 +30,6 @@ interface FieldProps {
 }
 
 const show = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
-/** An item of a list. A switch is on or off. */
-const showItem = (value: unknown): string => (typeof value === "boolean" ? (value ? "On" : "Off") : show(value));
 export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** Who chose a value. The layer's name helps only people who keep several. */
@@ -164,12 +163,12 @@ function ChoiceField({ describedBy, label, schema, value, disabled, invalid, onC
   return (
     <Select value={selected === -1 ? null : String(selected)} disabled={disabled} onValueChange={(next) => next !== null && onChange(choices[Number(next)])}>
       <SelectTrigger size="sm" aria-describedby={describedBy} aria-label={label} aria-invalid={invalid || undefined}>
-        <SelectValue>{selected === -1 ? (value === undefined ? "Not set" : show(value)) : show(choices[selected])}</SelectValue>
+        <SelectValue>{choiceLabel(value, choices)}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
         {choices.map((choice, index) => (
           <SelectItem key={show(choice)} value={String(index)}>
-            {show(choice)}
+            {choiceLabel(choice, choices)}
           </SelectItem>
         ))}
       </SelectPopup>
@@ -187,7 +186,7 @@ function ItemPicker({ label, choices, disabled, invalid, onAdd }: Pick<FieldProp
       <SelectPopup align="start" alignItemWithTrigger={false}>
         {choices.map((choice, index) => (
           <SelectItem key={show(choice)} value={String(index)}>
-            {showItem(choice)}
+            {choiceLabel(choice, choices)}
           </SelectItem>
         ))}
       </SelectPopup>
@@ -264,8 +263,8 @@ function ListField({ label, schema, value, disabled, invalid, onChange }: FieldP
         <ul aria-label={label} className="flex flex-wrap gap-1.5">
           {rows.map(({ id, value: item }) => (
             <li key={id} className="flex items-center gap-1 rounded-md border bg-muted/40 ps-2 text-xs">
-              <span className="max-w-64 truncate">{showItem(item)}</span>
-              <Button size="icon-micro" variant="ghost-muted" disabled={disabled} aria-label={`Remove ${showItem(item)}`} onClick={() => change(rows.filter((row) => row.id !== id))}>
+              <span className="max-w-64 truncate">{choiceLabel(item, choices)}</span>
+              <Button size="icon-micro" variant="ghost-muted" disabled={disabled} aria-label={`Remove ${choiceLabel(item, choices)}`} onClick={() => change(rows.filter((row) => row.id !== id))}>
                 <XIcon className="size-3" />
               </Button>
             </li>
@@ -533,10 +532,11 @@ function ItemGroupsField({ label, schema, value, disabled, conflicts = [], onCha
   );
 }
 
-const readableValue = (value: unknown): string => {
+const readableValue = (value: unknown, schema?: SettingSchema): string => {
+  if (schema?.enum) return choiceLabel(value, schema.enum);
   if (value === undefined) return "Not set";
   if (typeof value === "boolean") return value ? "On" : "Off";
-  if (Array.isArray(value)) return value.map(readableValue).join("\n");
+  if (Array.isArray(value)) return value.map((item) => readableValue(item, schema?.items)).join("\n");
   if (value !== null && typeof value === "object") return Object.entries(value).map(([key, entry]) => `${key}: ${readableValue(entry)}`).join("\n");
   return String(value);
 };
@@ -549,13 +549,13 @@ function LockedValue({ schema, value }: Pick<FieldProps, "schema" | "value">) {
         {value.map((item, index) => (
           <li className="whitespace-pre-wrap wrap-anywhere" dir="auto" key={index}>
             <p className="font-medium">{`Item ${index + 1}`}</p>
-            {Object.entries(record(item)).map(([key, entry]) => <p key={key}>{`${Object.hasOwn(itemProperties, key) ? (itemProperties[key]!.title ?? key) : key}: ${readableValue(entry)}`}</p>)}
+            {Object.entries(record(item)).map(([key, entry]) => <p key={key}>{`${Object.hasOwn(itemProperties, key) ? (itemProperties[key]!.title ?? key) : key}: ${readableValue(entry, itemProperties[key])}`}</p>)}
           </li>
         ))}
       </ul>
     );
   }
-  const shown = readableValue(value);
+  const shown = readableValue(value, schema);
   return <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm" dir="auto">{shown || (typeof value === "string" ? "Empty" : "None")}</p>;
 }
 
@@ -676,7 +676,7 @@ export function SettingFieldRow({
         from || inUse || conflicts.length > 0 ? (
           <>
             {from ? <span data-kiroshi-setting-source="">{from}</span> : null}
-            {inUse ? <span data-kiroshi-setting-in-use="">{`${from ? " · " : ""}${inUse.value === undefined ? "Not in use" : `In use: ${show(inUse.value)}`}`}</span> : null}
+            {inUse ? <span data-kiroshi-setting-in-use="">{`${from ? " · " : ""}${inUse.value === undefined ? "Not in use" : `In use: ${readableValue(inUse.value, schema)}`}`}</span> : null}
             {onReset ? (
               <>
                 {" · "}
