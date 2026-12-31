@@ -50,9 +50,9 @@ The Kiroshi Controller serves a plugin's verified, SHA-512-pinned browser bundle
 
 Kiroshi fetches and registers no plugin bundles while signed out.
 
-## Declaring the eight extension points
+## Declaring extension points
 
-Every contribution declares a unique `id` within the plugin, a human-readable `title`, an optional integer `order` (`-1000` to `1000`, default `0`), and its lifecycle function (`mount` for views or `observe` for thread fields):
+Every contribution declares a unique `id` within the plugin, a human-readable `title`, an optional integer `order` (`-1000` to `1000`, default `0`), and its lifecycle function (`mount` for views, `items` for menus or `observe` for thread fields):
 
 | Point | Placement | Scope / context | Instance lifetime |
 | --- | --- | --- | --- |
@@ -63,6 +63,13 @@ Every contribution declares a unique `id` within the plugin, a human-readable `t
 | `settings-section` | Panel on the plugin's page in **Settings → Plugins**, after its schema-driven settings | `pluginId`, `settings`, `targets` | One while the page is open; updated when the plugin's settings, conflicts or targets change |
 | `composer-button` | Button beside the attach button of the message box, or an entry in the Kiroshi menu there | `thread`, `project`, `isServerThread` | One per opening of its popup; updated when the message box moves to another thread |
 | `message-check` | An answer for each message the user sends, and choices above the message box | `thread`, `project`, `isServerThread`, `limitReached`, `message` | One per message box and the thread it shows; updated when a message is asked about |
+| `message-action` | Under a message, beside its actions | `thread`, `message` with `messageId`, `role` and `text` | One per rendered message, updated as text changes |
+| `thread-header` | Beside the thread details button | `thread`, `project`, `isServerThread` | One per thread header |
+| `composer-below` | Below the message box on `side` (`left` or `right`) | `thread`, `project`, `isServerThread` | One per message box |
+| `composer-above` | A notice above the message box that cannot hold a send | `thread`, `project`, `isServerThread` | One per message box |
+| `cite-button` | A button with an `icon` in the comment editor | `thread`, `project`, `isServerThread` | One per opening of the popup |
+| `thread-menu` | Actions on one thread in the sidebar | `thread`, `project`, `isServerThread` | One per opening of the menu |
+| `group-menu` | Actions on a group in the sidebar | `groupId`, `threads` | One per opening of the menu |
 
 Kiroshi uses each contribution’s title for its switch under **Where it shows** in **Settings → Plugins**. Keep the ID stable so a person’s choice survives an update. With contract `1.4`, set `startsHidden: true` to show a place only after someone switches it on. Settings sections and message checks have no visibility switch.
 
@@ -245,6 +252,14 @@ A `composer-button` opens a popup beside the message the user is writing. It arr
 - **Popup:** `mount` runs each time the popup opens, and `dispose` each time it closes. Keep anything you need next time outside the instance. Inserting text leaves the popup open, so call `host.close()` when you are done.
 - **Focus:** return `focus` to put the cursor in your search field or first control when the popup opens.
 - **Forms and drops:** nothing submitted or dropped in the popup reaches the user's message. Handle `submit` and `drop` events yourself.
+
+## Actions in the conversation
+
+Declare `contractVersion: "1.4"` for the [conversation examples](fixtures/places.ts). In a `message-action` mount, check `scope.message.role` (`user` or `assistant`) and the message text before adding a button. Leave `element` empty when the action would do nothing. Use `host.parts.iconButton(title, icon, activate)` for the size, hover and tooltip of the controls in that row. If you implement `update`, repeat the check there as the answer grows. Without `update`, the host remounts the view.
+
+Use the same picker for `composer-button` and `cite-button`. In a citation, `host.readComposerText()` reads the comment and `host.insertComposerText(text)` inserts before its selection. Neither call changes the quote or sends a message. Call `host.close()` to return to the comment.
+
+For `thread-menu` and `group-menu`, return entries synchronously from `items({ scope, host, signal })`. Each entry has a `title`, an optional SVG `icon`, an optional boolean `checked`, and either `run()` or one level of child actions in `items`. Return `[]` for no entry. Pass the captured thread or group members to your operation. The group includes loaded threads across shelves. Return a promise for asynchronous work so the signal remains live until it finishes.
 
 ## Checking a message before it is sent
 

@@ -134,6 +134,20 @@ In thread details, a divider separates each plugin from the rows above it. Press
 
 ![A budget below the workspace and branch rows, closed on the left and open on the right to show when it resets](assets/details-widget.png)
 
+### Work with a message
+
+Point at a message or tab to its actions. A plugin can add a button beside **Copy message**, for example to save a link from an answer. It can offer a different action on your own messages. Hold the pointer over an icon or focus it to see what it does.
+
+To use a prompt while citing, select some of an answer and choose **Cite selection in composer**. Open the plugin's button beside the comment controls. What you pick goes at the cursor in the comment, leaving any selected words in place. Escape closes the picker. **Save** keeps the comment in your draft.
+
+![The citation comment with a Quick prompts button beside the comment controls](assets/citation-comment.png)
+
+### Find actions for a thread or group
+
+Look beside the panel buttons for actions you use often. Right-click a thread or open the menu on a group heading for actions on that thread or group. You can use another thread's menu while keeping the current thread open.
+
+Below the message box, a plugin can show what the next turn will use, such as your Git identity or the remaining budget. A notice above the box leaves you free to send. Only a [message check](#when-a-plugin-asks-about-your-message) can hold a message.
+
 ## Find plugins in the sidebar
 
 ![T3 Code's sidebar with an icon for the Releases page at the end of the row at the bottom, and the filter menu open with a section for releases](assets/sidebar-plugins.png)

@@ -85,8 +85,8 @@ proposed-design:
     | `thread-header` | Beside the panel buttons | `ThreadScope` | per thread header |
     | `composer-above` | Above the composer, separate from message checks | `ThreadScope` | per composer |
     | `cite-button` | A button with an `icon` in the cite window | `ThreadScope` | per popup opening |
-    | `thread-menu` | Entries in the thread menu | `ThreadScope` | one list for the thread clicked |
-    | `group-menu` | Entries in the group menu | `groupId`, `threads: ThreadRef[]` | one list for the group clicked |
+    | `thread-menu` | Entries before Archive in the thread menu | `ThreadScope` | per opening for the thread clicked |
+    | `group-menu` | Entries after Ungroup threads in the group menu | `groupId`, `threads: ThreadRef[]` | per opening for the group clicked |
 
     A right panel tab belongs to one thread. When the panel shows another thread, the tab's instance is disposed, and the other thread's open tabs mount their own instances.
   places-in-1-4: |-
@@ -94,7 +94,7 @@ proposed-design:
 
     A cite button works like a composer button. Inside its popup `readComposerText` and `insertComposerText` operate on the citation's comment, including cursor position and selection. Closing the popup returns focus to the comment. Ending the citation disposes the popup. The main draft and the quoted text remain untouched. Neither action submits anything.
 
-    On opening a thread or group menu the host calls `items({ scope, host, signal })` synchronously with the clicked thread or a snapshot of the group ID and member threads. Return an empty array to show nothing, for example when **Use my Git identity** would make no change. Each `MenuItem` has a title, optional SVG icon, optional boolean `checked` and either a `run()` action or `items` containing one level of actions. **Set budget** can return one action per budget, checking the current one. The host shows the entries in order, invokes the selected action once and aborts the signal on disposal. Keyboard, pointer and native menus use the same entries. A failure affects only that contribution. Keep stock items in order and controls reachable in narrow windows.
+    A menu calls `items({ scope, host, signal })` synchronously on opening. Each result has a title, an optional icon and check mark, and either a `run()` action or one level of child actions. No entries means no separator. The thread menu uses T3 Code's context menu, including its native Desktop path. The group menu uses T3 Code's popup and captures the loaded members of the group across shelves. Closing aborts unused contributions. A selected action keeps its signal until its promise settles. Keyboard and pointer activation take the same path. Failures are isolated to the contribution.
 
     A `right-panel-tab` can supply an `icon` and request a single ASCII `letter`. Show the contribution icon, else the package icon, else the generic icon on its tab, in **Open a surface** and in **+**. List plugin surfaces after stock ones. Stock letters win, then the first contribution in contract order, ignoring case. Only the surface picker handles an unmodified letter outside an editable control. Persist plugin tabs separately from stock tabs. Each window merges only the thread it changed into the latest saved map and removes a deleted thread from that map, including entries written by another window.
   presentation: |-

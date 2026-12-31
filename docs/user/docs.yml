@@ -21,6 +21,7 @@ assets:
   - assets/controller-update-unfit.png
   - assets/controller-updates.png
   - assets/demo.gif
+  - assets/citation-comment.png
   - assets/details-widget.png
   - assets/message-check.png
   - assets/panel-surfaces.png
@@ -56,6 +57,7 @@ products:
     highlights:
       - Serves a signed Kiroshi frontend build to unmodified T3 Code Desktop without replacing stock connections, sign-in, or servers.
       - Lets you choose where each plugin appears on this computer, from the thread details menu or Settings.
+      - Adds plugin actions to messages, citation comments, the thread header and sidebar menus, with space for notices above and below the message box.
       - Gives plugin authors rows, icon buttons, menus and popups that follow T3 Code's theme.
       - Lists plugin surfaces alongside T3 Code’s own in the right panel, with icons and keyboard shortcuts.
       - Runs JavaScript and zero-import WebAssembly plugin backends in disposable worker processes with enforced memory, message, and deadline limits.
