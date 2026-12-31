@@ -361,6 +361,14 @@ describe("plugin package schema and rules", () => {
       assert.equal(declaresHostOperation("shared.delete", input, ["shared.read"]), false);
       assert.equal(declaresHostOperation("shared.delete", input, ["shared.write"]), true);
     }
+    for (const input of [{}, [], { connection: "", operation: "" }, { connection: "bad name", operation: "bad name" }]) {
+      assert.equal(declaresHostOperation("connection.call", input, []), false);
+      assert.equal(declaresHostOperation("connection.call", input, ["connection.call:issues"]), true);
+      assert.equal(validateHostOperationRequest("connection.call", input, "1.6").ok, false);
+      assert.equal(declaresHostOperation("plugin.invoke", input, []), false);
+      assert.equal(declaresHostOperation("plugin.invoke", input, ["plugin.invoke:example.notes"]), true);
+      assert.equal(validateHostOperationRequest("plugin.invoke", input, "1.6").ok, false);
+    }
     assert.equal(declaresHostOperation("connection.call", { connection: "other" }, ["connection.call:issues"]), false);
     assert.equal(declaresHostOperation("connection.call", { connection: "issues" }, ["connection.call:issues"]), true);
     assert.equal(declaresHostOperation("plugin.invoke", { operation: "example.notes/v1/add" }, ["plugin.invoke:example.other"]), false);

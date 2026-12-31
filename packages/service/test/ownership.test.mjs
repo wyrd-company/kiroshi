@@ -19,7 +19,7 @@ const SERVER = "http://127.0.0.1:45931";
 const THREAD = { environmentId: "env-a", threadId: "thread-1" };
 const OTHER_THREAD = { environmentId: "env-a", threadId: "thread-2" };
 const PLACES = { "the Controller": { kind: "controller" }, "the server's Agent": { kind: "server", environmentId: "env-a" } };
-const USES = ["config.read", "state.read", "state.write", "shared.read", "shared.write", "thread.read", "plugin.invoke"];
+const USES = ["config.read", "state.read", "state.write", "shared.read", "shared.write", "thread.read", "plugin.invoke", "connection.call:issues"];
 
 /** A plugin that asks for the host operations of its input one after the other and returns what each answered. */
 function links(scratch, { version = "1.0.0", access = { uses: USES }, backendContract = "1.6" } = {}) {
@@ -267,6 +267,10 @@ describe("a thread that two people and an agent work in", () => {
         const options = { target, thread: THREAD };
         const malformed = await asPerson("Ben", [{ operation: "thread.read", input: [] }], options);
         assert.deepEqual(values(malformed), ["invalid_input/malformed_request"]);
+        const ask = (connection) => ({ operation: "connection.call", input: { connection, action: "list" } });
+        const answers = await asPerson("Ben", [ask(""), ask("bad name"), read("team", "after-malformed")], options);
+        assert.deepEqual(values(answers), ["invalid_input/malformed_request", "invalid_input/malformed_request", null]);
+        assert.equal((await callAsAgent([ask("other")], { target })).error.reason, "access_revoked");
         for (const input of [{ command: "send" }, []]) {
           const steps = [{ operation: "thread.command", input }];
           const { body } = await controller.v1("calls", { method: "POST", session: people.Ben, body: { callId: `call-${(calls += 1)}`, operation: RUN, ...options, input: { steps } } });

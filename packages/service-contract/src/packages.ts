@@ -1251,7 +1251,13 @@ function hostOperationAccess(operation: HostOperationName, input: unknown): Acce
 }
 
 export function declaresHostOperation(operation: string, input: unknown, uses: readonly AccessName[]): boolean {
-  return HOST_OP_SET.has(operation) && hasHostOperationAccess(hostOperationAccess(operation as HostOperationName, input), uses);
+  if (!HOST_OP_SET.has(operation)) return false;
+  const required = hostOperationAccess(operation as HostOperationName, input);
+  // A missing or malformed target can only reach input validation. A valid one must match the declaration.
+  if (required === "connection.call" || required === "plugin.invoke") {
+    return uses.some((name) => name === required || name.startsWith(`${required}:`));
+  }
+  return hasHostOperationAccess(required, uses);
 }
 
 /**
