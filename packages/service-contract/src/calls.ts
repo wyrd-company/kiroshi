@@ -7,6 +7,7 @@ import type { ApiError, Caller, CallRequest, CancelResult, Identifier, Invocatio
 import type { CallerModel } from "./model.ts";
 import { checkCallRequest } from "./decide.ts";
 import type { CallDecisionOptions } from "./decide.ts";
+import { idKey } from "./names.ts";
 import { acceptsVersion } from "./versions.ts";
 
 /** How long the Controller remembers a call ID after the call's last change. */
@@ -38,7 +39,7 @@ export function callerKey(caller: Pick<CallerModel, "kind" | "userId" | "session
     return `thread-session:${caller.sessionId}`;
   }
   if (caller.userId !== undefined) return `${caller.kind}:${caller.userId}`;
-  return caller.thread === undefined ? "team" : `thread:${caller.thread.environmentId}\u0000${caller.thread.threadId}`;
+  return caller.thread === undefined ? "team" : `thread:${idKey(caller.thread.environmentId, caller.thread.threadId)}`;
 }
 
 type CallState = "running" | "finished" | "cancel_requested";

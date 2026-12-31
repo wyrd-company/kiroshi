@@ -1,12 +1,13 @@
 // What Settings → Plugins says of each plugin and of each place it runs, in the words the Controller's own
 // page uses (packages/service/src/extensions/ui/words.js). The plugin settings design gives the states. Pure.
+import { idKey } from "../frontend-extensions/index.ts";
 import type { LiveActivationState, ServerConnection } from "./activation.ts";
 import type { ContributionFailure } from "./contribution-failures.ts";
 import { configuredPlugins, missingAccess, needsSetup, targetAvailability, type ConfigurationView, type InstalledPlugin, type PlacementReason, type PluginSettingsState } from "./plugin-settings.ts";
 
 export type Tone = "success" | "warning" | "secondary";
 /** Where a plugin runs. `connection` says how connecting the server for this person stands, when this window has the server. */
-export type Placement = InstalledPlugin["assignedTargets"][number] & { readonly connection?: ServerConnection };
+export type Placement = InstalledPlugin["assignedTargets"][number] & { readonly connection?: ServerConnection; readonly isWaiting?: true };
 
 export interface PluginStatus {
   readonly label: string;
@@ -123,8 +124,11 @@ export function placesOf({ pluginId, assignedTargets }: InstalledPlugin, connect
     return connection ? { ...place, connection } : place;
   });
   const named = waiting.filter(({ environmentId }) => !assignedTargets.some(({ target }) => target.kind !== "controller" && target.environmentId === environmentId));
-  return [...known, ...named.map((connection): Placement => ({ target: { kind: "agent", agentId: connection.environmentId, environmentId: connection.environmentId, label: connection.label }, status: "inactive", paired: false, connection }))];
+  return [...known, ...named.map((connection): Placement => ({ target: { kind: "agent", agentId: connection.environmentId, environmentId: connection.environmentId, label: connection.label }, status: "inactive", paired: false, connection, isWaiting: true }))];
 }
+
+/** Tells the places of one list apart. A server that waits has no Agent that this person may know of, so it goes by its own ID, whatever that is. */
+export const placeKey = ({ target, isWaiting }: Placement): string => (target.kind === "controller" ? idKey("controller") : isWaiting ? idKey("server", target.environmentId ?? "") : idKey("agent", target.agentId));
 
 /** Pairing a server helps only when nothing else stops the plugin there. */
 const BEFORE_PAIRING: readonly (PlacementReason | undefined)[] = ["incompatible", "exposure_unconfirmed", "agent_pending"];

@@ -97,6 +97,7 @@ describe("thread identity", () => {
 
   it("keys cannot collide through separator characters", () => {
     assert.notEqual(threadKey({ environmentId: "a/b", threadId: "c" }), threadKey({ environmentId: "a", threadId: "b/c" }));
+    assert.notEqual(threadKey({ environmentId: "a b", threadId: "c" }), threadKey({ environmentId: "a", threadId: "b c" }));
     assert.notEqual(threadKey({ environmentId: 'a","b', threadId: "c" }), threadKey({ environmentId: "a", threadId: 'b","c' }));
   });
 });

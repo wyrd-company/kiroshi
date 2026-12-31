@@ -21,6 +21,7 @@ const THREADS = {
   "a delegated thread": `thread:delegated-task:${encodeURIComponent(`command:${COMMAND}:delegate-task:bookmarks`)}`,
   "a fork": `${COMMAND}:fork`,
   "a thread of a form nobody has used": UNUSED_FORM,
+  "a thread with a slash, a percent sign and a comma": "a/b%2F,c",
   "a thread named like a member that every object inherits": "__proto__",
   "a thread with the longest ID": "🧵".repeat(4096),
 };
@@ -173,6 +174,35 @@ function theWholeWay(name, environmentId, serverUrl, threads) {
 
 theWholeWay("a server whose ID has a form nobody has used", UNUSED_FORM, "http://127.0.0.1:45961", THREADS);
 theWholeWay("a server that is called controller", "controller", "http://127.0.0.1:45962", { "a fork": THREADS["a fork"] });
+
+test("a pairing is checked and ended whatever its server is called", async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-opaque-pairings-"));
+  const servers = createFakeServers();
+  const provider = await startOidcProvider();
+  const controller = await startController({ scratch, provider, connector: servers.connector });
+  t.after(async () => {
+    await controller.stop();
+    await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  provider.setUser({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
+  const session = (await signIn(controller, provider)).done.body.session;
+  const post = (path, body) => controller.api(path, { method: "POST", session, body });
+  const names = [...Object.values(THREADS), ".", "..", "%2E", "status", "end"];
+  for (const [index, environmentId] of names.entries()) {
+    const url = `http://127.0.0.1:${46_100 + index}`;
+    servers.add(url, environmentId);
+    assert.equal((await post("pairings", { link: servers.link(url), environmentId })).status, 201, environmentId.slice(0, 40));
+  }
+  for (const [index, environmentId] of names.entries()) {
+    const checked = await post("pairings/status", { environmentId });
+    assert.deepEqual([checked.status, checked.body.environmentId, checked.body.state], [200, environmentId, "confirmed"]);
+    const ended = await post("pairings/end", { environmentId });
+    assert.deepEqual([ended.status, ended.body.session.environmentId], [200, environmentId]);
+    assert.equal((await controller.api("pairings", { session })).body.pairings.length, names.length - index - 1, "this one and no other");
+  }
+  assert.equal((await post("pairings/end", {})).status, 400);
+});
 
 test("the session that an ended pairing leaves at its server is named by its own ID, to whoever speaks a version that can", async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), "kiroshi-opaque-sessions-"));

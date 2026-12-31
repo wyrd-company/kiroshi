@@ -3,7 +3,7 @@
 // was away, and when an owner asks. What it found stays in memory and changes nothing about the plugin.
 import { randomUUID } from "node:crypto";
 
-import { assignedPlugins, isApiValue, placementStatus, protocolDefinesCheck, targetKey, targetsOf } from "@wyrd-company/kiroshi-service-contract";
+import { assignedPlugins, idKey, isApiValue, placementStatus, protocolDefinesCheck, targetKey, targetsOf } from "@wyrd-company/kiroshi-service-contract";
 
 import { CHECK_MS, runCheck } from "../runtime/check.mjs";
 
@@ -31,8 +31,8 @@ export function createPluginChecks({ plugins, agents, workerHost, changed, log =
   const stopped = new AbortController();
 
   /** An owner can let an Agent run beside another server, whose answers are its own. */
-  const placeOf = (target) => `${targetKey(target)} ${target.environmentId ?? ""}`;
-  const keyOf = (target, pluginId) => `${placeOf(target)} ${pluginId}`;
+  const placeOf = (target) => idKey(targetKey(target), target.environmentId ?? "");
+  const keyOf = (target, pluginId) => idKey(targetKey(target), target.environmentId ?? "", pluginId);
   const versionOf = (pluginId) => plugins.getInstalledPlugin(pluginId)?.version;
   const checkOf = (pluginId) => plugins.getInstalledPlugin(pluginId)?.pinned.manifest.backend?.check;
   /** The version and the connection that an answer has to come from, or the target is asked again. */

@@ -148,6 +148,13 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     }
   };
 
+  /** The environment ID that a request carries in its body. */
+  const namedServer = async (request) => {
+    const body = await readJson(request);
+    if (typeof body?.environmentId !== "string") throw malformed("Send { environmentId }.");
+    return body.environmentId;
+  };
+
   const routes = [
     // Identify callers strictly by direct peer socket address; never trust forwarded headers.
     ["POST", /^auth\/sign-in$/u, async (request) => {
@@ -197,6 +204,9 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     }],
     ["GET", /^pairings\/([^/]+)$/u, async (request, [encoded]) => [200, await pairings.status(authenticate(request).user, environmentIn(encoded))]],
     ["DELETE", /^pairings\/([^/]+)$/u, async (request, [encoded]) => [200, { session: recordedSession(await pairings.unpair(authenticate(request).user, environmentIn(encoded))) }]],
+    // An address cannot hold every ID: it drops `.` and `..`, also encoded, and has an end.
+    ["POST", /^pairings\/status$/u, async (request) => [200, await pairings.status(authenticate(request).user, await namedServer(request))]],
+    ["POST", /^pairings\/end$/u, async (request) => [200, { session: recordedSession(await pairings.unpair(authenticate(request).user, await namedServer(request))) }]],
     ...(configuration
       ? [
           ["GET", /^configuration$/u, (request) => {
@@ -250,7 +260,7 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
     ...createPluginRoutes({ accounts, pairings, agents, plugins, sources, updates, checks, adding, configuration, dispatcher, connections, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
-    ...(frontendActivation ? frontendActivation.createRoutes({ authenticate, RequestError }) : []),
+    ...(frontendActivation ? frontendActivation.createRoutes({ authenticate, readJson, malformed, RequestError }) : []),
   ];
 
   // Every API answer is logged with its route, status and the caller's Origin header, never a body.

@@ -12,7 +12,7 @@ import { composerDraftContentChanged } from "../../components/chat/composerSend.
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { askMessageChecks, createCheckedMessage, type MessageDelivery, type MessageQuestion, type RegisteredMessageCheck, type ThreadRef } from "../frontend-extensions/index.ts";
+import { askMessageChecks, createCheckedMessage, idKey, type MessageDelivery, type MessageQuestion, type RegisteredMessageCheck, type ThreadRef } from "../frontend-extensions/index.ts";
 import { getKiroshiActivation } from "../host/activation.ts";
 import { getKiroshiRegistry } from "../host/registry-store.ts";
 import { askedMessage, clearComposerState, setComposerState } from "./state.ts";
@@ -101,7 +101,7 @@ export async function runSend(turn: string | null, chosen: ChosenSend | undefine
   }
 }
 
-export const answerKey = (check: RegisteredMessageCheck, messageId: string): string => `${check.qualifiedId} ${messageId}`;
+export const answerKey = (check: RegisteredMessageCheck, messageId: string): string => idKey(check.qualifiedId, messageId);
 
 /** Checks whose view failed cannot ask anybody. Each composer's region keeps its own here. */
 const broken = new Map<string, Set<string>>();

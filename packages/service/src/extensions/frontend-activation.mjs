@@ -353,7 +353,7 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
     });
   }
 
-  function createRoutes({ authenticate, RequestError }) {
+  function createRoutes({ authenticate, readJson, malformed, RequestError }) {
     return [
       [
         "GET",
@@ -361,6 +361,17 @@ export function createFrontendActivation({ plugins, agents, pairings, configurat
         (request) => {
           const { user, baseRevision } = authenticate(request);
           return [200, getActivation(user, baseRevision, new URL(request.url, "http://service").searchParams.getAll("server"))];
+        },
+      ],
+      [
+        // The window's own way, whose servers do not have to fit into an address.
+        "POST",
+        /^frontend\/activation$/u,
+        async (request) => {
+          const { user, baseRevision } = authenticate(request);
+          const body = await readJson(request);
+          if (!Array.isArray(body?.servers)) throw malformed("Send { servers }, with the environment IDs of the window's servers.");
+          return [200, getActivation(user, baseRevision, body.servers)];
         },
       ],
       [

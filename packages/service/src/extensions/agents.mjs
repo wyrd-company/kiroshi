@@ -42,6 +42,7 @@ import {
   recordReports,
   releaseOutcome,
   routeFromAgent,
+  shownId,
   stopInvocation,
   targetKey,
   targetsOf,
@@ -59,7 +60,6 @@ import {
   signChallenge,
   verifyChallenge,
 } from "../agent/crypto.mjs";
-import { labelFromId } from "../agent/server-sessions.mjs";
 import { cancelledError, interruptedError, timeoutError } from "../runtime/errors.mjs";
 import { PairingError } from "./pairings.mjs";
 import { readRecord, writeRecord } from "./store.mjs";
@@ -517,7 +517,7 @@ export function createAgents({
       if (observation.state === "changed" && observation.environmentId) {
         rt.observedServer = {
           environmentId: observation.environmentId,
-          label: labelFromId(observation.environmentId),
+          label: shownId(observation.environmentId),
           platform: agent.server.platform,
         };
       } else {
@@ -968,7 +968,7 @@ export function createAgents({
             return;
           }
           if (message.environmentId !== agent.server.environmentId) {
-            failProtocol(`Agent reported paired for ${message.environmentId}, expected ${agent.server.environmentId}.`);
+            failProtocol(`Agent reported paired for ${shownId(message.environmentId)}, expected ${shownId(agent.server.environmentId)}.`);
             return;
           }
           clearTimeout(pending.timer);

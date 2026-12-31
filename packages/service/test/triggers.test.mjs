@@ -200,7 +200,7 @@ function runner(t, { dir = mkdtempSync(join(tmpdir(), "kiroshi-trigger-runner-")
       activeChanged();
       await triggers.whenIdle();
     },
-    kept: () => Object.keys(JSON.parse(readFileSync(join(dir, TRIGGERS_FILE), "utf8"))).map((key) => key.split("\0").at(-1)),
+    kept: () => Object.keys(JSON.parse(readFileSync(join(dir, TRIGGERS_FILE), "utf8"))).map((key) => JSON.parse(key).at(-1)),
   };
 }
 const refused = (reason, more = {}) => ({ outcome: "error", error: { code: "unavailable", reason }, progress: "not_started", ...more });

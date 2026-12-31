@@ -19,7 +19,7 @@
 // - Never blocks the Agent or pairing event stream.
 import { join } from "node:path";
 
-import { assignedPlugins } from "@wyrd-company/kiroshi-service-contract";
+import { assignedPlugins, idKey } from "@wyrd-company/kiroshi-service-contract";
 
 import { readRecord, writeRecord } from "./store.mjs";
 
@@ -153,7 +153,7 @@ export function createTriggerRunner({
     };
 
     for (const { pluginId, trigger } of triggers) {
-      const key = `${pluginId}\0${trigger.name}\0${environmentId}\0${event.threadId}`;
+      const key = idKey(pluginId, trigger.name, environmentId, event.threadId);
       if (underway.has(key) || Object.hasOwn(started, key)) continue;
       underway.add(key);
       const about = { pluginId, trigger: trigger.name, environmentId, threadId: event.threadId };

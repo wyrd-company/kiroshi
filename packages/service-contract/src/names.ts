@@ -24,3 +24,14 @@ export function formatOperationName(parts: OperationNameParts): QualifiedOperati
   if (!QUALIFIED_OPERATION_NAME_PATTERN.test(name)) throw new Error(`not a qualified operation name: ${name}`);
   return name;
 }
+
+/** One key for several IDs. T3 Code's hold any character that is no control character, so nothing put between them is safe to read back or to compare. */
+export function idKey(...ids: readonly string[]): string {
+  return JSON.stringify(ids);
+}
+
+/** An ID in a text for people, cut to `length` characters. It is for reading alone: only the whole ID names something. */
+export function shownId(id: string, length = 80): string {
+  const characters = [...id];
+  return characters.length <= length ? id : `${characters.slice(0, length - 1).join("")}…`;
+}

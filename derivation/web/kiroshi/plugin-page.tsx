@@ -15,7 +15,7 @@ import type { LiveActivationState } from "./activation.ts";
 import { useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
-import { accessText, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
+import { accessText, placeKey, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
 import { accountSuggestions, grantedRequired, lockedSettingKeys, missingAccess, needsRepair, needsSetup, settingsSnapshot, shownConflicts, shownValues, type ConfigurationView, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
 import { PluginUpdateLink, useShowPluginUpdates } from "./plugin-updates.tsx";
 import { useKiroshiRegistry } from "./registry.ts";
@@ -152,7 +152,7 @@ function AboutSection({ plugin, places, owner, showUpdates }: { plugin: Installe
         {places.map((place) => {
           // A place reports a plugin that nobody trusts any more as one it is still installing.
           const status = plugin.trust.revokedAt === null ? placeStatus(place, owner) : { label: "Stopped", tone: "warning" as const, detail: undefined };
-          const id = place.target.kind === "controller" ? "controller" : place.target.agentId;
+          const id = placeKey(place);
           return (
             <li key={id} data-kiroshi-target={id}>
               <ServerIcon aria-hidden="true" />

@@ -34,6 +34,7 @@ import {
   type SendMessageOptions,
   type SendMessageResult,
   type ShowChoicesOptions,
+  threadKey,
 } from "../frontend-extensions/index.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { ContributionView, UNAVAILABLE_TEXT } from "../host/ThreadContributions.tsx";
@@ -64,7 +65,7 @@ export function KiroshiMessageChecks({ threadId, ...composer }: ComposerProps & 
   const { asked } = useComposerMessage(composerTargetKey(composer.draftTarget));
   if (threadId === null || (checks.length === 0 && asked === null)) return null;
   // A thread's choices are its own. A draft keeps its thread's ID when the thread begins.
-  return <ChecksOfThread key={`${composer.environmentId} ${threadId}`} {...composer} threadId={threadId} checks={checks} />;
+  return <ChecksOfThread key={threadKey({ environmentId: composer.environmentId, threadId })} {...composer} threadId={threadId} checks={checks} />;
 }
 
 function ChecksOfThread({ checks, ...composer }: ComposerProps & { readonly threadId: ThreadId; readonly checks: readonly RegisteredMessageCheck[] }) {

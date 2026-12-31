@@ -284,7 +284,7 @@ it("says which server a plugin waits for, why it is not connected and what helps
   const notice = screen.container.querySelector("[data-kiroshi-plugin-notice]")!;
   expect(notice.textContent).toContain("Kiroshi's connection to studio was ended. Turn this plugin off and on again to connect it.");
   expect(notice.querySelector("button")).toBeNull();
-  expect(screen.container.querySelector('[data-kiroshi-target="env-studio"]')?.textContent).toBe("Runs on studioNot connectedTurn this plugin off and on again to connect it.");
+  expect(screen.container.querySelector(`[data-kiroshi-target='["server","env-studio"]']`)?.textContent).toBe("Runs on studioNot connectedTurn this plugin off and on again to connect it.");
   activation.setServers([], () => Promise.reject(new Error("not asked")));
 });
 

@@ -3,6 +3,8 @@
 // head-of-line blocking, while bounding wait queues and respecting cancellation and deadlines.
 // What a thread or the team does without a person counts as a user of its own.
 
+import { idKey } from "@wyrd-company/kiroshi-service-contract";
+
 export const MAX_CONTRACT_DEADLINE_MS = 3_600_000;
 
 export const DEFAULT_LIMITS = Object.freeze({
@@ -74,7 +76,7 @@ export class SlotError extends Error {
 }
 
 /** Whose share of the workers a call takes: that of the person who began it, or else its thread's, or else the team's. */
-export const shareOf = ({ userId, thread }) => userId ?? (thread ? JSON.stringify([thread.environmentId, thread.threadId]) : "team");
+export const shareOf = ({ userId, thread }) => userId ?? (thread ? idKey(thread.environmentId, thread.threadId) : "team");
 
 /**
  * Fair concurrency limiter enforcing total, per-share and per-plugin ceilings.

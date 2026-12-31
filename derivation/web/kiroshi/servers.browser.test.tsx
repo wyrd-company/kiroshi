@@ -57,8 +57,8 @@ it("asks T3 Code for a link that allows only what Kiroshi does there, and says w
     ),
   );
   await vi.waitFor(() => expect(activation.getState().serverConnections).toEqual([{ environmentId: "env-studio", label: "studio", plugins: ["host-monitor"], state: "no_access" }]));
-  expect(requests).toContain("GET /api/frontend/activation?server=env-studio&server=env-lab");
-  expect(requests.filter((request) => request.startsWith("POST"))).toEqual([]);
+  expect(requests).toContain('POST /api/frontend/activation {"servers":["env-studio","env-lab"]}');
+  expect(requests.filter((request) => request.startsWith("POST /api/pairings"))).toEqual([]);
 
   t3.answer = () => Effect.succeed({ id: "link", credential: "ABC123" });
   await activation.signOut();

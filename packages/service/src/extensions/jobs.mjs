@@ -27,6 +27,7 @@ import {
   assignedPlugins,
   decideCall,
   hasHostOperationAccess,
+  idKey,
   isApiValue,
   isOpen,
   mayReadJob,
@@ -177,7 +178,7 @@ export function createJobScheduler({
     const latestPairingIdx = new Map();
     for (let i = 0; i < stored.pairingHistory.length; i += 1) {
       const ev = stored.pairingHistory[i];
-      if (ev.at <= baseline) latestPairingIdx.set(`${ev.userId}\0${ev.environmentId}`, i);
+      if (ev.at <= baseline) latestPairingIdx.set(idKey(ev.userId, ev.environmentId), i);
     }
     const keepIdx = new Set(latestPairingIdx.values());
     stored.pairingHistory = stored.pairingHistory.filter((ev, i) => ev.at > baseline || keepIdx.has(i));
@@ -291,7 +292,7 @@ export function createJobScheduler({
   function settleUncommittedDueTimes(instance, upToMs, { disabledStop }) {
     if (typeof instance.nextDueAt !== "number" || !isValidScheduleTimestamp(instance.nextDueAt)) return false;
     let changed = false;
-    const existingKeys = new Set(stored.records.map((r) => `${r.instanceId}\0${r.dueAt}\0${r.targetKey}`));
+    const existingKeys = new Set(stored.records.map((r) => idKey(r.instanceId, r.dueAt, r.targetKey)));
     while (instance.nextDueAt <= upToMs) {
       const dueAt = instance.nextDueAt;
       if (!isValidScheduleTimestamp(dueAt)) break;
@@ -299,7 +300,7 @@ export function createJobScheduler({
       const asOf = computeAsOfTargetSet(instance, dueAt);
       if (asOf.enabled) {
         for (const targetKey of asOf.targetKeys) {
-          const key = `${instance.instanceId}\0${dueAtIso}\0${targetKey}`;
+          const key = idKey(instance.instanceId, dueAtIso, targetKey);
           if (existingKeys.has(key)) continue;
           existingKeys.add(key);
           const recordId = `rec-${randomUUID()}`;
@@ -384,7 +385,7 @@ export function createJobScheduler({
       if (attachReport(report)) changed = true;
     }
 
-    const existingKeys = new Set(stored.records.map((r) => `${r.instanceId}\0${r.dueAt}\0${r.targetKey}`));
+    const existingKeys = new Set(stored.records.map((r) => idKey(r.instanceId, r.dueAt, r.targetKey)));
     for (const instance of Object.values(stored.instances)) {
       if (typeof instance.nextDueAt !== "number" || !isValidScheduleTimestamp(instance.nextDueAt)) continue;
       while (instance.nextDueAt <= now) {
@@ -394,7 +395,7 @@ export function createJobScheduler({
         const asOf = computeAsOfTargetSet(instance, dueAt);
         if (asOf.enabled) {
           for (const targetKey of asOf.targetKeys) {
-            const key = `${instance.instanceId}\0${dueAtIso}\0${targetKey}`;
+            const key = idKey(instance.instanceId, dueAtIso, targetKey);
             if (existingKeys.has(key)) continue;
             existingKeys.add(key);
             stored.records.push({
@@ -582,7 +583,7 @@ export function createJobScheduler({
     if (closed) return [];
     if (!recovered) recover(now);
 
-    const existingKeys = new Set(stored.records.map((r) => `${r.instanceId}\0${r.dueAt}\0${r.targetKey}`));
+    const existingKeys = new Set(stored.records.map((r) => idKey(r.instanceId, r.dueAt, r.targetKey)));
 
     // Phase A: commit every due occurrence atomically BEFORE any dispatch.
     for (const instance of Object.values(stored.instances)) {
@@ -603,7 +604,7 @@ export function createJobScheduler({
         const batch = [];
         if (asOf.enabled) {
           for (const targetKey of asOf.targetKeys) {
-            const key = `${instance.instanceId}\0${dueAtIso}\0${targetKey}`;
+            const key = idKey(instance.instanceId, dueAtIso, targetKey);
             if (existingKeys.has(key)) continue;
             existingKeys.add(key);
             const recordId = `rec-${randomUUID()}`;

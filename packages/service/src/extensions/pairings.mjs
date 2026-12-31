@@ -13,7 +13,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { classifyServerFailure, endPairing, isApiValue, markSessionRevoked, recordSession } from "@wyrd-company/kiroshi-service-contract";
+import { classifyServerFailure, endPairing, idKey, isApiValue, markSessionRevoked, recordSession, shownId } from "@wyrd-company/kiroshi-service-contract";
 import { createDpopProof, fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
 
 import { deleteRecord, privateDirectory, readRecord, writeRecord } from "./store.mjs";
@@ -480,7 +480,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     }
     if (descriptor.environmentId !== environmentId) {
       log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "descriptor", expected: environmentId, reported: descriptor.environmentId });
-      throw new PairingError(409, "identity_mismatch", `The server at that link is ${descriptor.environmentId}, not ${environmentId}. Nothing was paired.`, { expected: environmentId, reported: descriptor.environmentId });
+      throw new PairingError(409, "identity_mismatch", `The server at that link is ${shownId(descriptor.environmentId)}, not ${shownId(environmentId)}. Nothing was paired.`, { expected: environmentId, reported: descriptor.environmentId });
     }
 
     const pairingId = `pairing-${randomUUID()}`;
@@ -509,7 +509,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     if (reported !== environmentId) {
       const recorded = await end(holder, { pairingId, userId: user.userId, environmentId: reported, sessionId: session.sessionId, tokenExpiry: session.expiresAt }, "identity_mismatch");
       log("pairing-failed", { user: user.userId, serverUrl, reason: "identity_mismatch", stage: "authenticated", expected: environmentId, reported });
-      throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${reported}, not ${environmentId}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported, session: recorded });
+      throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${shownId(reported)}, not ${shownId(environmentId)}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported, session: recorded });
     }
 
     await store.commit();
@@ -542,7 +542,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
           cause: "identity_mismatch",
         });
         log("pairing-failed", { user: user.userId, agent: agent.agentId, reason: "identity_mismatch", expected: environmentId, reported: failure.observed });
-        throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${failure.observed}, not ${environmentId}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported: failure.observed, session: recorded });
+        throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${shownId(failure.observed)}, not ${shownId(environmentId)}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported: failure.observed, session: recorded });
       }
       log("pairing-failed", { user: user.userId, agent: agent.agentId, reason: failure.reason });
       throw new PairingError(409, "exchange_rejected", "The Kiroshi Agent could not use the pairing link at its T3 Code server. A link works once and expires.");
@@ -792,7 +792,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       if (!isApiValue("T3CodeId", environmentId)) {
         throw new PairingError(400, "invalid_input", "Name the environment ID of the server you mean to pair.", { reason: "malformed_request" });
       }
-      const key = `${user.userId}\n${environmentId}`;
+      const key = idKey(user.userId, environmentId);
       // A request that arrives while another one pairs waits for it, and then finds its pairing or tries its own link.
       while (making.has(key)) await making.get(key).catch(() => {});
       const pairing = pairNow(user, environmentId, serverUrl, token);

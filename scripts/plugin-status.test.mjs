@@ -13,7 +13,7 @@ cpSync(new URL("../packages/frontend-extensions/src/", import.meta.url), join(sc
 for (const file of ["registry-store.ts", "activation.ts", "personal-layers.ts", "plugin-settings.ts", "plugin-status.ts"]) {
   cpSync(new URL(`../derivation/web/kiroshi/${file}`, import.meta.url), join(scratch, "host", file));
 }
-const { accessText, placesOf, placeStatus, pluginRows, publisherOf } = await import(pathToFileURL(join(scratch, "host/plugin-status.ts")).href);
+const { accessText, placeKey, placesOf, placeStatus, pluginRows, publisherOf } = await import(pathToFileURL(join(scratch, "host/plugin-status.ts")).href);
 
 const CONTROLLER = { target: { kind: "controller" }, status: "active", paired: true };
 /** A server a plugin is placed on: running, or stopped by `reason`. */
@@ -206,4 +206,16 @@ test("permissions and publishers in words", () => {
   assert.equal(publisherOf(installed("notes")), "acme");
   assert.equal(publisherOf(installed("notes", { packageName: "notes" })), undefined);
   assert.equal(publisherOf(installed("notes", { packageName: "notes", source: { owner: { kind: "maintainers", names: ["mira", "sol"] } } })), "mira and sol");
+});
+
+test("the places of a plugin are told apart, also when a server goes by the name of the Controller or of an Agent", () => {
+  const agent = { ...server("lab"), target: { kind: "agent", agentId: "agent-1", environmentId: "env-lab", label: "lab" } };
+  const waiting = ["controller", "agent-1"].map((environmentId) => ({ ...connection("x", "connecting"), environmentId }));
+  const before = placesOf(installed("notes", { places: [CONTROLLER, agent] }), waiting).map(placeKey);
+  assert.equal(new Set(before).size, 4, JSON.stringify(before));
+  // Once it is paired, the server called controller is known by its Agent.
+  const paired = { ...server("x"), target: { kind: "agent", agentId: "agent-2", environmentId: "controller", label: "x" } };
+  const after = placesOf(installed("notes", { places: [CONTROLLER, agent, paired] }), waiting).map(placeKey);
+  assert.equal(new Set(after).size, 4, JSON.stringify(after));
+  assert.deepEqual([after[0], after[1]], [before[0], before[1]]);
 });

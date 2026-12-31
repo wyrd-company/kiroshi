@@ -26,6 +26,20 @@ export const KIROSHI_HIDDEN_STORAGE_KEY = "kiroshi:hidden-contributions:v1";
 export const KIROSHI_API_VERSION = "1.6";
 export const KIROSHI_API_VERSION_HEADER = "Kiroshi-Api-Version";
 
+/** What the names of the window's servers may take of one request, below what the Controller reads. */
+const NAMED_SERVERS_BYTES = 48 * 1024;
+
+/** The servers' IDs, without those for which there is no room. A server that is left out waits, and holds up neither the others nor the plugins. */
+function namesThatFit(servers: readonly WindowServer[]): readonly string[] {
+  let room = NAMED_SERVERS_BYTES;
+  return servers.map(({ environmentId }) => environmentId).filter((id) => {
+    const size = new TextEncoder().encode(JSON.stringify(id)).length + 1;
+    if (size > room) return false;
+    room -= size;
+    return true;
+  });
+}
+
 /** Where the window keeps its session, its last account and its pending sign-in with one Controller. */
 export const kiroshiMemoryKey = (origin: string): string => `kiroshi:controller:v1:${origin}`;
 
@@ -1039,13 +1053,12 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     const config = state.config;
     const isStale = () => closed || seq !== refreshSequence || gen !== authGeneration || token !== sessionToken;
 
-    const url = new URL("frontend/activation", config.apiUrl);
-    for (const { environmentId } of windowServers) url.searchParams.append("server", environmentId);
     let response: Awaited<ReturnType<typeof send>>;
     try {
-      response = await send(url, {
-        method: "GET",
-        headers: { Authorization: `Bearer ${token}` },
+      response = await send(new URL("frontend/activation", config.apiUrl), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ servers: namesThatFit(windowServers) }),
       });
     } catch {
       if (isStale()) return;

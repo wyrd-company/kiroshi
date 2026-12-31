@@ -7,7 +7,7 @@
 // and server disconnects, distinguishes definitive stock session rejection (`session_expired` or
 // `session_revoked`) from temporary server loss, and computes `ServerObservation` through the
 // service contract's `observeServer`.
-import { endPairing, observeServer } from "@wyrd-company/kiroshi-service-contract";
+import { endPairing, observeServer, shownId } from "@wyrd-company/kiroshi-service-contract";
 import { fileCredentialStore, generateDpopKey, memoryCredentialStore } from "@wyrd-company/t3code-lib";
 
 import { createPairingPolicy } from "../extensions/pairing-policy.mjs";
@@ -58,9 +58,6 @@ function holderStore(file, committed) {
   };
 }
 
-/** The most of an environment ID that fits where a server's label goes. The ID itself is never cut. */
-export const labelFromId = (environmentId) => [...environmentId].slice(0, 200).join("");
-
 /**
  * Formats the stock public descriptor (`/.well-known/t3/environment`) as a contract `ServerIdentity`.
  */
@@ -73,7 +70,7 @@ export function descriptorToServerIdentity(descriptor) {
         : "unknown";
   return {
     environmentId: String(descriptor.environmentId),
-    label: typeof descriptor.label === "string" && descriptor.label.length > 0 ? descriptor.label : labelFromId(String(descriptor.environmentId)),
+    label: typeof descriptor.label === "string" && descriptor.label.length > 0 ? descriptor.label : shownId(String(descriptor.environmentId)),
     platform,
   };
 }

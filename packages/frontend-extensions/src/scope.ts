@@ -67,9 +67,14 @@ function optional<T>(value: unknown, create: (input: unknown) => T): T | null {
   return value === null || value === undefined ? null : create(value);
 }
 
+/** One key for several IDs. They can hold any character, so nothing put between them would keep two lists apart. */
+export function idKey(...ids: readonly string[]): string {
+  return JSON.stringify(ids);
+}
+
 /** A stable key for a thread. Thread IDs repeat across environments, so the key holds both. */
 export function threadKey(thread: ThreadRef): string {
-  return JSON.stringify([thread.environmentId, thread.threadId]);
+  return idKey(thread.environmentId, thread.threadId);
 }
 
 export function sameThread(a: ThreadRef | null, b: ThreadRef | null): boolean {
