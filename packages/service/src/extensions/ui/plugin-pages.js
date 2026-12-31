@@ -147,7 +147,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
     if (!lost) installed = { ...plugins.body, ...policies.body };
   }
 
-  const useOf = ({ pluginId, setup }) => (setup ? "required" : configuration().base.latest.layer.plugins[pluginId]?.enabled === true ? "on" : "off");
+  const useOf = ({ pluginId, use }) => use ?? (configuration().base.latest.layer.plugins[pluginId]?.enabled === true ? "on" : "off");
   /** Whether an installed plugin is the listed package, and none of the same name from another source. A folder or another registry can hold the same package. */
   const isListedAs = ({ packageName, source }, listing) => packageName === listing.packageName && (sourceOf(source) ?? listing.source) === listing.source;
   const installedPlugin = (pluginId) => installed?.plugins.find((plugin) => plugin.pluginId === pluginId);
