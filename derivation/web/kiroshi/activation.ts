@@ -306,6 +306,7 @@ export interface LiveActivationController {
   isContributionHidden(qualifiedId: string): boolean;
   hideContribution(qualifiedId: string): void;
   showContribution(qualifiedId: string): void;
+  resetContributionVisibility(qualifiedIds: readonly string[]): void;
   close(): void;
 }
 
@@ -763,29 +764,51 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     }
   }
 
-  function persistChoices(key: string, nextList: string[]): void {
-    if (!storage || !state.config || !state.user) return;
-    const { origin } = state.config;
-    const { userId } = state.user;
-    const store = readVisibilityStore(storage, key);
-    if (nextList.length === 0) {
-      if (store[origin]) {
-        delete store[origin][userId];
-        if (Object.keys(store[origin]).length === 0) delete store[origin];
-      }
-    } else {
-      store[origin] = { ...(store[origin] ?? {}), [userId]: nextList };
-    }
-    writeVisibilityStore(storage, key, store);
+  function readChoices(origin: string, userId: string) {
+    const choices = (key: string) => Object.freeze(readVisibilityStore(storage, key)[origin]?.[userId] ?? []);
+    return {
+      hiddenContributions: choices(KIROSHI_HIDDEN_STORAGE_KEY),
+      shownContributions: choices(SHOWN_STORAGE_KEY),
+    };
   }
 
-  function setVisibility(id: string, visible: boolean): void {
-    const hidden = state.hiddenContributions.filter((item) => item !== id);
-    const shown = state.shownContributions.filter((item) => item !== id);
-    (visible ? shown : hidden).push(id);
-    persistChoices(KIROSHI_HIDDEN_STORAGE_KEY, hidden);
-    persistChoices(SHOWN_STORAGE_KEY, shown);
-    emitState({ hiddenContributions: Object.freeze(hidden), shownContributions: Object.freeze(shown) });
+  function onStorage(event: StorageEvent) {
+    if (!state.config || !state.user || !storage || (event.storageArea && event.storageArea !== storage)) return;
+    if (event.key !== null && event.key !== KIROSHI_HIDDEN_STORAGE_KEY && event.key !== SHOWN_STORAGE_KEY) return;
+    const next = readChoices(state.config.origin, state.user.userId);
+    if (JSON.stringify(next.hiddenContributions) !== JSON.stringify(state.hiddenContributions) ||
+        JSON.stringify(next.shownContributions) !== JSON.stringify(state.shownContributions)) {
+      emitState(next);
+    }
+  }
+
+  // Like panel storage, merge only the changed IDs into the latest saved choices.
+  // Another window may have written before its storage event reached this one.
+  function setVisibility(ids: readonly string[], visible?: boolean): void {
+    if (ids.length === 0) return;
+    const changed = new Set(ids);
+    function update(key: string, current: readonly string[], include: boolean) {
+      const store = readVisibilityStore(storage, key);
+      const origin = state.config?.origin;
+      const userId = state.user?.userId;
+      const saved = storage && origin && userId ? store[origin]?.[userId] ?? [] : current;
+      const next = saved.filter((item) => !changed.has(item));
+      if (include) next.push(...changed);
+      if (storage && origin && userId) {
+        if (next.length) {
+          store[origin] = { ...store[origin], [userId]: next };
+        } else if (store[origin]) {
+          delete store[origin][userId];
+          if (!Object.keys(store[origin]).length) delete store[origin];
+        }
+        writeVisibilityStore(storage, key, store);
+      }
+      return Object.freeze(next);
+    }
+    emitState({
+      hiddenContributions: update(KIROSHI_HIDDEN_STORAGE_KEY, state.hiddenContributions, visible === false),
+      shownContributions: update(SHOWN_STORAGE_KEY, state.shownContributions, visible === true),
+    });
   }
 
   function endPluginSignIn(): void {
@@ -1252,7 +1275,6 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     if (!state.config) return false;
     const { origin } = state.config;
     selectPluginSignIn(origin, user, token);
-    const choices = (key: string) => Object.freeze(readVisibilityStore(storage, key)[origin]?.[user.userId] ?? []);
 
     sessionToken = token;
     waitingServers = [];
@@ -1261,8 +1283,7 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
       status: "signed-in",
       user,
       pendingSignIn: null,
-      hiddenContributions: choices(KIROSHI_HIDDEN_STORAGE_KEY),
-      shownContributions: choices(SHOWN_STORAGE_KEY),
+      ...readChoices(origin, user.userId),
       lastError: null,
     });
     updateServers();
@@ -1389,7 +1410,9 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     return { status: response.status, body: response.body };
   }
 
+  const storageWindow = typeof window === "undefined" ? null : window;
   function start(): Promise<void> {
+    if (!starting) storageWindow?.addEventListener("storage", onStorage);
     starting ??= readConfiguration();
     return starting;
   }
@@ -1640,14 +1663,19 @@ export function createLiveActivation(options: LiveActivationOptions = {}): LiveA
     },
 
     hideContribution(qualifiedId) {
-      setVisibility(qualifiedId, false);
+      setVisibility([qualifiedId], false);
     },
 
     showContribution(qualifiedId) {
-      setVisibility(qualifiedId, true);
+      setVisibility([qualifiedId], true);
+    },
+
+    resetContributionVisibility(qualifiedIds) {
+      setVisibility(qualifiedIds);
     },
 
     close() {
+      storageWindow?.removeEventListener("storage", onStorage);
       closed = true;
       authGeneration += 1;
       refreshSequence += 1;

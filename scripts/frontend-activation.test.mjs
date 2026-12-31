@@ -245,6 +245,50 @@ test("a bundle that fails to load, belongs to another plugin or declares what th
   assert.match(recorded["example.newer"], /9\.0/u);
 });
 
+test("two windows merge visibility choices before storage events and follow changes until closed", async (t) => {
+  const { createLiveActivation, KIROSHI_HIDDEN_STORAGE_KEY } = await loadActivationHarness(t);
+  const storage = memoryStorage();
+  const origin = "http://127.0.0.1:3780";
+  const user = { userId: "alice", name: "Alice", email: "alice@example.test", owner: true };
+  const fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/kiroshi-config.json")) return jsonResponse(200, serviceConfig(origin));
+    if (url.endsWith("/api/auth/session")) return jsonResponse(200, { user });
+    if (url.endsWith("/api/frontend/activation")) return jsonResponse(200, { revision: 1, user, plugins: [], suspended: [] });
+    throw new Error(url);
+  };
+  const events = new EventTarget();
+  globalThis.window = Object.assign(events, { location: { origin }, localStorage: storage });
+  t.after(() => { delete globalThis.window; });
+  const notify = (key) => events.dispatchEvent(Object.assign(new Event("storage"), { key, storageArea: storage }));
+  const open = async () => {
+    const activation = createLiveActivation({ storage, fetch, webSocket: fakeSocketFactory().open, onDefinitionsChange() {} });
+    t.after(() => activation.close());
+    await activation.start();
+    if (!activation.getState().user) assert.equal(await activation.setSession("alice"), true);
+    return activation;
+  };
+  const first = await open();
+  const second = await open();
+  first.hideContribution("issues/links");
+  second.hideContribution("budget/details");
+  const saved = JSON.parse(storage.getItem(KIROSHI_HIDDEN_STORAGE_KEY)).byAccount[origin].alice;
+  assert.deepEqual(saved, ["issues/links", "budget/details"]);
+  notify(KIROSHI_HIDDEN_STORAGE_KEY);
+  assert.deepEqual(first.getState().hiddenContributions, saved);
+  first.showContribution("issues/links");
+  second.showContribution("notes/pins");
+  notify("kiroshi:shown-contributions:v1");
+  assert.deepEqual(first.getState().shownContributions, ["issues/links", "notes/pins"]);
+  assert.deepEqual(second.getState().hiddenContributions, ["budget/details"]);
+  second.close();
+  storage.data.clear();
+  notify(null);
+  assert.deepEqual(first.getState().hiddenContributions, []);
+  assert.deepEqual(first.getState().shownContributions, []);
+  assert.deepEqual(second.getState().hiddenContributions, ["budget/details"]);
+});
+
 test("hidden widgets belong to one user on one Controller, and a plugin with the wrong ID does not load", async (t) => {
   const { createLiveActivation, KIROSHI_HIDDEN_STORAGE_KEY } = await loadActivationHarness(t);
   const storage = memoryStorage();
