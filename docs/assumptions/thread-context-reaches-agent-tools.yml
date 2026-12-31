@@ -1,9 +1,9 @@
 $schema: https://refinery.systems/ontology/assumption
 description: >-
-  For a supported provider, a local stdio adapter can propose the correct environment and thread for the user to approve, without asking the model to supply an identifier.
+  For a supported provider, the local stdio command can read the launching thread from `T3CODE_THREAD_ID` and the authenticated Agent can supply its confirmed environment without a personal pairing or a model-supplied identifier.
 end-descendant-type: behavior
 evidence:
   - >-
-      The [thread context experiment](../spikes/mcp-thread-context.yml) found a thread ID in generated Codex stdio configuration. The generator injects no environment ID. The proposed adapter registration supplies the environment separately. The HTTP configuration contained no automatic thread header. Provider and transport coverage remains unproven.
+      The [thread context experiment](../spikes/mcp-thread-context.yml) found a thread ID in generated Codex stdio configuration. The generator injects no environment ID. The HTTP configuration contained no automatic thread header. Provider and transport coverage remains unproven.
   - >-
-      For each proposed integration, compare actual calls from two concurrent threads before and after resume. Compare the proposed context with the actual launch. Reject a call that substitutes another thread after approval. A matching identifier alone cannot establish who launched the adapter.
+      For each proposed integration, compare actual calls from two concurrent threads before and after resume. Compare the thread and environment the tool receives with the actual launch. Check that a model argument cannot substitute another thread. A matching identifier alone cannot establish who launched the adapter.

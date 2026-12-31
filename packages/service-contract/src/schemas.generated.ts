@@ -7098,7 +7098,7 @@ export const LAYERED_CONFIGURATION_SCHEMA: unknown = {
           }
         },
         "suggestedRequired": {
-          "description": "The settings that a service owner is offered to require, each one the person's own. Only a plugin's manifest declares it.",
+          "description": "Legacy hint from the plugin manifest, ignored in 0.7.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SettingKey"
@@ -7239,7 +7239,7 @@ export const LAYERED_CONFIGURATION_SCHEMA: unknown = {
       "type": "object",
       "properties": {
         "settings": {
-          "description": "The settings of their own that each person must fill in.",
+          "description": "Legacy list ignored in 0.7. The plugin checks readiness.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SettingKey"
@@ -7247,7 +7247,7 @@ export const LAYERED_CONFIGURATION_SCHEMA: unknown = {
           "uniqueItems": true
         },
         "first": {
-          "description": "Whether setting it up comes before everything else in T3 Code. Otherwise people are reminded.",
+          "description": "Legacy marker. Kiroshi 0.7 ignores this flag and always asks for required setup before showing T3 Code.",
           "type": "boolean"
         }
       },

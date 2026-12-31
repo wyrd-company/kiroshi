@@ -6,4 +6,4 @@ evidence:
   - >-
       The [plugin loading experiment](../spikes/plugin-loading.yml) demonstrated all three registrations in a single Node process. The test used JavaScript, shared memory and simulated users.
   - >-
-      For each backend runtime, confirm by loading a packed plugin in Desktop and the service, changing the underlying data and checking the widget and MCP result for two callers with different grants.
+      Load a packed plugin with a JavaScript backend and `agent.tools` in Desktop and the service. Change a thread's data through its widget and read it through the exported tool from the same thread. Repeat in reverse and check that another thread sees neither change.

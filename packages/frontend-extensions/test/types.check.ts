@@ -3,6 +3,7 @@
 import type {
   CheckedMessage,
   FrontendPluginDefinition,
+  MenuItem,
   MountContext,
   RightPanelTabScope,
   SidebarWidgetScope,
@@ -66,3 +67,9 @@ export function scopesAreReadOnly(scope: ThreadScope): void {
   // @ts-expect-error scopes are read-only
   scope.isServerThread = false;
 }
+
+// @ts-expect-error an entry is either an action or a submenu
+export const ambiguousItem: MenuItem = { title: "Set budget", run() {}, items: [] };
+
+// @ts-expect-error a submenu contains actions only
+export const nestedSubmenu: MenuItem = { title: "Set budget", items: [{ title: "More", items: [] }] };
