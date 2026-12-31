@@ -105,7 +105,9 @@ it.runIf(import.meta.env.VITE_KIROSHI_PICTURES)("records first sign-in, setup an
     git.configuration.settings = {
       name: { title: "Name", type: "string", own: true, suggest: "account.name" },
       defaultEmail: { title: "Email", type: "string", own: true, format: "email", suggest: "account.email" },
+      emailOverrides: { title: "Email for specific owners or hosts", type: "object", own: true, entries: { key: { title: "Owner or host" }, value: { title: "Email", format: "email" } } },
       sshPublicKey: { title: "SSH public key", type: "string", own: true, format: "multiline", pattern: "ssh-ed25519 \\S+( .*)?" },
+      autoApplyMode: { title: "Give threads an identity", type: "string", enum: ["On opening", "By hand"] },
     };
   }, { signedIn: false });
   await using _app = await openTeamApp({

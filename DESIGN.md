@@ -155,7 +155,7 @@ A thing with many entries has its whole list in the side panel, and only what so
 
 Three layers lie on top of each other: signing in, then the setup of each required plugin, then T3 Code. A person reaches a layer only through the one above it. [The decision](docs/decisions/sign-in-and-required-setup-come-first.yml) has the reasons.
 
-- **Each screen asks for one thing** and has one main button.
+- **Each screen asks for one thing** and has one main button. The setup shows only the settings that the plugin says are missing or wrong. All others are in Settings.
 - **The only other way on** is T3 Code's own frontend, as a quiet link.
 - **What is wrong stands at the field it is about,** in words that say what to do.
 - **No reminders.** Nothing about signing in or setting up stays on screen in T3 Code.

@@ -145,7 +145,7 @@ async function lastSignedInAsAna() {
 it("asks before switching from Ana to Bea and goes on with the setup", async () => {
   await lastSignedInAsAna();
   await startOver((world) => {
-    world.required = { [ID]: asksForKey };
+    world.required = { [ID]: { settings: ["defaultEmail", "sshPublicKey"] } };
     Object.assign(world.user, { userId: "bea", name: "Bea Lin", email: "bea@example.com" });
   }, { signedIn: false });
   await using screen = await showWindow();
@@ -532,7 +532,7 @@ it("keeps the window covered if the first plugin list fails", async () => {
 });
 
 it("frees a person when the owner takes it back and the window cannot read that at first", async () => {
-  await startOver((world) => (world.required = { [ID]: asksForKey }));
+  await startOver((world) => (world.required = { [ID]: { settings: ["emailOverrides"] } }));
   await using _screen = await showWindow();
   await page.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
   const owner = page.getByRole("textbox", { name: "Owner or host" });

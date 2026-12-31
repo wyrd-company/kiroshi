@@ -71,7 +71,7 @@ If you own the service, the plugin’s row shows the available version, for exam
 
 The plugin tells you what it needs. A required plugin that needs nothing opens without a setup step. For an optional plugin, look on its page in **Settings → Plugins**.
 
-1. Fill in the settings the plugin asks for. Check any name or email suggested from your sign-in.
+1. Fill in the settings the plugin asks for. You find its other settings in **Settings → Plugins** afterwards. Check any name or email suggested from your sign-in.
 2. Choose **Continue**. The plugin checks your answers before Kiroshi stores them. If it asks you to correct a setting, your edits stay in place. Look for the message beside the setting or above the form.
 3. If the plugin does not answer, choose **Try again**. Anyone who had already finished stays ready. An unsuccessful save leaves the previous settings in place.
 

@@ -750,6 +750,14 @@ it("shows account suggestions without storing them and saves them together only 
   expect(writes()).toHaveLength(1);
 });
 
+it("shows every setting of a required plugin, also when its check names only one", async () => {
+  await signIn({ plugins: [{ ...identity, use: "required", setup: { ready: false, problem: { sshKey: "Add your key." } } }] });
+  await using screen = await openSettings(IDENTITY_PATH);
+  await expect.element(screen.getByRole("textbox", { name: "SSH public key" })).toBeVisible();
+  const shown = [...screen.container.querySelectorAll("[data-kiroshi-setting]")].map((row) => row.getAttribute("data-kiroshi-setting"));
+  expect(shown).toEqual(["name", "email", "address", "sshKey", "aliases", "projects", "topics", "checks", "policy", "mode"]);
+});
+
 it("shows a current lock as the team's effective value and undoes an unlocked personal change", async () => {
   await signInWithIdentity();
   await using screen = await openSettings(IDENTITY_PATH);

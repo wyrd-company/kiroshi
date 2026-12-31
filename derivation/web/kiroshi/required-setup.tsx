@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { Button } from "../../components/ui/button";
 import type { LiveActivationState } from "./activation.ts";
 import { pluginTitle } from "./plugin-status.ts";
-import { accountSuggestions, lockedSettingKeys, problemsFor, savedSettings, shownConflicts, type InstalledPlugin, type PluginSettingsState } from "./plugin-settings.ts";
+import { accountSuggestions, lockedSettingKeys, problemsFor, savedSettings, shownConflicts, type InstalledPlugin, type PluginSettingsState, type SetupStatus } from "./plugin-settings.ts";
 import { ConflictList } from "./settings-fields.tsx";
 import { BUSY, pluginSettings, PluginSetting, Problem, useBusy } from "./settings-parts.tsx";
 
@@ -34,10 +34,23 @@ function hasValue(value: unknown): boolean {
   return typeof value !== "object" || Object.keys(value).length > 0;
 }
 
-export function SetupForm({ plugin, activation, settings, onFinished, children }: {
+/**
+ * The settings that the plugin names, or all of them when what it says names none, so that the person can still
+ * change what it is about. Undefined while the plugin has not said what is missing.
+ */
+function settingsNamedBy(answer: SetupStatus | undefined, declared: readonly string[]): readonly string[] | undefined {
+  if (!answer || answer.ready || answer.unavailable) return undefined;
+  const { fields } = problemsFor(answer, []);
+  const named = declared.filter((key) => Object.hasOwn(fields, key));
+  return named.length > 0 ? named : declared;
+}
+
+export function SetupForm({ plugin, activation, settings, everySetting = false, onFinished, children }: {
   plugin: InstalledPlugin;
   activation: LiveActivationState;
   settings: PluginSettingsState;
+  /** Shows all settings, as a plugin's page does, and not only those that the plugin asks for. */
+  everySetting?: boolean;
   onFinished?: () => void;
   children?: ReactNode;
 }) {
@@ -54,11 +67,20 @@ export function SetupForm({ plugin, activation, settings, onFinished, children }
   const [cleared, setCleared] = useState<readonly string[]>([]);
   const declared = configuration.schemas[pluginId]?.settings ?? {};
   const locked = lockedSettingKeys(configuration, pluginId);
-  const fields = Object.keys(declared).filter((key) => !locked.includes(key));
+  const draft = settings.drafts[pluginId];
+  // What the plugin asked for stays while the person is here, also once it is right. A later answer adds to it.
+  const [asked, setAsked] = useState<readonly string[]>();
+  const named = [plugin.setup, draft?.setup].flatMap((status) => settingsNamedBy(status, Object.keys(declared)) ?? []);
+  const added = named.filter((key) => !asked?.includes(key));
+  if (added.length > 0) setAsked([...(asked ?? []), ...added]);
+  const wanted = everySetting || !asked ? Object.keys(declared) : asked;
+  // Continue saves every edit, so one that was made in Settings is shown as well, here or among the repairs.
+  const repaired = repairsOf(settings, pluginId, wanted).find((repair) => repair.pluginId === pluginId)?.settings.map(([key]) => key) ?? [];
+  const edited = [...Object.keys(draft?.edit.settings ?? {}), ...(draft?.edit.resets ?? [])].filter((key) => !repaired.includes(key));
+  const fields = Object.keys(declared).filter((key) => !locked.includes(key) && (wanted.includes(key) || edited.includes(key)));
   const suggestible = fields.filter((key) => !cleared.includes(key));
   const suggestions = accountSuggestions(settings, pluginId, suggestible, user);
   const repairs = repairsOf(settings, pluginId, fields);
-  const draft = settings.drafts[pluginId];
   const answer = draft?.setup ?? plugin.setup;
   // What the plugin said of the saved settings as a whole does not come back over a correction.
   const correcting = draft !== undefined && !draft.setup;

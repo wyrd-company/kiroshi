@@ -337,7 +337,7 @@ export function PluginPage({ pluginId, activation, settings }: { pluginId: strin
       ) : null}
       <StoppedParts failures={failures} />
       {plugin && settingUp ? (
-        <SetupForm plugin={plugin} activation={activation} settings={settings} onFinished={() => setFinishes((count) => count + 1)}>
+        <SetupForm plugin={plugin} activation={activation} settings={settings} everySetting onFinished={() => setFinishes((count) => count + 1)}>
           <Button variant="ghost" render={<Link to={pluginRoute()} />}>
             Not now
           </Button>

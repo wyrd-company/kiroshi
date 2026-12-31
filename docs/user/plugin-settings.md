@@ -153,6 +153,8 @@ export function checkSetup({ settings, owner }) {
 
 Return `true`, a message for the whole form or messages keyed by the names of personal settings. Keep messages free of private values. Only the person sees them. Owners see who has finished.
 
+The setup of a required plugin shows only the settings that you name, so name each one that is missing or wrong in the same answer. A setting that `suggest` fills counts as missing until the person saves it. A message for the whole form names none, so the setup then shows every setting.
+
 Kiroshi asks before saving only when a setting of your plugin changes. Turning it on or off and editing other plugins never depend on the answer. On save, `settings` contains the proposed values with team defaults and locks applied. Kiroshi shows your message before any pattern hint. Only an accepted draft that also passes the schema is stored. A throw, an invalid answer or five seconds without an answer prevents the save and leaves the last readiness decision in force.
 
 Kiroshi asks again on sign-in, on enablement, after a change of team settings or plugin version, and when the person retries. If the answer can change for another reason, add `setup.changed` to `uses` and yield `[1, { operation: "setup.changed", input: {} }]` from your operation. Kiroshi schedules a check for the person who called it, or for everyone connected when the call has no person, and resumes with an empty result. After a team change, an update or a request from the plugin, people who are offline get their check when they sign in again.

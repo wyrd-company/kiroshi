@@ -65,6 +65,64 @@ it("retries an unavailable plugin without a write and respects the last ready an
   expect(document.querySelector("dialog[open]")).toBeNull();
 });
 
+/** The settings on the screen, in order. */
+const shown = () => [...document.querySelectorAll("dialog[open] [data-kiroshi-setting]")].map((row) => row.getAttribute("data-kiroshi-setting"));
+
+it("shows only what the plugin names, keeps it once it is right and adds what a later answer names", async () => {
+  await using _screen = await openWindow();
+  await expect.element(key()).toBeVisible();
+  // The suggested name and email are named by the check, which knows only what is saved.
+  expect(shown()).toEqual(["name", "defaultEmail", "sshPublicKey"]);
+  controller.world.refusal = { ready: false, problem: { signCommits: "Choose whether to sign." } };
+  await key().fill(KEY);
+  await finish().click();
+  await expect.element(page.getByText("Choose whether to sign.")).toBeVisible();
+  expect(shown()).toEqual(["name", "defaultEmail", "sshPublicKey", "signCommits"]);
+  await expect.element(key()).toHaveValue(KEY);
+  controller.world.refusal = null;
+  await finish().click();
+  await done();
+});
+
+it("saves nothing that it does not show, also a suggestion", async () => {
+  await using _screen = await openWindow((world) => (world.required = { [ID]: { settings: ["sshPublicKey"] } }));
+  await expect.element(key()).toBeVisible();
+  expect(shown()).toEqual(["sshPublicKey"]);
+  await key().fill(KEY);
+  await finish().click();
+  await done();
+  expect(controller.settingsOf(ID)).toEqual({ sshPublicKey: KEY });
+});
+
+it("shows an unsaved edit from Settings, because Continue saves it too", async () => {
+  await using _screen = await openWindow((world) => (world.required = {}));
+  await vi.waitFor(() => expect(pluginSettings().getState().plugins[0]?.use).toBe("on"));
+  controller.world.refusal = { ready: false, problem: { signCommits: "Not yet." } };
+  await pluginSettings().edit(ID, { settings: { signCommits: true } });
+  await pluginSettings().save(ID, {});
+  controller.world.refusal = null;
+  controller.world.required = { [ID]: { settings: ["sshPublicKey"] } };
+  announce("configuration");
+  await expect.element(key()).toBeVisible();
+  expect(shown()).toEqual(["sshPublicKey", "signCommits"]);
+});
+
+it("shows every setting when the plugin names none, and only the missing ones once it answers", async () => {
+  await using _screen = await openWindow((world) => (world.setup[ID] = { ready: false, unavailable: true }));
+  await expect.element(page.getByText("The plugin did not answer. Try again.")).toBeVisible();
+  const every = ["emailOverrides", "name", "defaultEmail", "sshPublicKey", "signCommits"];
+  expect(shown()).toEqual(every);
+  controller.world.retry = { ready: false, problem: { sshPublicKey: "Add your key." } };
+  controller.world.layers = [{ id: "personal", name: "Personal", plugins: { [ID]: { enabled: true, settings: { name: "Ana Lee", defaultEmail: "ana@example.com" } } } }];
+  controller.world.revision++;
+  await pluginSettings().reload();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await vi.waitFor(() => expect(shown()).toEqual(["sshPublicKey"]));
+  controller.world.setup[ID] = { ready: false, problem: "Use a key or sign your commits." };
+  announce("configuration");
+  await vi.waitFor(() => expect(shown()).toEqual(every));
+});
+
 it("reloads after another window saves first and lets the person submit again", async () => {
   await using _screen = await openWindow();
   await key().fill(KEY);
@@ -100,7 +158,7 @@ it("repairs settings that conflict with the team's, also of another plugin, in t
 });
 
 it("does not leave out a row that is half filled", async () => {
-  await using _screen = await openWindow((world) => (world.required = { [ID]: { settings: ["name"] } }));
+  await using _screen = await openWindow((world) => (world.required = { [ID]: { settings: ["emailOverrides"] } }));
   await page.getByRole("button", { name: "Add an entry to Email for specific owners or hosts" }).click();
   await page.getByRole("textbox", { name: "Owner or host" }).fill("northwind");
   await finish().click();
@@ -110,7 +168,7 @@ it("does not leave out a row that is half filled", async () => {
   await email.fill("ana@northwind.example");
   await finish().click();
   await done();
-  expect(controller.settingsOf(ID)).toEqual({ name: "Ana Lee", defaultEmail: "ana@example.com", emailOverrides: { northwind: "ana@northwind.example" } });
+  expect(controller.settingsOf(ID)).toEqual({ emailOverrides: { northwind: "ana@northwind.example" } });
 });
 
 it("distinguishes a busy Controller from a plugin timeout and retries without saving suggestions", async () => {
@@ -191,11 +249,12 @@ it("shows the plugin's message immediately when there is nothing to fill in", as
 it("names the setting and the service owner when a locked value is refused", async () => {
   await using _screen = await openWindow((world) => {
     world.locked[ID] = ["server"];
-    world.plugins[0]!.configuration.settings = { server: { title: "Signing server", type: "string" } };
+    world.plugins[0]!.configuration.settings = { server: { title: "Signing server", type: "string" }, note: { title: "Note", type: "string" } };
     world.setup[ID] = { ready: false, problem: { server: "Choose a server in your region." } };
   });
   await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
   expect(page.getByRole("alert").element().textContent).toBe("Your team sets Signing server. Ask a service owner to correct it. Choose a server in your region.");
+  expect(shown()).toEqual([]);
 });
 
 it.each([
