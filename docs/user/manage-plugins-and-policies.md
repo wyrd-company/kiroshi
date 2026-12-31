@@ -27,8 +27,6 @@ To end someone's sessions, follow [Sign someone out of Kiroshi](sign-people-out.
 5. Choose who uses it. **Optional** is selected to start with. People turn it on for themselves. **On by default** turns it on for everyone who has no personal choice. They can turn it off. **Required** keeps it on for everyone. You can [choose what people must fill in](#require-a-plugin-and-check-who-has-finished) on the **People** tab.
 6. Choose **Add**. You accept what the package declares for everyone who uses the plugin. Nobody has to approve it again.
 
-![Adding Link Titles with Optional selected and a list of what it can do](assets/controller-add-plugin.png)
-
 When something changed while you were reading, such as a server that joined, nothing is added. The screen shows what the plugin's code can read now, and you choose **Add** again.
 
 ### List the plugins of a GitHub organization
@@ -62,11 +60,7 @@ To remove an organization, choose the cross beside its name. Its plugins leave t
 
 ### See whether a plugin works and change where it runs
 
-![Link Titles on by default and working for both people](assets/controller-plugins.png)
-
 **Plugins** shows for each plugin how many people use it and whether it works. Choose a plugin to see each place it runs:
-
-![A plugin's page, with the places it runs and who uses it](assets/controller-plugin.png)
 
 | State | What it means |
 | --- | --- |
@@ -109,8 +103,6 @@ Kiroshi asks such a plugin what is left by itself, once it runs on a server and 
 4. Choose **Save**. Kiroshi tells you who is asked and when. The **People** table shows who has finished and which settings are still missing. Return to the page to see updated progress.
 
 When you put a setup before everything else by mistake, open this page in a browser, choose **Remind them** and then **Save**. The windows of people who are signed in are free at once. One that waits for somebody to sign in follows when it comes to the front, and after a minute at the latest.
-
-![The People tab with On by default selected and both people using Link Titles](assets/controller-plugin-people.png)
 
 ### Set a plugin's values for everyone
 
@@ -163,8 +155,6 @@ In T3 Code, choose **Review update** in the sidebar, in **Settings → Plugins**
 1. On **Plugins**, choose **Update to** with the version beside the plugin.
 2. Read **What's new**, which the plugin's author wrote, and **What it can do**. It also names each server that the new version starts on. Updating accepts new uses for everyone who has the plugin on.
 3. Choose **Update to** with the version. Each place installs the new version, and calls that are running finish on the old one. There is no way back to the version before.
-
-![The update to Link Titles adds the ability to read data it saved for you](assets/controller-update-plugin.png)
 
 When the new version does not fit your setup, the page says so and nothing changes until you decide:
 

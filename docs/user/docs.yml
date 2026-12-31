@@ -2,19 +2,14 @@
 schemaVersion: 1
 assets:
   - assets/controller-add-organization.gif
-  - assets/controller-add-plugin.png
   - assets/controller-organization-token.png
-  - assets/controller-plugin-people.png
   - assets/controller-plugin-settings.gif
   - assets/controller-plugin-settings.png
   - assets/controller-plugin-settings-two-owners.png
   - assets/controller-plugin-step.gif
   - assets/controller-plugin-step.png
-  - assets/controller-plugin.png
-  - assets/controller-plugins.png
   - assets/controller-people.png
   - assets/controller-servers.png
-  - assets/controller-update-plugin.png
   - assets/controller-update-unfit.png
   - assets/controller-updates.png
   - assets/demo.gif
