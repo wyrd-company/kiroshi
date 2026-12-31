@@ -610,11 +610,11 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
      * Executes `thread.read` or `thread.command` through the holder of the user's pairing (Controller or
      * Agent), or without a user through the Agent beside the server, with that Agent's own connection.
      */
-    async performThreadOp(user, environmentId, { operation, threadId, command, args, signal } = {}) {
+    async performThreadOp(user, environmentId, { operation, threadId, only, command, args, signal } = {}) {
       if (user === null) {
         const agent = agents?.approvedForServer(environmentId);
         if (!agent) throw new PairingError(503, "unavailable", "Without a person, only the Kiroshi Agent beside a server reaches its threads, and this server has none.", { reason: "no_agent", target: { kind: "server", environmentId } });
-        return agents.performThreadOp(agent.agentId, { environmentId, operation, threadId, command, args, signal });
+        return agents.performThreadOp(agent.agentId, { environmentId, operation, threadId, only, command, args, signal });
       }
       const record = find(user, environmentId);
       if (!record) {
@@ -629,6 +629,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
           environmentId,
           operation,
           threadId,
+          only,
           command,
           args,
           signal,

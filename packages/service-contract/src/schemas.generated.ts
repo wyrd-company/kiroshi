@@ -4806,6 +4806,15 @@ export const API_SCHEMA: unknown = {
         "person"
       ]
     },
+    "ThreadRead": {
+      "description": "Backend 1.6. The input of `thread.read`. With `only`, the answer is `{ thread }`, T3 Code's record of the thread without its messages, runs and items. Without it, a long thread can exceed the size of a worker's message, which ends the call.",
+      "type": "object",
+      "properties": {
+        "only": {
+          "const": "thread"
+        }
+      }
+    },
     "StateRead": {
       "type": "object",
       "properties": {
@@ -6507,6 +6516,10 @@ export const AGENT_SCHEMA: unknown = {
         },
         "threadId": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadId"
+        },
+        "only": {
+          "const": "thread",
+          "description": "Protocol 1.6. For `thread.read`: answer `{ thread }` without the thread's messages, runs and items."
         },
         "command": {
           "type": "string",

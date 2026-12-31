@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  acceptsVersion,
   AGENT_PROTOCOL_VERSION,
   agentReadiness,
   API_VERSION,
@@ -1865,7 +1866,7 @@ export function createAgents({
     },
 
     /** Routes a Controller-authorized `thread.read` or `thread.command` to the Agent holding the pairing, or without one to the server's Agent for its own connection. */
-    performThreadOp(agentId, { pairingId, environmentId, operation, threadId, command, args, signal }) {
+    performThreadOp(agentId, { pairingId, environmentId, operation, threadId, only, command, args, signal }) {
       const targetNamed = { kind: "server", environmentId };
       const agent = findStored(agentId);
       if (!agent || agent.state !== "approved" || agent.server.environmentId !== environmentId) {
@@ -1925,6 +1926,8 @@ export function createAgents({
           ...(pairingId !== undefined ? { pairingId } : {}),
           operation,
           threadId,
+          // An Agent of an earlier protocol sends all of it, and the Controller takes the rest away.
+          ...(only !== undefined && acceptsVersion(conn.protocol, "1.6") ? { only } : {}),
           ...(command !== undefined ? { command } : {}),
           ...(args !== undefined ? { args } : {}),
         });

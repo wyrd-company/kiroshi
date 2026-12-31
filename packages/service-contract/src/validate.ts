@@ -94,6 +94,9 @@ function resolve(ref: string, base: string, version: string): { readonly schema:
   if (name === "ThreadEventMessage" && !acceptsVersion(version, "1.6")) {
     return { schema: { ...schema, required: ["type", "pairingId", "event"] }, base: document };
   }
+  if (name === "ThreadPerform" && !acceptsVersion(version, "1.6")) {
+    return { schema: { ...schema, properties: { ...(schema.properties as object), only: false } }, base: document };
+  }
   if ((name === "ServerObservation" || name === "AgentRecord") && !acceptsVersion(version, "1.6")) {
     return { schema: { ...schema, properties: { ...(schema.properties as object), ownSession: false } }, base: document };
   }

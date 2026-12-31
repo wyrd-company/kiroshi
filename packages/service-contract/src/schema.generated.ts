@@ -1377,6 +1377,11 @@ export type SetupStatus = {
 /** Backend 1.6. State operations select a scope. The host resolves its identity. */
 export type DataOwner = "thread" | "team" | "person";
 
+/** Backend 1.6. The input of `thread.read`. With `only`, the answer is `{ thread }`, T3 Code's record of the thread without its messages, runs and items. Without it, a long thread can exceed the size of a worker's message, which ends the call. */
+export interface ThreadRead {
+  readonly only?: "thread";
+}
+
 export interface StateRead {
   readonly owner: DataOwner;
   readonly key: string;
@@ -1855,6 +1860,8 @@ export interface ThreadPerform {
   readonly pairingId?: Identifier;
   readonly operation: "thread.read" | "thread.command";
   readonly threadId: ThreadId;
+  /** Protocol 1.6. For `thread.read`: answer `{ thread }` without the thread's messages, runs and items. */
+  readonly only?: "thread";
   readonly command?: string;
   readonly args?: JsonValue;
 }

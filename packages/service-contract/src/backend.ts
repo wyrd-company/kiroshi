@@ -17,6 +17,7 @@ import type {
   StateWrite,
   StateWriteResult,
   T3CodeThreadRef,
+  ThreadRead,
   VersionRange,
 } from "./schema.generated.ts";
 
@@ -50,7 +51,8 @@ export interface ToolHost {
   (operation: SetupChanged["operation"], input: SetupChanged["input"]): Promise<Record<string, never>>;
   (operation: "state.read", input: StateRead): Promise<StateReadResult>;
   (operation: "state.write", input: StateWrite): Promise<StateWriteResult>;
-  (operation: Exclude<HostOperationName, "state.read" | "state.write" | "setup.changed">, input: JsonValue): Promise<JsonValue>;
+  (operation: "thread.read", input: ThreadRead): Promise<JsonValue>;
+  (operation: Exclude<HostOperationName, "state.read" | "state.write" | "setup.changed" | "thread.read">, input: JsonValue): Promise<JsonValue>;
 }
 
 export interface PluginTool extends ExportedTool {

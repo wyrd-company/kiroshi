@@ -173,7 +173,7 @@ export function createHostOperations({
      * it via `host_perform`, `{ perform: false, outcome }` when it failed authorization/validation or
      * should be answered directly by the Controller. `begun` is who began the call and where it runs.
      */
-    async authorizeForAgent({ operation, input, userId, pluginId, target, thread, begun }) {
+    async authorizeForAgent({ operation, input, userId, pluginId, target, thread, begun, backendContract }) {
       if (operation === "thread.read" || operation === "thread.command") {
         const ctx = validateThreadHostContext(thread, input);
         if (!ctx.ok) return { perform: false, outcome: ctx.outcome };
@@ -199,6 +199,7 @@ export function createHostOperations({
             ...(pairing && { pairingId: pairing.pairingId }),
             environmentId: ctx.thread.environmentId,
             threadId: ctx.thread.threadId,
+            ...(operation === "thread.read" && isOwned(backendContract) && input.only !== undefined && { only: input.only }),
             ...(operation === "thread.command" ? { command: input.command, ...(input.args !== undefined ? { args: input.args } : {}) } : {}),
           },
         };
@@ -287,13 +288,15 @@ export function createHostOperations({
         async "thread.read"({ userId, thread, input, signal }) {
           const ctx = validateThreadHostContext(thread, input);
           if (!ctx.ok) return ctx.outcome;
+          const only = isOwned(callerContext?.backendContract) ? input.only : undefined;
           try {
             const data = await pairings.performThreadOp(userId === undefined ? null : { userId }, ctx.thread.environmentId, {
               operation: "thread.read",
               threadId: ctx.thread.threadId,
+              only,
               signal,
             });
-            return { result: data };
+            return { result: only === "thread" ? { thread: data.thread } : data };
           } catch (error) {
             if (error?.code && error?.message) {
               return sanitizeError(error.code, error.message, error.details ?? {});

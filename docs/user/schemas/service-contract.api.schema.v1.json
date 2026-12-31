@@ -1853,6 +1853,13 @@
       "description": "Backend 1.6. State operations select a scope. The host resolves its identity.",
       "enum": ["thread", "team", "person"]
     },
+    "ThreadRead": {
+      "description": "Backend 1.6. The input of `thread.read`. With `only`, the answer is `{ thread }`, T3 Code's record of the thread without its messages, runs and items. Without it, a long thread can exceed the size of a worker's message, which ends the call.",
+      "type": "object",
+      "properties": {
+        "only": { "const": "thread" }
+      }
+    },
     "StateRead": {
       "type": "object",
       "properties": {

@@ -668,7 +668,7 @@ export function createAgentServerSessions({
      * leave this Agent, and raw errors are sanitized to caller-safe contract errors. Without a pairing the
      * operation is a thread's or the team's own, and no person's session serves it.
      */
-    async performThreadHostOp({ pairingId, operation, threadId, command, args, signal }) {
+    async performThreadHostOp({ pairingId, operation, threadId, only, command, args, signal }) {
       const record = records[pairingId];
       const entry = pairingId === undefined ? own : live.get(pairingId);
       if (!entry || entry.ending || !entry.open || !approved || entry.reportedEnvironmentId !== approved) {
@@ -692,7 +692,8 @@ export function createAgentServerSessions({
             if (typeof entry.connection.readThread !== "function") {
               throw Object.assign(new Error("unsupported"), { kiroshiCode: "backend_failed" });
             }
-            return entry.connection.readThread(threadId, combined);
+            const read = await entry.connection.readThread(threadId, combined);
+            return only === "thread" ? { thread: read.thread } : read;
           }
           if (operation === "thread.command") {
             if (typeof entry.connection.threadCommand !== "function") {

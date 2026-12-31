@@ -1353,6 +1353,9 @@ export function validateHostOperationRequest(
       return { ok: true, operation: op, requiredAccess };
     }
     case "thread.read": {
+      if (acceptsVersion(backendContract, OWNED_CONTRACT_VERSION) && !isApiValue("ThreadRead", input, "1.6")) {
+        return { ok: false, message: "`thread.read` takes `thread` as `only`, or no `only`." };
+      }
       return { ok: true, operation: op, requiredAccess };
     }
     case "thread.command": {

@@ -536,6 +536,7 @@
         "pairingId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Identifier" },
         "operation": { "enum": ["thread.read", "thread.command"] },
         "threadId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/ThreadId" },
+        "only": { "const": "thread", "description": "Protocol 1.6. For `thread.read`: answer `{ thread }` without the thread's messages, runs and items." },
         "command": { "type": "string", "minLength": 1, "maxLength": 128 },
         "args": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JsonValue" }
       },

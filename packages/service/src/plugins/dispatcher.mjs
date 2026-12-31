@@ -632,6 +632,7 @@ export function createOperationDispatcher({
               target,
               thread: verifiedThread,
               begun,
+              backendContract: manifest.backend.backendContract,
             });
           },
           runControllerHostOp: ({ requestId, operation: hostOpName, input: hostInput, signal: opSignal }) =>

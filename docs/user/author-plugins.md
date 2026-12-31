@@ -72,7 +72,7 @@ A call belongs to its thread, or to your team when there is no thread. A person 
 | A job with `"scope": "shared"` | The team | No |
 | A job with `"scope": "user"` | The person who turned the job on | Yes |
 
-A call without a person runs wherever a service owner runs your plugin, also when nobody turned the plugin on for themselves. It has no person's settings, data or secrets: `config.read` returns the team's settings, and asking for a person's data is answered with the error `denied`. The person who opened a thread is not told to your plugin, so do not look for them. Such a call cannot use `thread.read` and `thread.command` yet, and gets the error `unavailable`.
+A call without a person runs wherever a service owner runs your plugin, also when nobody turned the plugin on for themselves. It has no person's settings, data or secrets: `config.read` returns the team's settings, and asking for a person's data is answered with the error `denied`. The person who opened a thread is not told to your plugin, so do not look for them. It can use `thread.read` and `thread.command` in its own thread, through the Agent beside the thread's server. They answer `unavailable` while that server has no Agent or the Agent has no session of its own there, as when it [cannot reach T3 Code locally](agent-tools.md#on-the-server).
 
 ### Say where your plugin runs
 
@@ -252,7 +252,17 @@ Kiroshi then runs `list` once for everybody who asks for the same thread with th
 
 ### Read a thread and act in it
 
-`thread.read` returns the thread that the user runs your plugin in. `thread.command` sends one of T3 Code's thread commands to it, as `{ command, args }`. Both work through the connection of the user who began the call to that T3 Code server, which has T3 Code's permissions to read projects and threads and to act in them, and no others.
+`thread.read` returns the thread that the user runs your plugin in. `thread.command` sends one of T3 Code's thread commands to it, as `{ command, args }`. Both work through the connection of the user who began the call to that T3 Code server, or through the Agent's own when no person did. Each has T3 Code's permissions to read projects and threads and to act in them, and no others.
+
+A long thread with all its messages is larger than the 256 KB that your backend can receive, and the call then ends with an error. With `backendContract` `1.6`, ask with `only` when you do not need the messages:
+
+```js
+export const invoke = () => [1, { operation: "thread.read", input: { only: "thread" } }];
+export const resume = ({ result, error }) =>
+  error ? [2, { code: "example.links/not-read", message: "The thread could not be read." }] : [0, { parent: result.thread.lineage.parentThreadId }];
+```
+
+The answer is `{ thread }`: T3 Code's record of the thread, such as its `title`, `projectId`, `branch` and `lineage`, without messages, runs and items.
 
 T3 Code refuses two things that need more, because they change the server for everyone who uses it:
 
