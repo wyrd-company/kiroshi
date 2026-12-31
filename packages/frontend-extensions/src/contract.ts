@@ -8,13 +8,18 @@ import type {
   BooleanFieldDeclaration,
   CheckedMessage,
   ChoiceFieldDeclaration,
+  ComposerBelowDeclaration,
   ComposerButtonDeclaration,
   ComposerButtonScope,
   ContractVersion,
   ExtensionPointId,
   FieldChoice,
   FieldEntry,
+  GroupMenuScope,
   Identifier,
+  MenuDeclaration,
+  MenuPoint,
+  MessageActionScope,
   MessageCheckDeclaration,
   MessageCheckScope,
   MessageVerdict,
@@ -22,6 +27,7 @@ import type {
   PageLocation,
   PluginDeclaration,
   ProjectRef,
+  RightPanelTabDeclaration,
   RightPanelTabScope,
   SettingsSectionDeclaration,
   SettingsSectionScope,
@@ -29,9 +35,11 @@ import type {
   SidebarPageDeclaration,
   SidebarPageScope,
   SidebarWidgetScope,
+  SignInId,
   TextFieldDeclaration,
   ThreadDetailsWidgetScope,
   ThreadRef,
+  ThreadScope,
   ViewContributionDeclaration,
   ViewPointId,
 } from "./schema.generated.ts";
@@ -57,6 +65,13 @@ export interface ScopeByPoint {
   readonly "right-panel-tab": RightPanelTabScope;
   readonly "settings-section": SettingsSectionScope;
   readonly "composer-button": ComposerButtonScope;
+  readonly "message-action": MessageActionScope;
+  readonly "composer-below": ThreadScope;
+  readonly "thread-header": ThreadScope;
+  readonly "composer-above": ThreadScope;
+  readonly "cite-button": ThreadScope;
+  readonly "thread-menu": ThreadScope;
+  readonly "group-menu": GroupMenuScope;
   readonly "message-check": MessageCheckScope;
 }
 
@@ -153,7 +168,23 @@ export type StartThreadResult =
         | "disposed";
     };
 
-export interface ContributionHost {
+/** Optional DOM helpers since 1.4. The plugin decides what to mount. */
+export interface ViewParts {
+  row(): HTMLElement;
+  iconButton(title: string, icon: string, activate: () => void): HTMLButtonElement;
+  menu(anchor: HTMLElement, items: readonly { readonly title: string; readonly run: () => void }[]): () => void;
+  popup(anchor: HTMLElement, content: HTMLElement): () => void;
+}
+
+export interface SignInContext {
+  /** Since 1.4. Compare on every mount or observation, even before settings load. */
+  readonly signInId?: SignInId;
+  /** Ends with that sign-in, independently of the lifetime of any view. */
+  readonly signInSignal?: AbortSignal;
+}
+
+export interface ContributionHost extends SignInContext {
+  readonly parts?: ViewParts;
   /** Fails the contribution with `reported` and shows `message` in its place. */
   reportError(message: string): void;
   openThread(thread: ThreadRef): void;
@@ -308,6 +339,12 @@ export interface HostByPoint {
   readonly "right-panel-tab": RightPanelTabHost;
   readonly "settings-section": SettingsSectionHost;
   readonly "composer-button": ComposerButtonHost;
+  readonly "message-action": ContributionHost;
+  readonly "composer-below": ContributionHost;
+  readonly "thread-header": ContributionHost;
+  readonly "composer-above": ContributionHost;
+  /** Composer text calls here address the citation comment. */
+  readonly "cite-button": ComposerButtonHost;
   readonly "message-check": MessageCheckHost;
 }
 
@@ -347,7 +384,13 @@ export type SidebarWidgetContribution = ViewContribution<"sidebar-widget">;
 /** The sidebar's icon row opens it. */
 export interface SidebarPageContribution extends ViewContribution<"sidebar-page">, Pick<SidebarPageDeclaration, "icon"> {}
 export type ThreadDetailsWidgetContribution = ViewContribution<"thread-details-widget">;
-export type RightPanelTabContribution = ViewContribution<"right-panel-tab">;
+export interface RightPanelTabContribution extends ViewContribution<"right-panel-tab">, Pick<RightPanelTabDeclaration, "icon" | "letter"> {}
+export interface ComposerBelowContribution extends ViewContribution<"composer-below">, Pick<ComposerBelowDeclaration, "side"> {}
+export interface CiteButtonContribution extends ViewContribution<"cite-button">, Pick<ComposerButtonDeclaration, "icon"> {}
+export interface MenuContribution<P extends MenuPoint> extends Omit<MenuDeclaration, "point"> {
+  readonly point: P;
+  run(context: { readonly scope: ScopeByPoint[P]; readonly host: ContributionHost; readonly signal: AbortSignal }): void | PromiseLike<void>;
+}
 export interface SettingsSectionContribution extends ViewContribution<"settings-section">, Pick<SettingsSectionDeclaration, "manages"> {}
 /** Its `mount` fills the popup, and runs each time the user opens it. */
 export interface ComposerButtonContribution extends ViewContribution<"composer-button">, Pick<ComposerButtonDeclaration, "icon"> {}
@@ -367,7 +410,7 @@ export interface FieldSink {
   fail(message: string): void;
 }
 
-export interface FieldContext {
+export interface FieldContext extends SignInContext {
   readonly threads: readonly ThreadRef[];
   readonly sink: FieldSink;
   /** Aborted when the observation is disposed, fails or is suspended. */
@@ -408,7 +451,7 @@ export type ThreadFieldContribution =
 
 // Message checks
 
-export interface MessageCheckContext extends Pick<FieldContext, "callOperation" | "activeTargets" | "getSettings"> {
+export interface MessageCheckContext extends Pick<FieldContext, "signInId" | "callOperation" | "activeTargets" | "getSettings"> {
   /** Aborted once the answer no longer counts: when it was given, or came too late, or the user took the message back. */
   readonly signal: AbortSignal;
 }
@@ -431,6 +474,13 @@ export type Contribution =
   | RightPanelTabContribution
   | SettingsSectionContribution
   | ComposerButtonContribution
+  | ViewContribution<"message-action">
+  | ViewContribution<"composer-above">
+  | ViewContribution<"thread-header">
+  | ComposerBelowContribution
+  | CiteButtonContribution
+  | MenuContribution<"thread-menu">
+  | MenuContribution<"group-menu">
   | MessageCheckContribution
   | ThreadFieldContribution;
 

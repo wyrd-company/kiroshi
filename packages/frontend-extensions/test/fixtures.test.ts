@@ -19,7 +19,7 @@ import {
   hostView,
   threadKey,
 } from "../src/index.ts";
-import type { ComposerButtonHost, ContributionHost, MessageCheckHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointId } from "../src/index.ts";
+import type { ComposerButtonHost, ContributionHost, MessageCheckHost, RightPanelTabHost, SettingsSectionHost, SidebarPageHost, ThreadRef, ViewPointThrough13 as ViewPointId } from "../src/index.ts";
 import companion, { COMPANION_PLUGIN_ID, syntheticTurns } from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
 import synthetic, { SYNTHETIC_PLUGIN_ID, syntheticStatus } from "../fixtures/synthetic-plugin.ts";

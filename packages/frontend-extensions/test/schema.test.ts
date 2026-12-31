@@ -16,6 +16,7 @@ import {
   VIEW_POINTS,
 } from "../src/index.ts";
 import type { ContributionState, FieldValue, ThreadRef } from "../src/index.ts";
+import places from "../fixtures/places.ts";
 import companion from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
 import synthetic from "../fixtures/synthetic-plugin.ts";
@@ -47,6 +48,23 @@ describe("contract schema", () => {
     assert.equal(ajv.validateSchema(schema), true, ajv.errorsText());
     ajv.addSchema(schema);
     assert.ok(ajv.getSchema(schema.$id));
+  });
+
+  it("validates 1.4 places and scopes independently of the running registry", () => {
+    const accepts = validator("PluginDeclaration");
+    const plugin = declarationOf(places) as Record<string, unknown>;
+    assert.equal(accepts(plugin), true);
+    for (const contribution of places.contributions) {
+      const withOne = (version: string, value: unknown) => declarationOf({ ...places, contractVersion: version, contributions: [value] });
+      assert.equal(accepts(withOne("1.3", contribution)), false, contribution.point);
+      if (contribution.point === "composer-below") assert.equal(accepts(withOne("1.4", { ...contribution, side: "middle" })), false);
+      if (contribution.point === "right-panel-tab") assert.equal(accepts(withOne("1.4", { ...contribution, letter: "KK" })), false);
+    }
+    assert.equal(accepts({ ...plugin, contributions: [{ point: "sidebar-widget", id: "old", title: "Old" }] }), false);
+    const thread = { environmentId: "local", threadId: "one" };
+    for (const role of ["user", "assistant"]) assert.ok(validator("MessageActionScope")({ thread, message: { messageId: "m", role, text: "Hello" } }));
+    assert.ok(validator("GroupMenuScope")({ groupId: "g", threads: [thread] }));
+    assert.ok(validator("SignInId")("generation"));
   });
 
   it("generates the committed data types, enumerations and limits", () => {

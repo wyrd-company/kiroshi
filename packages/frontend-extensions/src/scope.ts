@@ -20,7 +20,7 @@ import type {
   ThreadDetailsWidgetScope,
   ThreadRef,
   ThreadScope,
-  ViewPointId,
+  ViewPointThrough13 as ViewPointId,
 } from "./contract.ts";
 import { setOwn } from "./internal.ts";
 

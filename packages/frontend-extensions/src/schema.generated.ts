@@ -4,13 +4,21 @@
 /** `MAJOR.MINOR`. */
 export type ContractVersion = string;
 
+export type ExtensionPointId = ExtensionPointThrough13 | InlinePoint | MenuPoint;
+
+export type InlinePoint = "message-action" | "composer-below" | "thread-header" | "composer-above" | "cite-button";
+
+export type MenuPoint = "thread-menu" | "group-menu";
+
 /** Where a contribution appears. `settings-section` arrived with contract version 1.1, `composer-button` with 1.2 and `message-check` with 1.3. */
 export const EXTENSION_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "thread-field", "settings-section", "composer-button", "message-check"] as const;
-export type ExtensionPointId = (typeof EXTENSION_POINTS)[number];
+export type ExtensionPointThrough13 = (typeof EXTENSION_POINTS)[number];
+
+export type ViewPointId = ViewPointThrough13 | InlinePoint;
 
 /** Extension points whose contributions mount a view into a host element. */
 export const VIEW_POINTS = ["sidebar-widget", "sidebar-page", "thread-details-widget", "right-panel-tab", "settings-section", "composer-button", "message-check"] as const;
-export type ViewPointId = (typeof VIEW_POINTS)[number];
+export type ViewPointThrough13 = (typeof VIEW_POINTS)[number];
 
 /** Lowercase letters and digits in runs joined by single `.` or `-`, at most 64 characters. */
 export type PluginId = string;
@@ -50,6 +58,23 @@ export interface SidebarWidgetScope {
 
 export interface SidebarPageScope {
   readonly location: PageLocation;
+}
+
+/** Opaque window-local generation for one sign-in. It conveys no authority. */
+export type SignInId = string;
+
+export interface MessageActionScope {
+  readonly thread: ThreadRef;
+  readonly message: {
+    readonly messageId: Identifier;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  };
+}
+
+export interface GroupMenuScope {
+  readonly groupId: Identifier;
+  readonly threads: readonly ThreadRef[];
 }
 
 export interface ThreadScope {
@@ -182,12 +207,38 @@ export interface FieldEntry {
 /** A setting key declared under `kiroshi.configuration.settings`. */
 export type SettingKey = string;
 
-/** A view contribution (other than `sidebar-page`, `settings-section`, `composer-button` and `message-check`) without its `mount` function. */
+/** A mounted view with no extra declaration members. */
 export interface ViewContributionDeclaration {
-  readonly point: "sidebar-widget" | "thread-details-widget" | "right-panel-tab";
+  readonly point: "sidebar-widget" | "thread-details-widget" | "message-action" | "thread-header" | "composer-above";
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
+}
+
+export interface RightPanelTabDeclaration {
+  readonly point: "right-panel-tab";
+  readonly id: ContributionId;
+  readonly title: Title;
+  readonly order?: Order;
+  readonly icon?: SvgIcon;
+  readonly letter?: string;
+}
+
+export interface ComposerBelowDeclaration {
+  readonly point: "composer-below";
+  readonly id: ContributionId;
+  readonly title: Title;
+  readonly order?: Order;
+  readonly side: "left" | "right";
+}
+
+/** A native menu item without its run function. */
+export interface MenuDeclaration {
+  readonly point: MenuPoint;
+  readonly id: ContributionId;
+  readonly title: Title;
+  readonly order?: Order;
+  readonly icon: SvgIcon;
 }
 
 /** A settings section contribution without its `mount` function. `manages` lists setting keys from `kiroshi.configuration.settings` that this section renders itself, hiding Kiroshi's generic controls while the section is mounted. */
@@ -215,7 +266,7 @@ export interface SidebarPageDeclaration {
 
 /** A composer button contribution without its `mount` function, which fills the popup the button opens. */
 export interface ComposerButtonDeclaration {
-  readonly point: "composer-button";
+  readonly point: "composer-button" | "cite-button";
   readonly id: ContributionId;
   readonly title: Title;
   readonly order?: Order;
@@ -304,7 +355,7 @@ export interface ChoiceFieldDeclaration {
   readonly choices: readonly FieldChoice[];
 }
 
-export type ContributionDeclaration = ViewContributionDeclaration | SidebarPageDeclaration | SettingsSectionDeclaration | ComposerButtonDeclaration | MessageCheckDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
+export type ContributionDeclaration = RightPanelTabDeclaration | ComposerBelowDeclaration | MenuDeclaration | ViewContributionDeclaration | SidebarPageDeclaration | SettingsSectionDeclaration | ComposerButtonDeclaration | MessageCheckDeclaration | TextFieldDeclaration | NumberFieldDeclaration | BooleanFieldDeclaration | ChoiceFieldDeclaration;
 
 /** A plugin definition without its functions. */
 export interface PluginDeclaration {

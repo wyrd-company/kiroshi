@@ -29,8 +29,9 @@ type Schema = {
 
 /** Enumerations that the runtime also needs as arrays, named for their constants. */
 const ENUM_CONSTANTS: Readonly<Record<string, string>> = {
-  ExtensionPointId: "EXTENSION_POINTS",
-  ViewPointId: "VIEW_POINTS",
+  // Enumerate only the points the registry and scope builders implement.
+  ExtensionPointThrough13: "EXTENSION_POINTS",
+  ViewPointThrough13: "VIEW_POINTS",
   FieldValueType: "FIELD_VALUE_TYPES",
   FieldCapability: "FIELD_CAPABILITIES",
   DiagnosticCode: "DIAGNOSTIC_CODES",
