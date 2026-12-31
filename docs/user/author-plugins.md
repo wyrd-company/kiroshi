@@ -223,11 +223,19 @@ Export a self-contained ES module whose default export conforms to `FrontendPlug
 | `composer-button` | Button beside the message box, or an entry in the Kiroshi menu there, that opens a popup | `thread`, `project`, `isServerThread` |
 | `message-check` | An answer for each message the user sends, and choices above the message box | `thread`, `project`, `isServerThread`, `limitReached`, `message` |
 
-`composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or later. `message-check` needs `1.3` and the access `message.check`, as [Check a message before it is sent](check-messages.md) describes. The other points accept `1.0` to `1.3`.
+`composer-button` needs `contractVersion` `1.2`, and an `icon`: a standalone SVG image that Kiroshi draws in one color. Its `mount` fills the popup each time the user opens it, and `host.close()` closes it. `settings-section` needs `1.1` or later. `message-check` needs `1.3` and the access `message.check`, as [Check a message before it is sent](check-messages.md) describes. The other points accept `1.0` to `1.4`.
 
 From `contractVersion` `1.3` on, a `sidebar-page` declares an `icon` too, and a `thread-field` an `icon`, a `singular` and a `plural`, such as `release` and `releases`. A field's choices can change while the window is open, with `sink.setChoices(choices)`. Pages and fields written for an earlier version keep working, with a general icon. [Opening a page from the sidebar](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#opening-a-page-from-the-sidebar) and [Adding a field to the threads](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#adding-a-field-to-the-threads) have examples.
 
 Call backend operations through `host.callOperation(operationName, { target, input, thread, signal })`, read live settings for your plugin with `host.getSettings()` / `host.onSettingsChange(listener)`, open your plugin's page in **Settings → Plugins** with `host.openSettings()`, put text at the cursor of the message box with `host.insertComposerText(text, { thread })` (from `contractVersion` `1.2`), read the message box, open your own right panel tab or a project file, show a notification or start a thread with a prompt (also from `1.2`, see [Acting in T3 Code](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#acting-in-t3-code)), honor `signal` (`AbortSignal`), return a `dispose()` handler for timers or listeners, and never attach global `window` or `document` listeners.
+
+### Draw a row in thread details
+
+Give a `thread-details-widget` one line at rest. Kiroshi supplies the left and right space and the divider. Mount the row directly in `element` without an outer margin. When you have nothing to show, clear the element with `element.replaceChildren()` and the space goes away.
+
+With contract `1.4`, use `host.parts.row({ icon, label, value })` for a row with a small value at the end. Choose `expanded` and `activate` to show more underneath it, or `menu: true` and `activate` to open a menu. Use `host.parts.iconButton` for a separate action, `host.parts.menu` for choices and `host.parts.popup` for your own content. You can draw the whole widget yourself too.
+
+[Drawing in thread details](https://github.com/wyrd-company/kiroshi/blob/main/packages/frontend-extensions/AUTHORING.md#drawing-in-thread-details) shows how to connect the controls and capture your own plugin in dark and light.
 
 ## 4. Validate against the published schemas
 

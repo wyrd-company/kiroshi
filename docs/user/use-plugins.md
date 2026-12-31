@@ -141,6 +141,12 @@ The plugin's page says so:
 
 T3 Code does not repeat a failed attempt by itself while nothing has changed.
 
+## See what a plugin adds to a thread
+
+In thread details, a divider separates each plugin from the rows above it. Press a row with a right arrow to see more underneath. The arrow turns down while the row is open. Press it again to close it. A menu has a down arrow even when closed. Press Escape to close the menu.
+
+![A budget below the workspace and branch rows, closed on the left and open on the right to show when it resets](assets/details-widget.png)
+
 ## Find plugins in the sidebar
 
 ![T3 Code's sidebar with an icon for the Releases page at the end of the row at the bottom, and the filter menu open with a section for releases](assets/sidebar-plugins.png)
