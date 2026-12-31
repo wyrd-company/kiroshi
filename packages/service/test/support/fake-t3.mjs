@@ -40,7 +40,7 @@ export function createFakeServers() {
           await server.exchanging;
           if (!server.tokens.delete(token)) throw httpError(401, { code: "auth_invalid", reason: "invalid_pairing_token" });
           const accessToken = `fake-${randomUUID()}`;
-          const session = { sessionId: `session-${randomUUID()}`, expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(), revoked: false, proof: dpopKey.x };
+          const session = { sessionId: server.sessionIds.shift() ?? `session-${randomUUID()}`, expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(), revoked: false, proof: dpopKey.x };
           server.sessions.set(accessToken, session);
           await store.save({ accessToken, dpopKey, expiresAt: session.expiresAt, sessionMethod: "dpop-access-token" });
           return { access_token: accessToken };
@@ -113,8 +113,8 @@ export function createFakeServers() {
   return {
     connector,
     /** Adds a running server. `descriptorEnvironmentId` makes its public descriptor claim another identity. */
-    add(serverUrl, environmentId, { label = environmentId, descriptorEnvironmentId } = {}) {
-      servers.set(serverUrl, { environmentId, label, descriptorEnvironmentId, up: true, tokens: new Set(), sessions: new Map(), watchers: new Set(), threads: new Map(), commands: [] });
+    add(serverUrl, environmentId, { label = environmentId, descriptorEnvironmentId, sessionIds = [] } = {}) {
+      servers.set(serverUrl, { environmentId, sessionIds: [...sessionIds], label, descriptorEnvironmentId, up: true, tokens: new Set(), sessions: new Map(), watchers: new Set(), threads: new Map(), commands: [] });
     },
     addThread(serverUrl, threadId, data) {
       servers.get(serverUrl).threads.set(threadId, data);

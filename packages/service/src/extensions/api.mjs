@@ -125,6 +125,9 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     }
   };
 
+  /** The version whose rules hold for what a caller sends and gets, once `requireVersion` accepted it. */
+  const versionOf = (request) => request.headers[VERSION_HEADER];
+
   const contractCaller = (request, since = "1.0") => {
     requireVersion(request, since);
     return verifyBearer(request);
@@ -224,7 +227,9 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
         throw new RequestError(403, { code: "denied", reason: "outside_session_scope", message: "A thread session reads only its approved tools." });
       }
       const { user } = verified;
-      return [200, { sessions: pairings.sessions(user, user.owner).map(recordedSession) }];
+      // A session whose IDs the declared version cannot name is left out, as an event is.
+      const isKnown = (session) => isApiValue("RecordedSession", session, versionOf(request));
+      return [200, { sessions: pairings.sessions(user, user.owner).map(recordedSession).filter(isKnown) }];
     }],
     ["POST", /^v1\/sessions\/mark-revoked$/u, async (request) => {
       const verified = contractCaller(request);
@@ -233,7 +238,7 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
       }
       const { user } = verified;
       const body = await readJson(request);
-      if (!isApiValue("SessionMark", body)) throw malformed("Send a SessionMark: { environmentId, sessionId }.");
+      if (!isApiValue("SessionMark", body, versionOf(request))) throw malformed("Send a SessionMark: { environmentId, sessionId }.");
       const marking = pairings.markRevoked(user, user.owner, body);
       if (marking.outcome === "error") throw new RequestError(marking.error.code === "denied" ? 403 : 409, marking.error);
       return [200, recordedSession(marking.session)];

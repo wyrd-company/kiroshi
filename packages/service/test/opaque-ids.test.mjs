@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
-import { AGENT_PROTOCOL_VERSION, API_VERSION, checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, API_VERSION, API_VERSION_HEADER, checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 import { APP, openEvents, signIn } from "./support/extensions.mjs";
 import { createFakeServers } from "./support/fake-t3.mjs";
@@ -173,3 +173,45 @@ function theWholeWay(name, environmentId, serverUrl, threads) {
 
 theWholeWay("a server whose ID has a form nobody has used", UNUSED_FORM, "http://127.0.0.1:45961", THREADS);
 theWholeWay("a server that is called controller", "controller", "http://127.0.0.1:45962", { "a fork": THREADS["a fork"] });
+
+test("the session that an ended pairing leaves at its server is named by its own ID, to whoever speaks a version that can", async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiroshi-opaque-sessions-"));
+  const servers = createFakeServers();
+  const url = "http://127.0.0.1:45963";
+  servers.add(url, "env-a", { sessionIds: ["session-1", UNUSED_FORM] });
+  const provider = await startOidcProvider();
+  const controller = await startController({ scratch, provider, connector: servers.connector });
+  let agent;
+  t.after(async () => {
+    await agent?.agent.stop();
+    await controller.stop();
+    await provider.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  provider.setUser({ sub: "owner-1", name: "Ana", email: "ana@example.com" });
+  const session = (await signIn(controller, provider)).done.body.session;
+  agent = await enrollAndApproveAgent({ scratch, controller, ownerSession: session, serverUrl: url, connector: servers.connector, name: "studio" });
+  for (const sessionId of ["session-1", UNUSED_FORM]) {
+    assert.equal((await controller.api("pairings", { method: "POST", session, body: { link: servers.link(url), environmentId: "env-a" } })).status, 201);
+    const ended = await controller.api("pairings/env-a", { method: "DELETE", session });
+    assert.deepEqual([ended.status, ended.body.session.sessionId, ended.body.session.state], [200, sessionId, "deleted"], "the Agent ended this one");
+  }
+
+  const as = (version) => ({ session, headers: { [API_VERSION_HEADER]: version } });
+  const listed = async (version) => {
+    const { body } = await controller.v1("sessions", as(version));
+    assert.ok(isApiValue("SessionList", body, version), version);
+    return body.sessions.map(({ sessionId }) => sessionId).sort();
+  };
+  const mark = (version, sessionId) => controller.v1("sessions/mark-revoked", { method: "POST", ...as(version), body: { environmentId: "env-a", sessionId } });
+  for (const version of ["1.0", "1.5"]) {
+    assert.deepEqual(await listed(version), ["session-1"], version);
+    const refused = await mark(version, UNUSED_FORM);
+    assert.deepEqual([refused.status, refused.body.error.reason], [400, "malformed_request"], version);
+  }
+  assert.deepEqual(await listed("1.6"), [UNUSED_FORM, "session-1"].sort());
+  const marked = await mark("1.6", UNUSED_FORM);
+  assert.deepEqual([marked.status, marked.body.sessionId, marked.body.state], [200, UNUSED_FORM, "marked_revoked"]);
+  assert.equal((await mark("1.5", "session-1")).status, 200);
+  assert.deepEqual(await listed("1.6"), []);
+});
