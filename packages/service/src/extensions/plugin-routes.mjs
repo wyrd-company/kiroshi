@@ -1,7 +1,7 @@
 // Modular HTTP route definitions for Kiroshi plugin lifecycle, thread sessions,
 // configured external connections, and the service contract's `v1/*` operation & placement API.
 // Keeps `api.mjs` small while routing all callers through the unified authenticated dispatcher.
-import { API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, isApiValue, labeledAgentTarget, placeOptions, pluginConnectionIn, policyList, refusal, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
+import { acceptsVersion, API_VERSION_HEADER, assignmentIn, authorizeRead, availability, comparePackageVersions, definesPluginRequest, denyUnlessOwner, errorIn, isApiValue, labeledAgentTarget, placeOptions, pluginConnectionIn, policyList, refusal, setupProgress, visibleAssignment, visibleConfigurationSchema, visibleOperations } from "@wyrd-company/kiroshi-service-contract";
 
 import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
@@ -35,6 +35,7 @@ export function createPluginRoutes({
   sources,
   updates,
   checks,
+  setup,
   adding,
   configuration,
   dispatcher,
@@ -85,13 +86,14 @@ export function createPluginRoutes({
     throw new RequestError(apiErrorHttpStatus(error), error);
   };
 
-  /** The caller's own part of a required plugin, or nothing for another one. */
-  const ownSetup = (userId, entry) => {
-    const required = configuration.requirement(entry.pluginId);
-    if (required === undefined) return {};
-    const { finished, missing } = configuration.setup(userId, entry.pluginId);
-    return { setup: { first: required.first, finished, missing } };
-  };
+  async function ownSetup(request, userId, pluginId) {
+    const status = await setup.status(userId, pluginId);
+    const version = request.headers[VERSION_HEADER];
+    if (!version || acceptsVersion(version, "1.6")) return { setup: status };
+    if (!configuration.requirement(pluginId)) return {};
+    const { finished, missing } = setupProgress(status);
+    return { setup: { first: true, finished, missing } };
+  }
 
   return [
     // --- Service Contract v1/* endpoints ---
@@ -200,7 +202,7 @@ export function createPluginRoutes({
     [
       "GET",
       /^plugins$/u,
-      (request) => {
+      async (request) => {
         const { user } = authenticate(request);
         if (user.owner) updates.ownerReads();
         const model = agents.getControllerModel(user.userId);
@@ -210,7 +212,7 @@ export function createPluginRoutes({
         const paired = (target) =>
           target.kind === "controller" || userPairings.some((pairing) => pairing.holder === target.agentId && pairing.environmentId === target.environmentId);
         const everyone = user.owner ? accounts.people().map(({ user }) => configuration.isEnabledFor(user.userId)) : [];
-        const installed = plugins.listInstalledPlugins().map((entry) => {
+        const installed = await Promise.all(plugins.listInstalledPlugins().map(async (entry) => {
           const manifest = entry.pinned.manifest;
           const assignedTargets = assignment.targets.flatMap(({ target, plugins: placed }) => {
             const placement = placed.find((p) => p.pluginId === entry.pluginId);
@@ -236,7 +238,7 @@ export function createPluginRoutes({
             operations: manifest.backend?.operations ?? [],
             trust: entry.pinned.trust,
             assignedTargets,
-            ...ownSetup(user.userId, entry),
+            ...(await ownSetup(request, user.userId, entry.pluginId)),
             // What is left to do where it is active, a newer version, the kept ones it can still move to, where an owner can place it with `plugin.place`, where its package came from and how many people use it.
             ...(user.owner
               ? {
@@ -252,7 +254,7 @@ export function createPluginRoutes({
                 }
               : {}),
           };
-        });
+        }));
         const targetReach = assignment.targets.map((entry) => {
           const isController = entry.target.kind === "controller";
           const key = isController ? "controller" : entry.target.agentId;
@@ -277,16 +279,28 @@ export function createPluginRoutes({
     [
       "GET",
       /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/people$/u,
-      (request, [pluginId]) => {
+      async (request, [pluginId]) => {
         enforceRead(contractCaller(request, "1.3"), "plugin-people");
         installedPlugin(pluginId);
-        const people = accounts.people().map(({ user, lastSeenAt }) => ({
+        const people = await Promise.all(accounts.people().map(async ({ user, lastSeenAt }) => ({
           user,
           ...(lastSeenAt && { lastSeenAt }),
           enabled: configuration.isEnabledFor(user.userId)(pluginId),
-          ...configuration.setup(user.userId, pluginId),
-        }));
+          ...setupProgress(await setup.status(user.userId, pluginId)),
+        })));
         return [200, { pluginId, people }];
+      },
+    ],
+    [
+      "POST",
+      /^plugins\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\/setup$/u,
+      async (request, [pluginId]) => {
+        contractCaller(request, "1.6");
+        const { user } = authenticate(request);
+        const body = await readJson(request);
+        if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) throw malformed("Send an empty object.");
+        installedPlugin(pluginId);
+        return [200, await setup.status(user.userId, pluginId, true)];
       },
     ],
     [

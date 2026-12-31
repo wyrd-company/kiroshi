@@ -95,7 +95,7 @@ export function allowedCaller(requestOrHeaders, origin) {
  * - `origin` is the service's external origin, `identity` its signing identity and `callbackHost` the host of the configured redirect URI.
  * - `accounts`, `signIn` and `pairings` are the extension components.
  */
-export function createApi({ origin, identity, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, sources = null, updates = null, checks = null, adding = null, dispatcher = null, connections = null, jobs = null, frontendActivation = null, log = () => {} }) {
+export function createApi({ origin, identity, callbackHost, accounts, signIn, pairings, agents = null, configuration = null, plugins = null, sources = null, updates = null, checks = null, setup = null, adding = null, dispatcher = null, connections = null, jobs = null, frontendActivation = null, log = () => {} }) {
   const verifyBearer = (request) => {
     const header = request.headers.authorization ?? "";
     const match = /^Bearer (\S+)$/u.exec(header);
@@ -221,7 +221,7 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
           ["PUT", /^configuration\/personal$/u, async (request) => {
             const { user } = authenticate(request);
             const body = await readJson(request);
-            return [200, configuration.updatePersonal(user, body)];
+            return [200, await configuration.updatePersonal(user, body, setup, () => authenticate(request))];
           }],
           ["POST", /^configuration\/preview$/u, async (request) => {
             const { user, baseRevision } = authenticate(request);
@@ -259,7 +259,7 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
       return [200, signingKey(identity)];
     }],
     ...createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }),
-    ...createPluginRoutes({ accounts, pairings, agents, plugins, sources, updates, checks, adding, configuration, dispatcher, connections, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
+    ...createPluginRoutes({ accounts, pairings, agents, plugins, sources, updates, checks, setup, adding, configuration, dispatcher, connections, jobs, authenticate, contractCaller, readJson, malformed, RequestError }),
     ...(frontendActivation ? frontendActivation.createRoutes({ authenticate, readJson, malformed, RequestError }) : []),
   ];
 

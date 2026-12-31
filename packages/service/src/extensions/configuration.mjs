@@ -14,8 +14,8 @@ import {
   mergeConfigurationSchemas,
   publishBaseRevision,
   resolveEffectiveConfiguration,
-  setupProgress,
-  signInRequired,
+  setupDraft,
+  withoutSetupChoices,
   SYNTHETIC_CONFIGURATION_EXAMPLES,
   teamBaseConflicts,
   updatePersonalConfiguration,
@@ -68,7 +68,8 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
   const file = join(dir, CONFIGURATION_FILE);
   const initial = readRecord(file, null);
   const store = {
-    baseHistory: Array.isArray(initial?.baseHistory) && initial.baseHistory.length > 0 ? initial.baseHistory : [emptyBaseRevision()],
+    baseHistory: Array.isArray(initial?.baseHistory) && initial.baseHistory.length > 0 ? initial.baseHistory.map(withoutSetupChoices) : [emptyBaseRevision()],
+    readiness: initial?.readiness ?? {},
     personal: initial?.personal && typeof initial.personal === "object" && !Array.isArray(initial.personal) ? initial.personal : {},
   };
   /** What every check of settings here is held to: the installed plugins' schemas, and a match of a pattern that ends in time. */
@@ -209,7 +210,7 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
         personal[userId] = { state: entry.state, lastValidBaseRevision: base.revision, validSnapshots: { ...entry.validSnapshots, [String(base.revision)]: resolved.effective } };
       }
     }
-    const next = { baseHistory: [...store.baseHistory, base], personal };
+    const next = { ...store, baseHistory: [...store.baseHistory, base], personal };
     return {
       file,
       content: next,
@@ -325,9 +326,19 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       return (pluginId) => effective.plugins[pluginId]?.enabled === true;
     },
 
-    /** Which settings a person has filled in. */
-    setup(userId, pluginId) {
-      return setupProgress({ pluginId, base: latestBase(), personal: personalEntry(userId).state, ...rules() });
+    /** The same effective values as config.read, without recording a snapshot. */
+    setupInput(userId, pluginId) {
+      const { evaluated, latest } = evaluate(userId, latestBase().revision);
+      return { settings: evaluated.effective.plugins[pluginId]?.settings ?? {}, owner: latest.owner?.[pluginId] ?? {} };
+    },
+
+    wasReady: (userId, pluginId) => store.readiness[userId]?.[pluginId] === true,
+
+    rememberReady(userId, pluginId, ready) {
+      if ((store.readiness[userId]?.[pluginId] === true) === ready) return;
+      const readiness = { ...store.readiness, [userId]: { ...store.readiness[userId], [pluginId]: ready } };
+      writeRecord(file, { ...store, readiness });
+      store.readiness = readiness;
     },
 
     use(pluginId) {
@@ -340,9 +351,6 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
       const { required = {} } = latestBase();
       return Object.hasOwn(required, pluginId) ? required[pluginId] : undefined;
     },
-
-    /** Whether signing in comes before everything else in T3 Code. */
-    signInRequired: () => signInRequired(latestBase()),
 
     /** Publishes a new versioned team base layer. Owner-only; rejects invalid or stale revisions. */
     publishBase(user, request) {
@@ -381,10 +389,23 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
     },
 
     /** Validates the caller's ordered personal layers with the latest base and saves them immediately without affecting other users. */
-    updatePersonal(user, request) {
+    async updatePersonal(user, request, setup, checkSession) {
       const targetBase = latestBase();
       const entry = personalEntry(user.userId);
       const now = new Date(clock()).toISOString();
+      let draft;
+      let checked = [];
+      if (request?.expectedRevision === entry.state.revision && Array.isArray(request.layers)) {
+        const after = setupDraft(targetBase, request.layers);
+        if (after) {
+          draft = await setup.checkDraft(user.userId, entry.state.layers, request.layers, after, targetBase.owner);
+          checkSession();
+          if (targetBase !== latestBase() || personalEntry(user.userId).state.revision !== entry.state.revision) {
+            throw new ConfigurationRequestError(409, "revision_conflict", "The settings changed. Reload before saving.");
+          }
+          checked = draft.accept();
+        }
+      }
       const result = updatePersonalConfiguration({
         targetBase,
         currentPersonal: entry.state,
@@ -409,14 +430,24 @@ export function createConfiguration({ dir, clock = Date.now, log = () => {}, man
         });
       }
       const before = evaluate(user.userId, targetBase.revision).evaluated.effective;
-      store.personal[user.userId] = {
+      const personal = {
         state: result.personal,
         lastValidBaseRevision: targetBase.revision,
         validSnapshots: { ...entry.validSnapshots, [String(targetBase.revision)]: result.effective },
       };
-      save();
+      const ready = { ...store.readiness[user.userId] };
+      for (const pluginId of checked) ready[pluginId] = true;
+      savePart({
+        file,
+        content: { ...store, personal: { ...store.personal, [user.userId]: personal }, readiness: { ...store.readiness, [user.userId]: ready } },
+        done() {
+          store.personal[user.userId] = personal;
+          store.readiness[user.userId] = ready;
+          draft.committed();
+        },
+      });
       log("configuration-personal-updated", { user: user.userId, revision: result.personal.revision, layers: result.personal.layers.length });
-      notify(personalChangeListeners, user.userId, result.effective, before);
+      notify(personalChangeListeners, user.userId, result.effective, before, checked);
       return {
         updated: result.personal,
         configuration: getForSession(user, targetBase.revision),

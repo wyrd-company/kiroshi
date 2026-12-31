@@ -56,7 +56,7 @@ import type {
   EarlierStagedPlugin,
   StagedPlugin,
   UpdateContext,
-  SetupInput,
+  SetupStatus,
   SetupProgress,
   LabeledTarget,
   UpdateOffer,
@@ -66,7 +66,7 @@ import { addCases, addContext, confirmationStates, placeOptionCases, stagedPlugi
 import { earlierCases, everywhereSteps, placementCases } from "./placement.ts";
 import { finishCases, signOutCases, signOutState } from "./signin.ts";
 import { admitCases, ledgerCases, markCases, markSessions, readCases, releaseCases, sessionChangeCase, viewCases } from "./scope.ts";
-import { configRead, configReadCases, decidedBase, identitySchema, setupCases, signInCases } from "./team.ts";
+import { configRead, configReadCases, decidedBase, identitySchema, setupCases } from "./team.ts";
 import { earlierConnectionCases, earlierPluginsCases, earlierReasons, earlierRequests, signedConnection, sourceRefusals, teamCatalog } from "./sources.ts";
 import { blockedCases, offerCases, offerReleases, offerStates, updateCases, updateContext } from "./updates.ts";
 import { availabilityCases, changeCases, identityCases, pairingEnds, placementState, table, visibilityCases, walkthrough } from "./assignment.ts";
@@ -106,8 +106,7 @@ export interface DecisionRules {
   configReadResult(values: Required<ConfigReadResult>, backendContract: string): ConfigReadResult;
   visibleBaseRevision(base: BaseConfigurationRevision, serviceOwner: boolean): BaseConfigurationRevision;
   visibleConfigurationSchema(schema: PluginConfigurationSchema, serviceOwner: boolean): PluginConfigurationSchema;
-  setupProgress(input: SetupInput): SetupProgress;
-  signInRequired(base: Pick<BaseConfigurationRevision, "required">): boolean;
+  setupProgress(input: SetupStatus): SetupProgress;
   authorizeRead(state: ControllerModel, caller: CallerModel, resource: ReadResource): ReadDecision;
   visibleOperations(state: ControllerModel, caller: CallerModel): readonly OperationDescriptor[];
   visibleAgents(state: ControllerModel, caller: CallerModel): readonly AgentModel[];
@@ -273,7 +272,6 @@ export function runDecisions(implementation: DecisionRules, register: Register, 
     assert.deepEqual([true, false].map((serviceOwner) => implementation.visibleConfigurationSchema(schema, serviceOwner)), [schema, identitySchema]);
   });
   for (const entry of setupCases) register(`setup: ${entry.name}`, () => assert.deepEqual(implementation.setupProgress(entry.input), entry.expect));
-  for (const { name, required, expect } of signInCases) register(`setup: ${name}`, () => assert.equal(implementation.signInRequired(required === undefined ? {} : { required }), expect));
   for (const entry of visibilityCases) {
     register(`visibility: ${entry.name}`, () => {
       const view = implementation.visibleAssignment(placementState, entry.userId, entry.pairings);

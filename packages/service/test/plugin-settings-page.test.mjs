@@ -359,7 +359,7 @@ test("a save sends back what nobody touched exactly as it was: entries, locks an
   const { controller, owner, base } = await start(t);
   const { revision, layer } = await base();
   const settings = { names: { "docs/ ": " two spaces ", lines: "one\ntwo" }, owners: { "old-org": "old@x.y", "my-org": "my@x.y", contoso: "contoso@x.y" }, queues: [{}] };
-  const decided = { required: { [PLUGIN]: { settings: ["handle"], first: true } }, locked: { [PLUGIN]: ["project", "labels"] }, owner: { [PLUGIN]: { project: "KIR" } } };
+  const decided = { required: { [PLUGIN]: { settings: [], first: true } }, locked: { [PLUGIN]: ["project", "labels"] }, owner: { [PLUGIN]: { project: "KIR" } } };
   const seeded = await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: revision, layer: { ...layer, plugins: { [PLUGIN]: { enabled: true, settings } } }, ...decided } });
   assert.equal(seeded.status, 201, JSON.stringify(seeded.body));
   const window = await openSettings(t, controller, owner);

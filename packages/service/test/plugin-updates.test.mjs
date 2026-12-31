@@ -380,7 +380,7 @@ test("a server that cannot run the new version is named, also while it is offlin
   assert.deepEqual([pins, bindings], [[[PLUGIN, "2.0.0", ["config.read"]]], ["managed-1:controller", `managed-1:agent:${a.agentId}`]]);
 });
 
-test("a version that leaves a requirement, a lock, an owner value or a team value invalid is installed once the same request corrects them", async (t) => {
+test("a version that leaves a lock, an owner value or a team value invalid is installed once the same request corrects them", async (t) => {
   const settings = { label: { type: "string" }, mode: { enum: ["popup", "page"], type: "string" }, code: { type: "string" }, name: { type: "string", own: true } };
   const { here, npm, controller, owner } = await withPlugin(t, { manifest: { configuration: { settings, ownerSettings: { project: { type: "string" } } } }, backend: { backendContract: "1.4" } });
   const read = async () => (await controller.api("configuration", { session: owner })).body.base.latest;
@@ -404,7 +404,7 @@ test("a version that leaves a requirement, a lock, an owner value or a team valu
   const staged = (await stageUpdate(controller, owner, "2.0.0")).body;
   assert.ok(isApiValue("StagedUpdate", staged), JSON.stringify(staged));
   const which = (conflicts) => conflicts.map(({ decision, setting }) => `${decision ?? "value"} ${setting}`).sort();
-  const seen = ["locked label", "owner project", "required name", "value label", "value mode"];
+  const seen = ["locked label", "owner project", "value label", "value mode"];
   assert.deepEqual(which(staged.conflicts), seen, "a pattern of a version that nobody trusts does not run");
   const before = [await records(controller, owner), await read()];
   /** Refuses the update with what is still not accepted, and changes nothing. */

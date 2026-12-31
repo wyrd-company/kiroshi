@@ -130,10 +130,10 @@ export interface ConfigurationPublisher {
   readonly subject: string;
 }
 
-/** A plugin that is on for everyone, with the settings each person must fill in. */
+/** A plugin that is on for everyone. Both members remain for earlier clients. */
 export interface RequiredPlugin {
   readonly settings: readonly string[];
-  /** Whether setting it up comes before everything else in T3 Code. Otherwise people are reminded. */
+  /** Always true on new revisions. */
   readonly first: boolean;
 }
 
@@ -1361,7 +1361,7 @@ function evaluateLayers({
   manifestSchemas = {},
   assignedTargetsByPlugin = {},
   matchPatterns,
-}: ResolveEffectiveInput): LayerEvaluation | readonly ConfigurationConflict[] {
+}: ResolveEffectiveInput, checkValues = true): LayerEvaluation | readonly ConfigurationConflict[] {
   const conflicts: ConfigurationConflict[] = [];
   conflicts.push(...validatePluginSchemas(base.schemas));
 
@@ -1472,7 +1472,7 @@ function evaluateLayers({
   for (const pluginId of [...merged.keys()].sort()) {
     const state = merged.get(pluginId)!;
     const pluginConflicts = contradictions.filter((conflict) => conflict.pluginId === pluginId);
-    if (own(schemas, pluginId)) validateSettings(pluginId, state.settings, state.settingSources, schemas[pluginId]!, pluginConflicts, matchPatterns);
+    if (checkValues && own(schemas, pluginId)) validateSettings(pluginId, state.settings, state.settingSources, schemas[pluginId]!, pluginConflicts, matchPatterns);
     if (pluginConflicts.length > 0) conflictsByPlugin.set(pluginId, pluginConflicts);
     plugins[pluginId] = {
       pluginId,
@@ -1488,6 +1488,12 @@ function evaluateLayers({
   }
 
   return { plugins, conflictsByPlugin };
+}
+
+/** Merge a well-formed draft for checkSetup before applying any value rules. Never use this result to commit a save. */
+export function setupDraft(base: BaseConfigurationRevision, layers: readonly ConfigurationLayer[]): EffectiveConfiguration["plugins"] | undefined {
+  const draft = evaluateLayers({ base, personal: { revision: 0, updatedAt: null, layers } }, false);
+  return "plugins" in draft ? draft.plugins : undefined;
 }
 
 /**
@@ -1614,7 +1620,7 @@ export interface InstalledSettings extends Pick<ResolveEffectiveInput, "manifest
 
 /**
  * What an owner decided that the installed plugins do not accept, as `invalid_schema` conflicts:
- * a plugin that is not installed, a required setting that is not each person's own, a locked
+ * a plugin that is not installed, a locked
  * setting or a value of the base layer that is, and an owner value that does not fit its schema.
  */
 function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchemas = {}, installed, matchPatterns }: InstalledSettings): readonly ConfigurationConflict[] {
@@ -1639,7 +1645,7 @@ function ownerDecisionConflicts(base: BaseConfigurationRevision, { manifestSchem
       else if (decision === "required") {
         if (!isRecord(decided) || !isKeyList(decided.settings) || typeof decided.first !== "boolean" || Object.keys(decided).length !== 2) {
           refuse(`What the team requires of "${pluginId}" must be an object with "settings", a list of setting names, each once, and "first", true or false.`, at);
-        } else for (const setting of decided.settings) if (!isOwn(settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is not each person's own, so nobody can be asked for it.`, { ...at, setting });
+        }
       } else if (decision === "locked") {
         if (!isKeyList(decided)) refuse(`What the team locks of "${pluginId}" must be a list of setting names, each once.`, at);
         else for (const setting of decided) if (isOwn(settings, setting)) refuse(`Setting "${setting}" on "${pluginId}" is each person's own, so the team cannot lock it.`, { ...at, setting });
@@ -1753,7 +1759,13 @@ export function publishBaseRevision(input: InstalledSettings & {
   if (schemaConflicts.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts: schemaConflicts };
   const conflicts = teamBaseConflicts(candidate, plugins);
   if (conflicts.length > 0) return { outcome: "invalid", keptRevision: current.revision, conflicts };
-  return { outcome: "published", base: candidate };
+  return { outcome: "published", base: withoutSetupChoices(candidate) };
+}
+
+/** Ignore old field lists and reminders, also when loading a revision saved before 0.7. */
+export function withoutSetupChoices(base: BaseConfigurationRevision): BaseConfigurationRevision {
+  if (!base.required) return base;
+  return { ...base, required: Object.fromEntries(Object.keys(base.required).map((id) => [id, { settings: [], first: true }])) };
 }
 
 /** Validates and updates a user's personal layers immediately against `targetBase`, keeping `currentPersonal` on failure. */

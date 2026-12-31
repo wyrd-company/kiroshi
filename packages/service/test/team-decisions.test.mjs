@@ -48,7 +48,7 @@ function requests(controller, owner) {
   };
 }
 
-test("a plugin added as required is on for everyone, and each person and the owner read what is missing and no value", async (t) => {
+test("a plugin added as required is on for everyone, and a legacy field list has no effect on setup", async (t) => {
   const here = await world(t);
   const npm = await startNpm(t);
   const controller = await here.start();
@@ -72,11 +72,11 @@ test("a plugin added as required is on for everyone, and each person and the own
   assert.equal((await read(ben)).effective.plugins[IDENTITY].enabled, true);
   const setup = async (session) => {
     const { setup: own } = await plugin(session);
-    assert.ok(isApiValue("RequiredSetup", own), JSON.stringify(own));
+    assert.ok(isApiValue("SetupStatus", own), JSON.stringify(own));
     return own;
   };
-  assert.deepEqual(await setup(ben), { first: false, finished: false, missing: { settings: ["name"], access: [] } });
-  assert.deepEqual((await setup(ana)).missing, { settings: ["name"], access: [] });
+  assert.deepEqual(await setup(ben), { ready: true });
+  assert.deepEqual(await setup(ana), { ready: true });
   for (const method of ["POST", "DELETE"]) {
     const { status, body } = await grants(ben, method);
     assert.equal(status, 410);
@@ -86,18 +86,18 @@ test("a plugin added as required is on for everyone, and each person and the own
   assert.ok((await call(ben)).result);
 
   assert.equal((await save(ben, { [IDENTITY]: { enabled: false, settings: { email: "ben@secret.example", name: "Benjamin" } } })).status, 200);
-  assert.deepEqual(await setup(ben), { first: false, finished: true, missing: { settings: [], access: [] } });
+  assert.deepEqual(await setup(ben), { ready: true });
 
-  // What a form refuses is refused from every client, and stays missing.
+  // Schema rules still apply to every save.
   for (const settings of [{ name: "E" }, { name: "Eva", email: "eva" }]) assert.equal((await save(eva, { [IDENTITY]: { enabled: true, settings } })).status, 422);
 
   const table = await people(ana);
   assert.equal(table.status, 200);
   assert.ok(isApiValue("PluginPeople", table.body), JSON.stringify(table.body));
   assert.deepEqual(table.body.people.map(({ user, enabled, finished, missing, unset }) => [user.name, enabled, finished, missing.settings, missing.access, unset]), [
-    ["Ana", true, false, ["name"], [], ["name", "email"]],
+    ["Ana", true, true, [], [], []],
     ["Ben", true, true, [], [], []],
-    ["Eva", true, false, ["name"], [], ["name", "email"]],
+    ["Eva", true, true, [], [], []],
   ]);
   assert.ok(table.body.people.every(({ lastSeenAt }) => typeof lastSeenAt === "string"));
   for (const answer of [table.body, await read(ana), await plugin(ana), await read(eva), await plugin(eva)]) assert.equal(/Benjamin|secret\.example/u.test(JSON.stringify(answer)), false, "nobody reads what Ben filled in");
@@ -108,7 +108,7 @@ test("a plugin added as required is on for everyone, and each person and the own
   // Lifted, it is off again for Ben alone, and goes on working for the others.
   await publish({ required: null });
   assert.deepEqual([(await read(ben)).effective.plugins[IDENTITY].enabled, (await read(eva)).effective.plugins[IDENTITY].enabled], [false, true]);
-  assert.equal((await plugin(ben)).setup, undefined);
+  assert.deepEqual((await plugin(ben)).setup, { ready: true });
   assert.equal((await call(ben)).error.reason, "plugin_disabled");
   assert.deepEqual((await call(eva)).result, { baseRevision: 3, personalRevision: 0, settings: {}, owner: {} });
 });
@@ -134,7 +134,7 @@ test("a lock, a requirement and owner values reach a person whose configuration 
   assert.deepEqual([rolledBack.session.rolledBack, rolledBack.session.activeBaseRevision, rolledBack.conflicts.map(({ pluginId, setting }) => [pluginId, setting])], [true, decided.revision - 1, [[PLUGIN, "label"]]]);
   const own = rolledBack.effective.plugins[IDENTITY];
   assert.deepEqual([own.enabled, own.settings, own.provenance.settings.style.layerKind], [true, { style: "plain", name: "Benjamin" }, "base"]);
-  assert.deepEqual((await plugin(ben)).setup, { first: true, finished: true, missing: { settings: [], access: [] } }, "a conflict elsewhere does not make Ben unfinished");
+  assert.deepEqual((await plugin(ben)).setup, { ready: true }, "a conflict elsewhere does not make Ben unfinished");
 
   for (const target of [{ kind: "controller" }, { kind: "server", environmentId: "env-a" }]) {
     assert.deepEqual((await call(ben, { target })).result, { baseRevision: decided.revision - 1, personalRevision: 1, settings: { style: "plain", name: "Benjamin" }, owner: { project } });
@@ -154,14 +154,14 @@ test("a lock, a requirement and owner values reach a person whose configuration 
   assert.deepEqual([enabled, settings], [false, { style: "rich" }]);
 });
 
-test("the signed configuration says whether signing in comes first, and a removed plugin leaves nothing that the team decided", async (t) => {
+test("the signed configuration requires sign-in whenever an identity provider is configured, and a removed plugin leaves nothing that the team decided", async (t) => {
   const here = await world(t);
   let controller = await here.start();
   const ana = await here.session(controller, "owner-1", "Ana");
   const watch = await openWatch(controller.origin);
   t.after(() => watch.close?.());
   const asset = async () => JSON.parse((await fetchAsset(controller.origin, "/kiroshi-config.json", watch.identity)).body);
-  assert.equal((await asset()).signInRequired, false);
+  assert.equal((await asset()).signInRequired, true);
   const staged = await stage(controller, ana, { kind: "local", directory: identity(here.scratch) });
   await add(controller, ana, requestFor(staged, "add-1", "everywhere", "required"));
   const { read, publish } = requests(controller, ana);
@@ -175,7 +175,7 @@ test("the signed configuration says whether signing in comes first, and a remove
   const { base } = await read(ana);
   assert.deepEqual([base.latest.revision, base.latest.required, base.latest.locked, base.latest.owner, base.latest.summary], [3, {}, {}, {}, `Removed ${IDENTITY}`]);
   assert.deepEqual(base.latest.layer.plugins[IDENTITY], { enabled: true, settings: { style: "plain" } }, "the team's values are there when it is added again");
-  assert.equal((await asset()).signInRequired, false);
+  assert.equal((await asset()).signInRequired, true);
   assert.equal((await publish({})).revision, 4, "the next publish is accepted");
 
   const again = await stage(controller, ana, { kind: "local", directory: identity(here.scratch) });
@@ -243,7 +243,7 @@ test("turning a plugin off for one person leaves another person's views, tools a
   assert.deepEqual(await has(), [off, works]);
   await publish({ required: { "example.digest": { settings: [], first: false } } });
   assert.deepEqual(await has(), [works, works]);
-  assert.deepEqual((await plugin(ben, "example.digest")).setup, { first: false, finished: true, missing: { settings: [], access: [] } });
+  assert.deepEqual((await plugin(ben, "example.digest")).setup, { ready: true });
   await publish({ required: null });
   assert.deepEqual(await has(), [off, works]);
 });

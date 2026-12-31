@@ -1,7 +1,7 @@
 // What an owner decides for a team, and what each side reads of it: a person, a backend,
 // who has set up a required plugin, whether signing in comes first, and what is left to do on a
 // target.
-import type { BaseConfigurationRevision, ConfigReadResult, EventMessage, PluginChange, PluginConfigurationSchema, PluginsSubscription, SetupInput, SetupProgress } from "../src/index.ts";
+import type { BaseConfigurationRevision, ConfigReadResult, EventMessage, PluginChange, PluginConfigurationSchema, PluginsSubscription, SetupStatus, SetupProgress } from "../src/index.ts";
 
 /** What applied to an invocation when it was dispatched. */
 export const configRead: Required<ConfigReadResult> = { baseRevision: 4, personalRevision: 2, settings: { format: "plain" }, owner: { project: "KIR" } };
@@ -47,51 +47,16 @@ export const identitySchema: PluginConfigurationSchema = {
 
 export interface SetupCase {
   readonly name: string;
-  readonly input: SetupInput;
+  readonly input: SetupStatus;
   readonly expect: SetupProgress;
 }
 
-/** The latest team base revision asks for both, with the choice of regions that the team allows. */
-const team = (required: BaseConfigurationRevision["required"], plugins: BaseConfigurationRevision["layer"]["plugins"] = {}): BaseConfigurationRevision => ({
-  revision: 4,
-  publishedAt: null,
-  publishedBy: null,
-  summary: "",
-  layer: { id: "base", name: "Team base", plugins },
-  schemas: {},
-  ...(required !== undefined && { required }),
-});
-const asks: SetupInput = {
-  pluginId: "example.identity",
-  base: team({ "example.identity": { settings: ["name", "email"], first: true } }),
-  manifestSchemas: { "example.identity": identitySchema },
-  personal: { revision: 0, updatedAt: null, layers: [] },
-};
-const filled = (...layers: readonly Readonly<Record<string, unknown>>[]): Pick<SetupInput, "personal"> => ({
-  personal: { revision: 1, updatedAt: null, layers: layers.map((settings, index) => ({ id: `layer-${index}`, name: "Mine", plugins: { "example.identity": { enabled: false, settings } } })) },
-});
-const complete = { name: "Ana", email: "ana@example.invalid" };
-/** The team allows some regions, and each person chooses theirs. */
-const regional: Pick<SetupInput, "base"> = { base: team({ "example.identity": { settings: ["name", "region"], first: true } }, { "example.identity": { enabled: true, settings: { regions: ["US"] } } }) };
-
 export const setupCases: readonly SetupCase[] = [
-  { name: "a new person has everything to do", input: asks, expect: { finished: false, missing: { settings: ["name", "email"], access: [] }, unset: ["name", "email", "hosts", "region"] } },
-  { name: "a person has finished with a value for each required setting", input: { ...asks, ...filled(complete) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
-  { name: "a value that the schema refuses, or an empty one, is missing", input: { ...asks, ...filled({ ...complete, name: "A", hosts: {} }) }, expect: { finished: false, missing: { settings: ["name"], access: [] }, unset: ["name", "hosts", "region"] } },
-  { name: "the last of the person's layers counts", input: { ...asks, ...filled(complete, { email: "" }) }, expect: { finished: false, missing: { settings: ["email"], access: [] }, unset: ["email", "hosts", "region"] } },
-  { name: "a setting that the last layer empties is unset, also when its schema accepts an empty text", input: { ...asks, ...filled({ ...complete, region: "US" }, { region: "" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
-  { name: "a value that a rule between two settings refuses is missing, as a save would refuse it", input: { ...asks, ...regional, ...filled({ ...complete, region: "UK" }) }, expect: { finished: false, missing: { settings: ["region"], access: [] }, unset: ["hosts", "region"] } },
-  { name: "the same rule accepts a value the team allows", input: { ...asks, ...regional, ...filled({ ...complete, region: "US" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts"] } },
-  { name: "a conflict in a setting that nobody requires leaves a person finished", input: { ...asks, ...filled({ ...complete, signed: "yes" }) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["hosts", "region"] } },
-  { name: "a plugin that nobody requires still says what each person has left out", input: { ...asks, base: team(undefined) }, expect: { finished: true, missing: { settings: [], access: [] }, unset: ["name", "email", "hosts", "region"] } },
-  { name: "a required plugin without settings is ready", input: { ...asks, base: team({ "example.identity": { settings: [], first: false } }), manifestSchemas: {} }, expect: { finished: true, missing: { settings: [], access: [] }, unset: [] } },
+  { name: "a ready person has finished", input: { ready: true }, expect: { finished: true, missing: { settings: [], access: [] }, unset: [] } },
+  { name: "a field problem is private", input: { ready: false, problem: { name: "Enter your name" } }, expect: { finished: false, missing: { settings: [], access: [] }, unset: [] } },
+  { name: "a fault leaves a ready person ready", input: { ready: true, unavailable: true }, expect: { finished: true, missing: { settings: [], access: [] }, unset: [] } },
+  { name: "a fault gives nobody new a pass", input: { ready: false, unavailable: true }, expect: { finished: false, missing: { settings: [], access: [] }, unset: [] } },
 ];
-
-export const signInCases = [
-  { name: "a plugin that comes before everything else needs people to sign in first", required: { "example.identity": { settings: ["name"], first: true }, "example.theme": { settings: [], first: false } }, expect: true },
-  { name: "a plugin whose setup people are reminded of does not", required: { "example.identity": { settings: ["name"], first: false } }, expect: false },
-  { name: "a team that requires nothing does not", required: undefined, expect: false },
-] as const;
 
 const account = (userId: string, name: string, owner = false) => ({ userId, name, email: `${userId}@example.invalid`, issuer: "https://id.example.invalid", subject: userId, owner });
 const service = { kind: "kiroshi-service-configuration", version: 1, origin: "https://kiroshi.example.invalid", apiUrl: "https://kiroshi.example.invalid/api/", eventsUrl: "wss://kiroshi.example.invalid/ws" } as const;

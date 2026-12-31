@@ -283,6 +283,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       }
       if (message.topic === "plugins") {
         sub.pluginsSub = {
+          user: entry.user,
           push(event) {
             // A newer version is for service owners alone, so another person's window gets nothing to number.
             const [outbound] = deliverPluginsEvent([{ subscriptionId: message.subscriptionId, owner: entry.user.owner, seq: sub.seq }], event).messages;
@@ -363,8 +364,10 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     },
 
     /** Tells everyone who watches the installed plugins that one of them changed, or service owners alone when that is for them. */
-    notifyPluginChanged(pluginId, change) {
-      for (const sub of [...pluginsSubs]) sub.push({ topic: "plugins", pluginId, change });
+    notifyPluginChanged(pluginId, change, userId) {
+      for (const sub of [...pluginsSubs]) {
+        if (userId === undefined || sub.user.userId === userId || sub.user.owner) sub.push({ topic: "plugins", pluginId, change });
+      }
     },
 
     /** Notifies affected availability subscribers (or all when `userId` is omitted) whose visible active targets changed. */

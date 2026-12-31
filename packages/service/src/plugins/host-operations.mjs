@@ -36,6 +36,7 @@ export function createHostOperations({
   pairingPolicy = null,
   connectionExecutor = null,
   readSettings = null,
+  setupChanged,
   sharedUserName = () => null,
   identity,
   accountOf,
@@ -221,6 +222,11 @@ export function createHostOperations({
     createHandlers({ invokeNested, depth = 0, callerContext = null } = {}) {
       return {
         // `userId`, absent without a person, `pluginId` and the base revision come from the authorized invocation, never the worker.
+        async "setup.changed"({ pluginId, userId }) {
+          setupChanged(pluginId, userId);
+          return { result: {} };
+        },
+
         async "config.read"({ userId, pluginId }) {
           if (typeof readSettings !== "function") return sanitizeError("backend_failed", "Plugin configuration is not available.");
           return { result: configReadResult(readSettings({ userId, pluginId, baseRevision: callerContext?.baseRevision }), callerContext?.backendContract) };

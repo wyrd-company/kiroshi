@@ -28,7 +28,7 @@ const digest = (token) => createHash("sha256").update(token).digest("hex");
  * - `ttlMs` is how long a session lasts from sign-in. One of the Controller's page and a thread session last `SHORT_SESSION_MS` at most.
  * - `latestBaseRevision` gives the team base revision that a request reads from its start to its end.
  */
-export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, latestBaseRevision = () => 0 }) {
+export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, latestBaseRevision = () => 0, signedIn = () => {} }) {
   const shortTtlMs = Math.min(SHORT_SESSION_MS, ttlMs);
   const usersFile = join(dir, "users.json");
   const sessionsFile = join(dir, "sessions.json");
@@ -95,6 +95,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
       const expiresAt = now + (client === "page" ? shortTtlMs : ttlMs);
       sessions[digest(token)] = { userId: user.userId, createdAt: now, expiresAt };
       saveSessions();
+      signedIn(user.userId);
       return { token, expiresAt: new Date(expiresAt).toISOString(), user: publicUser(user) };
     },
 

@@ -107,7 +107,7 @@ test("a Controller stopped in the middle of adding, updating or removing a plugi
   }
 
   // The plugin that is removed is required, and has a lock and an owner's value.
-  const decided = { required: { [PLUGIN]: { settings: ["name"], first: true } }, locked: { [PLUGIN]: ["label"] }, owner: { [PLUGIN]: { project: "KIR" } } };
+  const decided = { required: { [PLUGIN]: { settings: [], first: true } }, locked: { [PLUGIN]: ["label"] }, owner: { [PLUGIN]: { project: "KIR" } } };
   const controller = await here.again({ state: join(here.scratch, "required"), port: first.port, from: added });
   const { layer } = (await controller.api("configuration", { session: owner })).body.base.latest;
   assert.equal((await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: 1, layer, ...decided } })).status, 201);

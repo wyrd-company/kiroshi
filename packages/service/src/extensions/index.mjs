@@ -23,6 +23,7 @@ import { createJobScheduler } from "./jobs.mjs";
 import { createMcpEndpoint, MCP_PATH } from "./mcp.mjs";
 import { createPairingPolicy } from "./pairing-policy.mjs";
 import { createPairings } from "./pairings.mjs";
+import { createSetup } from "./setup.mjs";
 import { createSignIn } from "./signin.mjs";
 import { acquireStoreLock, privateDirectory } from "./store.mjs";
 import { createPluginSources } from "./plugin-sources.mjs";
@@ -77,6 +78,7 @@ export function createExtensions({
     ttlMs: settings.sessionTtlMs,
     clock,
     latestBaseRevision: () => configuration.latestBaseRevision(),
+    signedIn: (userId) => setup.refresh(undefined, userId),
   });
   const signIn = createSignIn({
     oidc: { ...settings.oidc, clientSecretProvider: resolvedSecretProvider },
@@ -104,6 +106,7 @@ export function createExtensions({
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
     log,
   });
+  const setup = createSetup({ plugins, accounts, configuration, workerHost: controllerWorkerHost, events, log });
   const secrets = createStoredSecrets({ vault, log });
   const connections = createConnections({
     dir,
@@ -118,6 +121,7 @@ export function createExtensions({
     connections,
     pairingPolicy,
     connectionExecutor,
+    setupChanged: setup.refresh,
     readSettings: ({ userId, pluginId, baseRevision }) => configuration.effectiveSettings(userId === undefined ? null : accounts.user(userId), baseRevision, pluginId),
     sharedUserName: accounts.sharedName,
     identity,
@@ -163,8 +167,9 @@ export function createExtensions({
   agents.attach({ pairings, events, plugins, dispatcher });
   const adding = createPluginAdding({ dir, plugins, agents, configuration, clock, log });
   adding.recover();
-  const unsubConfigAvailability = configuration.onPersonalChange((userId, { plugins: now }, { plugins: before }) => {
+  const unsubConfigAvailability = configuration.onPersonalChange((userId, { plugins: now }, { plugins: before }, checked) => {
     const turnedOn = Object.keys(now).filter((pluginId) => now[pluginId].enabled && before[pluginId]?.enabled !== true);
+    for (const id of turnedOn) if (!checked.includes(id)) setup.refresh(id, userId);
     const model = agents.getControllerModel();
     for (const agent of model.agents.filter(({ state }) => state !== "revoked")) {
       const placed = placedBeside(model, agent);
@@ -174,14 +179,19 @@ export function createExtensions({
     events.notifyConfigurationChanged(userId);
   });
   const unsubBasePublish = configuration.onBasePublish(() => {
+    setup.refresh();
     events.notifyConfigurationChanged();
     events.notifyAvailabilityChanged();
   });
   const sources = createPluginSources({ dir, npm: createNpmCatalog({ clock }), secrets, clock, log });
   const updates = createPluginUpdates({ plugins, catalogOf: sources.catalogOf, changed: (pluginId) => events.notifyPluginChanged(pluginId, "update_changed"), clock, log });
   const checks = createPluginChecks({ plugins, agents, workerHost: controllerWorkerHost, changed: (pluginId) => events.notifyPluginChanged(pluginId, "check_changed"), log });
-  const unsubPlugins = plugins.onPluginChanged((pluginId, change) => events.notifyPluginChanged(pluginId, change));
-  const unsubTrustAvailability = plugins.onTrustRevoked?.(() => {
+  const unsubPlugins = plugins.onPluginChanged((pluginId, change) => {
+    setup.refresh(pluginId);
+    events.notifyPluginChanged(pluginId, change);
+  });
+  const unsubTrustAvailability = plugins.onTrustRevoked?.((pluginId) => {
+    setup.refresh(pluginId);
     events.notifyAvailabilityChanged(null, { force: true });
   });
   const frontendActivation = createFrontendActivation({
@@ -214,6 +224,7 @@ export function createExtensions({
     sources,
     updates,
     checks,
+    setup,
     adding,
     dispatcher,
     connections,
@@ -239,7 +250,7 @@ export function createExtensions({
     triggers,
     frontendActivation,
     /** Whether the signed configuration tells a window that people have to sign in before everything else. */
-    signInRequired: configuration.signInRequired,
+    signInRequired: () => true,
     resolveFrontendAsset: (pathname) => frontendActivation.resolveSignedAsset(pathname),
     /** Recovers the Controller worker journal, resolves configured secrets, validates installed plugins, and recovers background jobs before accepting calls. */
     initialize() {
@@ -289,6 +300,7 @@ export function createExtensions({
       unsubTrustAvailability?.();
       unsubPlugins();
       updates.close();
+      setup.close();
       checks.close();
       triggers.close();
       jobs.close();

@@ -54,14 +54,6 @@ test("the People form keeps concurrent edits and sends a required map only when 
   await window.says("Using it", "If it needs setup, T3 Code asks people to finish it when they open the app.");
 
   at("use-required").choose();
-  assert.equal(at("require-name").checked, true);
-  assert.equal(at("require-email").checked, false);
-  assert.equal(at("require-greeting"), null);
-  assert.equal(at("setup-remind").checked, true);
-  await window.says("3 of 3 people will be asked to set it up.", "The bundled frontend, the mobile app and other clients never show it.");
-  at("require-email").choose();
-  at("setup-first").choose();
-
   const { revision, layer } = await base();
   const other = await controller.api("configuration/base", {
     method: "POST",
@@ -71,15 +63,15 @@ test("the People form keeps concurrent edits and sends a required map only when 
   assert.equal(other.status, 201);
   at("save-people").press();
   await window.says("Another owner saved first", "Look at the current choices, then save again.", "On by default.");
-  assert.ok(at("use-required").checked && at("require-email").checked && at("setup-first").checked);
+  assert.ok(at("use-required").checked);
   assert.equal((await base()).required?.[PLUGIN], undefined);
 
   at("save-people").press();
-  await window.says("see the setup now, or when they open T3 Code.");
-  const required = { settings: ["name", "email"], first: true };
+  await window.says("Saved. It applies to everyone now.");
+  const required = { settings: [], first: true };
   assert.deepEqual((await base()).required[PLUGIN], required);
   assert.deepEqual((await base()).layer.plugins[PLUGIN].settings, { greeting: "Welcome" });
-  await window.says("Needs setup", "Still needs to fill in Display name and Work email.");
+  await window.says("Finished");
 
   at("use-off").choose();
   lost = true;
@@ -123,7 +115,7 @@ test("live changes by another owner show what is in force without losing the ope
     return publication.body.published.revision;
   }
 
-  await publishUse(ana, true, { settings: ["name"], first: true });
+  await publishUse(ana, false);
   const window = await openWindow(t, controller, ana);
   await window.go(`${ADDRESS}/people`);
   const events = await openEvents(controller, { origin: controller.origin });
@@ -133,19 +125,19 @@ test("live changes by another owner show what is in force without losing the ope
   assert.ok(await events.next(({ type, subscriptionId }) => type === "subscribed" && subscriptionId === "configuration"));
 
   const at = (id) => window.byId(id);
-  at("require-email").choose();
+  at("use-required").choose();
   for (const [enabled, shown] of [[true, "On by default."], [false, "Optional."]]) {
     const revision = await publishUse(dev, enabled);
     // The Controller page reloads configuration when its WebSocket announces a new team revision.
     assert.ok(await events.next(({ event }) => event?.topic === "configuration" && event.baseRevision === revision));
     await window.refresh();
     await window.says("Another owner saved first", `In force now. ${shown}`, "then save again.");
-    assert.ok(at("use-required").checked && at("require-email").checked && at("setup-first").checked);
+    assert.ok(at("use-required").checked);
     assert.equal((await latest()).required?.[PLUGIN], undefined);
   }
 
   at("save-people").press();
-  await window.says("see the setup now, or when they open T3 Code.");
-  assert.deepEqual((await latest()).required[PLUGIN], { settings: ["name", "email"], first: true });
+  await window.says("Saved. It applies to everyone now.");
+  assert.deepEqual((await latest()).required[PLUGIN], { settings: [], first: true });
   assert.doesNotMatch(window.text(), /Another owner saved first/u);
 });

@@ -240,7 +240,7 @@ test("the team settings that the new version does not accept are removed or corr
   await window.follow("Update ");
   await window.says("Your team settings", "2.0.0 does not accept some of them.");
   await window.says("You set it to “Ours” for everyone. In 2.0.0 it belongs to each person, so your value is removed.", "You keep people from changing it. In 2.0.0 it belongs to each person, so each can change it.");
-  await window.says("You set it to “page” for everyone, which 2.0.0 does not accept.", "The limits you set for it do not suit 2.0.0, so they are removed.", "You ask each person to fill it in. In 2.0.0 it is nothing that a person fills in, so nobody is asked for it any more.");
+  await window.says("You set it to “page” for everyone, which 2.0.0 does not accept.", "The limits you set for it do not suit 2.0.0, so they are removed.");
   await window.says("You set it to “links”, which 2.0.0 does not accept.", "You set it to “north”. 2.0.0 does not have it any more, so your value is removed.");
   assert.doesNotMatch(window.text(), /“abc”/u, "nobody has checked the pattern yet");
 
@@ -288,7 +288,7 @@ test("the team settings that the new version does not accept are removed or corr
   assert.deepEqual([now.layer.plugins, now.schemas, now.required, now.locked, now.owner], [
     { [PLUGIN]: { enabled: true, settings: { mode: "none", code: "12", flags: [true] } }, "example.other": { enabled: true } },
     { [PLUGIN]: { settings: {} } },
-    { [PLUGIN]: { settings: [], first: false } },
+    { [PLUGIN]: { settings: [], first: true } },
     { [PLUGIN]: ["mode"] },
     { [PLUGIN]: { project: 7 } },
   ]);
