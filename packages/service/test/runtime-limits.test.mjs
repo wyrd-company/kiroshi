@@ -1164,3 +1164,19 @@ test("round-1 regressions: coordinator timeout/revocation vs cancel, JS/Wasm hos
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("setup accepts a synchronous or asynchronous answer, treats an absent export as ready and bounds a stuck worker", async (t) => {
+  const dir = scratch();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const host = createWorkerHost({ role: "controller", storeDir: join(dir, "controller") });
+  await host.recover();
+  const check = (source, deadlineMs = 5000) => {
+    writeFileSync(join(dir, "setup.mjs"), `export function invoke() {} export function resume() {} ${source}`);
+    return host.checkSetup({ userId: "ana", pluginId: "example.test", module: "setup.mjs", packageDir: dir, input: { settings: { name: "Ana" }, owner: { team: "Red" } }, deadlineMs });
+  };
+  assert.equal(await check(""), true);
+  assert.equal(await check("export const checkSetup = ({ settings }) => settings.name === 'Ana'"), true);
+  assert.deepEqual(await check("export const checkSetup = async ({ owner }) => ({ name: owner.team })"), { name: "Red" });
+  assert.equal(await check("export function checkSetup() { throw Error('private') }"), undefined);
+  assert.equal(await check("export function checkSetup() { for (;;) {} }", 500), undefined);
+});

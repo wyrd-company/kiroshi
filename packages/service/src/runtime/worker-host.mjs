@@ -453,9 +453,10 @@ export function createWorkerHost({
           if (settled) throw new Error("settled");
           progress = "in_worker";
           const command =
-            mode === "validate"
+            mode !== "invoke"
               ? {
-                  type: "validate",
+                  type: mode,
+                  ...(mode === "setup" && { input }),
                   runtime,
                   modulePath,
                   maxMessageBytes: limits.maxMessageBytes,
@@ -511,6 +512,11 @@ export function createWorkerHost({
           }
 
           if (settled) return;
+
+          if (mode === "setup") {
+            settle({ answer: message?.type === "setup" ? message.answer : undefined });
+            return;
+          }
 
           if (mode === "validate") {
             if (message?.type === "validated") {
@@ -786,6 +792,28 @@ export function createWorkerHost({
       });
       if (raw.ok) return raw;
       return { ok: false, reason: raw.reason ?? raw.error?.code ?? "backend_failed", error: raw.error, durationMs: raw.durationMs };
+    },
+
+    /** Runs the optional setup export with no host operations. Only the answer crosses back. */
+    async checkSetup({ pluginId, userId, packageDir, module, input, deadlineMs, signal }) {
+      ensureRecovered();
+      const resolved = resolveContainedModulePath(packageDir, module);
+      if (!resolved.ok) return undefined;
+      const invocationId = `setup-${randomUUID()}`;
+      const result = await runDisposableWorker({
+        mode: "setup",
+        isCheck: true,
+        invocationId,
+        callId: invocationId,
+        userId,
+        pluginId,
+        runtime: "javascript",
+        modulePath: resolved.path,
+        input,
+        deadlineAt: resolveEffectiveDeadlineAt({ deadlineMs, limits }),
+        signal,
+      });
+      return result.answer;
     },
 
     /**

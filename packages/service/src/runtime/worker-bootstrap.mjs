@@ -139,6 +139,19 @@ async function main() {
   const maxModuleBytes = typeof command.maxModuleBytes === "number" ? command.maxModuleBytes : 16 * 1024 * 1024;
   maxFrameBytes = maxMessageBytes + CONTROL_OVERHEAD_BYTES;
 
+  if (command.type === "setup") {
+    try {
+      const loaded = await loadJsBackend(command.modulePath);
+      if (!loaded.ok) throw new Error();
+      const answer = Object.hasOwn(loaded.mod, "checkSetup") ? await loaded.mod.checkSetup(command.input) : true;
+      await finish({ type: "setup", answer });
+    } catch {
+      // Neither a plugin exception nor the proposed values belong in a diagnostic.
+      await finish({ type: "setup" });
+    }
+    return;
+  }
+
   if (command.type === "validate") {
     try {
       if (command.runtime === "javascript") {
