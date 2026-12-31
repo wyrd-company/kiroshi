@@ -175,10 +175,10 @@ function menuLabel(item: Entry) {
   );
 }
 
-function menuAction(item: MenuAction, index: number, close: () => void) {
+function menuAction(item: MenuAction, index: number, close: () => void, run: (item: MenuAction) => void) {
   const activate = () => {
     close();
-    void item.run();
+    run(item);
   };
   return item.checked === undefined
     ? <MenuItem key={index} onClick={activate}>{menuLabel(item)}</MenuItem>
@@ -191,13 +191,15 @@ function primaryControl(target: HTMLElement) {
   return target.querySelector<HTMLElement>(":scope[data-kiroshi-row] > button:first-child") ?? target;
 }
 
-export function MenuEntries({ items, close }: { items: readonly Entry[]; close: () => void }) {
+const runNow = (item: MenuAction) => { void item.run(); };
+
+export function MenuEntries({ items, close, run = runNow }: { items: readonly Entry[]; close: () => void; run?: (item: MenuAction) => void }) {
   return items.map((item, index) => item.items ? (
     <MenuSub key={index}>
       <MenuSubTrigger>{menuLabel(item)}</MenuSubTrigger>
-      <MenuSubPopup>{item.items.map((child, i) => menuAction(child, i, close))}</MenuSubPopup>
+      <MenuSubPopup>{item.items.map((child, i) => menuAction(child, i, close, run))}</MenuSubPopup>
     </MenuSub>
-  ) : menuAction(item, index, close));
+  ) : menuAction(item, index, close, run));
 }
 
 function anchorName(anchor: HTMLElement) {
@@ -269,10 +271,15 @@ export function useViewParts(links: WebLinks, point?: ViewPointId) {
       },
       menu(target, items) {
         const anchor = primaryControl(target);
+        // The menu closes and returns the focus before the action runs. An action can then open a form and
+        // put the cursor there, which the pressed entry would take back while the menu is open.
+        const run = (item: MenuAction) => {
+          setTimeout(() => { if (!signal.aborted) void item.run(); });
+        };
         return show(anchor, (close, onChange) => (
           <Menu open modal={false} onOpenChange={onChange}>
             <MenuPopup aria-label={anchorName(anchor)} anchor={anchor} align="start" finalFocus={() => anchor}>
-              <MenuEntries items={items} close={close} />
+              <MenuEntries items={items} close={close} run={run} />
             </MenuPopup>
           </Menu>
         ));

@@ -206,3 +206,39 @@ it("opens a link row and openLink through T3 Code itself, and shows its menu for
   await vi.waitFor(() => expect(opened).toEqual([address, address]));
   open.mockRestore();
 });
+
+it("leaves the focus where a menu's action put it, and gives it back to the anchor otherwise", async () => {
+  let edit!: () => void;
+  await using screen = await details(({ host, element }) => {
+    const parts = host.parts!;
+    const row = parts.row({ label: "Test report", menu: true, activate() {
+      parts.menu(row, [{ title: "Edit", run: () => edit() }, { title: "Copy", run() {} }]);
+    } });
+    element.append(row);
+  });
+  const anchor = screen.getByRole("button", { name: "Test report" });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 400));
+  for (const leave of ["{Escape}", "{ArrowDown}{ArrowDown}{Enter}"]) {
+    await userEvent.click(anchor);
+    await expect.element(page.getByRole("menuitem", { name: "Copy" })).toBeVisible();
+    await userEvent.keyboard(leave);
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await settled();
+    await expect.element(anchor).toHaveFocus();
+  }
+  // The action replaces the row, as an inline form does, or leaves it in place.
+  for (const replaces of [false, true]) {
+    const input = document.createElement("input");
+    input.ariaLabel = `Name ${replaces}`;
+    edit = () => {
+      const row = anchor.element();
+      if (replaces) row.replaceWith(input);
+      else row.after(input);
+      input.focus();
+    };
+    await userEvent.click(anchor);
+    await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+    await settled();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(`Name ${replaces}`);
+  }
+});
