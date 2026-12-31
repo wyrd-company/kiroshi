@@ -3,9 +3,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { startAgent } from "../src/agent/runtime.mjs";
 import { checkTranscript } from "@wyrd-company/kiroshi-service-contract";
-import { add, PLUGIN, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
-import { applyOwnerChange, waitFor } from "./support/policy-helpers.mjs";
+import { add, OPERATION, PLUGIN, SERVERS, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
+import { applyOwnerChange, enrollAndApproveAgent, waitFor } from "./support/policy-helpers.mjs";
 
 async function command(t, { command, args }, threadId) {
   const proc = spawn(command, args, { env: { T3CODE_THREAD_ID: threadId }, stdio: ["pipe", "pipe", "inherit"] });
@@ -38,7 +39,7 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   });
   const controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
-  const { agent } = await here.agent(controller, owner, "a");
+  const { agent, config, agentId } = await here.agent(controller, owner, "a");
   const offer = async (version, name) => stage(controller, owner, {
     kind: "local",
     directory: writePlugin(here.scratch, version, {
@@ -93,4 +94,53 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   assert.equal((await session.call("links_save", { url: "stale" })).isError, true);
   const { frames } = agent.transcripts().at(-1);
   assert.deepEqual(checkTranscript(frames, { controllerVersions: ["1.6"], complete: true }), []);
+
+  assert.equal((await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: "everywhere" })).status, 200);
+  await waitFor(() => entry, { label: "entry restored" });
+  const installed = entry;
+  await here.stop(agent);
+  assert.equal(entry, installed, "the entry survives a normal shutdown");
+  const offline = await session.call("links_save", { url: "offline" });
+  assert.equal(offline.isError, true);
+  const restarted = await startAgent(config, { connector: here.servers.connector });
+  here.running.add(restarted);
+  await waitFor(async () => (await session.list())[0]?.name === "links_save", { label: "command reconnect", timeoutMs: 15_000 });
+  const saved = await session.call("links_save", { url: "again" });
+  assert.equal(JSON.parse(saved.content[0].text).saved.revision, 2, "the offline call was not replayed");
+  assert.equal((await applyOwnerChange(controller, owner, { kind: "agent.revoke", agentId })).status, 200);
+  await waitFor(() => entry === null, { label: "revocation removes the command" });
+});
+
+test("a network-only Agent keeps its pairing and plugin across an upgrade and reports the missing local session", async (t) => {
+  const here = await world(t);
+  const { connector } = here.servers;
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent, config } = await enrollAndApproveAgent({
+    scratch: here.scratch, controller, ownerSession: owner, serverUrl: SERVERS.a, connector,
+    agentRuntimeOptions: { protocolVersion: "1.5" },
+  });
+  here.running.add(agent);
+  const paired = await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } });
+  assert.equal(paired.status, 201, JSON.stringify(paired.body));
+  const plugin = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
+  assert.equal((await add(controller, owner, requestFor(plugin, "add-links"))).status, 201);
+  const invoke = (callId) => controller.v1("calls", { method: "POST", session: owner, body: {
+    callId, operation: OPERATION, target: { kind: "server", environmentId: "env-a" }, input: {},
+  } });
+  const record = async () => (await controller.v1("agents", { session: owner })).body.agents[0];
+  await waitFor(async () => (await record()).acknowledged?.active.length);
+  assert.equal((await invoke("before")).status, 200);
+  await here.stop(agent);
+
+  connector.localSession = async () => { throw new Error("No access to the T3 Code data directory"); };
+  const upgraded = await startAgent(config, { connector, heartbeatMs: 500, recordTranscripts: true });
+  here.running.add(upgraded);
+  await waitFor(async () => {
+    const current = await record();
+    return current.ready && current.ownSession === false;
+  }, { label: "confirmed through the existing pairing" });
+  assert.equal((await invoke("after")).status, 200);
+  assert.equal((await controller.v1("agents", { session: owner, headers: { "Kiroshi-Api-Version": "1.5" } })).body.agents[0].ownSession, undefined);
+  assert.equal(upgraded.status().heldPairings.length, 1);
 });

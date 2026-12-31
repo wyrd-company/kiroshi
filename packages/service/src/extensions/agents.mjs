@@ -211,7 +211,7 @@ export function createAgents({
     };
   };
 
-  const toAgentRecord = (agent) => {
+  const toAgentRecord = (agent, reportSession = false) => {
     const model = toAgentModel(agent);
     const reason = agentReadiness(model);
     return {
@@ -223,6 +223,7 @@ export function createAgents({
       tags: [...(agent.tags ?? [])],
       ...(agent.runtime ? { runtime: agent.runtime } : {}),
       connected: model.connected,
+      ...(reportSession && model.connected && typeof getRuntime(agent.agentId).ownSession === "boolean" && { ownSession: getRuntime(agent.agentId).ownSession }),
       ready: reason === undefined,
       ...(reason !== undefined ? { reason } : {}),
       ...(agent.acknowledged ? { acknowledged: { revision: agent.acknowledged.revision, active: [...agent.acknowledged.active] } } : {}),
@@ -524,6 +525,7 @@ export function createAgents({
       const rt = getRuntime(agent.agentId);
       const wasConfirmed = rt.serverState === "confirmed";
       rt.serverState = observation.state;
+      rt.ownSession = observation.ownSession;
       if (observation.state === "changed" && observation.environmentId) {
         rt.observedServer = {
           environmentId: observation.environmentId,
@@ -936,6 +938,9 @@ export function createAgents({
             answer({ error: { code: "invalid_input", reason: "target_conflict", message: "The thread belongs to another server." } });
             return;
           }
+          if (!getRuntime(agent.agentId).ownSession) {
+            return answer({ error: { code: "unavailable", reason: "server_unconfirmed", target, message: "The Agent needs its own T3 Code session." } });
+          }
           const ready = connectionFor({ ...target, agentId: agent.agentId }, plugin);
           if (ready.error) return answer({ error: ready.error });
           if (ready.conn !== conn) return;
@@ -1299,7 +1304,7 @@ export function createAgents({
     },
 
     /** Contract `GET /v1/agents`: all Agents for an owner, paired Agents for other users. */
-    listForUser(user, callerKind = "user") {
+    listForUser(user, callerKind = "user", reportSession = true) {
       const owners = user.owner ? [user.userId] : [];
       const model = controllerModel(owners);
       const callerPairings = pairingsBridge ? pairingsBridge.contractPairingsForUser(user.userId) : [];
@@ -1313,7 +1318,7 @@ export function createAgents({
       const visibleIds = new Set(visible.map((agent) => agent.agentId));
       return {
         revision: stored.revision,
-        agents: stored.agents.filter((agent) => visibleIds.has(agent.agentId)).map(toAgentRecord),
+        agents: stored.agents.filter((agent) => visibleIds.has(agent.agentId)).map((agent) => toAgentRecord(agent, reportSession)),
       };
     },
 

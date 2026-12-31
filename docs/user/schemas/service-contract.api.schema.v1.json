@@ -733,6 +733,7 @@
         "connected": { "type": "boolean" },
         "ready": { "type": "boolean" },
         "reason": { "$ref": "#/$defs/ReadinessReason", "description": "Present exactly when `ready` is false." },
+        "ownSession": { "type": "boolean", "description": "Since 1.6, whether the connected Agent has its own authenticated session on the approved server." },
         "acknowledged": {
           "type": "object",
           "description": "The revision the Agent last acknowledged and the plugins it last reported active, which lag the current assignment while it is disconnected.",

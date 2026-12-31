@@ -77,7 +77,7 @@ export function descriptorToServerIdentity(descriptor) {
   };
 }
 
-const sameObservation = (a, b) => a?.state === b?.state && a?.environmentId === b?.environmentId;
+const sameObservation = (a, b) => a?.state === b?.state && a?.environmentId === b?.environmentId && a?.ownSession === b?.ownSession;
 
 /**
  * Manages the Agent's pairings and authenticated server connections for one T3 Code server.
@@ -114,12 +114,12 @@ export function createAgentServerSessions({
   let own = null;
   let monitor = null;
   let stopMonitor = null;
+  let attempted = false;
+  let supportsOwnSession = false;
   const computeObservation = () => {
-    if (localSession) {
-      if (!approved || !own) return { state: "unconfirmed" };
-      if (!own.open) return { state: "unavailable" };
+    if (approved && own?.open) {
       const environmentId = own.reportedEnvironmentId;
-      return { state: environmentId === approved ? "confirmed" : "changed", environmentId };
+      return { state: environmentId === approved ? "confirmed" : "changed", environmentId, ownSession: environmentId === approved };
     }
     const held = Object.values(records).map((record) => {
       const entry = live.get(record.pairingId);
@@ -129,7 +129,8 @@ export function createAgentServerSessions({
       return { sessionId: record.sessionId, connection: { open: false } };
     });
     if (!approved) return held.length === 0 ? { state: "unconfirmed" } : { state: "unavailable" };
-    return observeServer(approved, held);
+    const observation = held.length === 0 && own ? { state: "unavailable" } : observeServer(approved, held);
+    return supportsOwnSession && attempted ? { ...observation, ownSession: false } : observation;
   };
 
   const emitObservation = (force = false) => {
@@ -160,6 +161,7 @@ export function createAgentServerSessions({
       } catch {
         if (!signal.aborted) log("agent-server-session-unavailable", { serverUrl: normalizedServerUrl, retryInMs: retry });
       } finally {
+        attempted = true;
         if (own) own.open = false;
         if (!signal.aborted) emitObservation();
         await connection?.close().catch(() => {});
@@ -266,7 +268,7 @@ export function createAgentServerSessions({
             signalReady();
             continue;
           }
-          if (!localSession && approved && entry.reportedEnvironmentId === approved) {
+          if (!own?.open && approved && entry.reportedEnvironmentId === approved) {
             onThreadEvent(record.pairingId, {
               topic: "thread",
               environmentId: approved,
@@ -367,9 +369,10 @@ export function createAgentServerSessions({
     },
 
     /** Starts authenticated monitoring connections for every persisted pairing and waits briefly for initial confirmation. */
-    async startAll({ settleMs = 1_500 } = {}) {
+    async startAll({ settleMs = 1_500, ownSession = true } = {}) {
       closed = false;
-      if (localSession && approved && !monitor) {
+      supportsOwnSession = ownSession;
+      if (ownSession && localSession && approved && !monitor) {
         stopMonitor = new AbortController();
         monitor = monitorServer(stopMonitor.signal);
       }
@@ -703,6 +706,7 @@ export function createAgentServerSessions({
       await monitor;
       monitor = null;
       own = null;
+      attempted = false;
       for (const entry of live.values()) {
         stopLoop(entry);
         await entry.connection.close().catch(() => {});

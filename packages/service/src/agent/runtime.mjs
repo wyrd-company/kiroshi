@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesEnrollmentRequest, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesOwnSession, protocolDefinesEnrollmentRequest, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
@@ -116,6 +116,7 @@ export async function startAgent(
   const sendObservationHeartbeat = (observation) => {
     const wasConfirmed = lastServerState === "confirmed";
     lastServerState = observation.state;
+    tools.setAvailable(observation.ownSession === true);
     if (suppressObservationSend) return;
     if (!activeConn || activeConn.phase !== "reconciled") return;
     activeConn.sendHeartbeat(observation);
@@ -163,7 +164,7 @@ export async function startAgent(
         return { error: { code: "unavailable", reason: "server_unavailable", target, message: "The Kiroshi Controller is offline." } };
       }
       const server = serverSessions.observation();
-      if (server.state !== "confirmed") {
+      if (server.state !== "confirmed" || !server.ownSession) {
         return { error: { code: "unavailable", reason: "server_unconfirmed", target: { kind: "server", environmentId: enrollment.approvedEnvironmentId }, message: "The Agent cannot confirm this server." } };
       }
       const requestId = randomUUID();
@@ -712,7 +713,8 @@ export async function startAgent(
       if (message.agentId !== enrollment.agentId) return "wrong_agent";
       if (message.environmentId !== enrollment.approvedEnvironmentId) return "wrong_server";
       if (!conn.activePlugins.has(pluginVersionKey(message.plugin))) return "not_assigned";
-      const { state, environmentId } = serverSessions.observation();
+      const { state, environmentId, ownSession } = serverSessions.observation();
+      if (message.tool && !ownSession) return "server_not_confirmed";
       return state !== "confirmed" || environmentId !== enrollment.approvedEnvironmentId ? "server_not_confirmed" : null;
     };
 
@@ -822,7 +824,7 @@ export async function startAgent(
           log("agent-auth-failed", { agentId: enrollment.agentId, reason: message.reason });
           if (message.reason === "revoked" || message.reason === "rejected") {
             revoked = true;
-            await tools.publish(new Map());
+            await tools.remove();
             await serverSessions.close();
           }
           conn.phase = "closed";
@@ -841,7 +843,7 @@ export async function startAgent(
         lastAuthReason = null;
         conn.phase = "authenticated";
         serverSessions.setApprovedEnvironmentId(enrollment.approvedEnvironmentId);
-        const serverObs = await serverSessions.startAll({ settleMs: 1_000 });
+        const serverObs = await serverSessions.startAll({ settleMs: 1_000, ownSession: protocolDefinesOwnSession(conn.protocol) });
         lastServerState = serverObs.state;
         if (conn.phase !== "authenticated" || ws.readyState !== WebSocket.OPEN) return;
         conn.phase = "reconciling";
@@ -1070,7 +1072,7 @@ export async function startAgent(
           } finally {
             suppressObservationSend = false;
           }
-          await tools.publish(new Map());
+          await tools.remove();
           await serverSessions.close();
           log("agent-revoked", { agentId: enrollment.agentId });
           conn.phase = "closed";

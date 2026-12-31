@@ -1,8 +1,8 @@
 // The command started by T3 Code knows its thread. Only the Agent knows which exports are active,
 // on which server, at which pin. Keep one connection per command so it sees list changes too.
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
-import { unlinkSync } from "node:fs";
+import { lstatSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
@@ -41,6 +41,8 @@ export function createToolServer({ state, serverSessions, call, log }) {
   const transport = { type: "stdio", command: process.execPath, args: [fileURLToPath(new URL("./tool-command.mjs", import.meta.url)), path] };
   const clients = new Set();
   let entries = new Map();
+  let available = false;
+  let published = new Map();
   let queue = Promise.resolve();
   let retry;
   let stopped = false;
@@ -88,10 +90,21 @@ export function createToolServer({ state, serverSessions, call, log }) {
   }
 
   async function reconcile() {
-    if (stopped) return;
+    if (stopped || !available) return;
     if (entries.size && !server) {
       // The private Agent directory survives a crash, including a socket with no listener.
-      try { unlinkSync(path); } catch (error) { if (error.code !== "ENOENT") throw error; }
+      if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) {
+        const probe = createConnection(path);
+        try {
+          await once(probe, "connect");
+          throw new Error("The Agent socket is already in use.");
+        } catch (error) {
+          if (error.code !== "ECONNREFUSED") throw error;
+          unlinkSync(path);
+        } finally {
+          probe.destroy();
+        }
+      }
       const listener = createServer(accept).listen(path);
       await once(listener, "listening");
       server = listener;
@@ -110,8 +123,18 @@ export function createToolServer({ state, serverSessions, call, log }) {
     find({ plugin, tool }) {
       return [...entries.values()].find((entry) => entry.tool === tool && entry.plugin.pluginId === plugin.pluginId && entry.plugin.version === plugin.version);
     },
+    setAvailable(next) {
+      if (next === available) return;
+      available = next;
+      if (published) return this.publish(published);
+    },
+    async remove() {
+      await this.publish(new Map());
+      if (!available) await serverSessions.reconcileToolEntry(transport, false).catch(() => log("agent-tool-removal-failed", {}));
+    },
     publish(next) {
-      entries = next;
+      published = next;
+      entries = available ? next : new Map();
       for (const client of clients) send(client, { changed: true });
       return schedule();
     },

@@ -527,6 +527,8 @@ export interface AgentRecord {
   readonly ready: boolean;
   /** Present exactly when `ready` is false. */
   readonly reason?: ReadinessReason;
+  /** Since 1.6, whether the connected Agent has its own authenticated session on the approved server. */
+  readonly ownSession?: boolean;
   /** The revision the Agent last acknowledged and the plugins it last reported active, which lag the current assignment while it is disconnected. */
   readonly acknowledged?: {
     readonly revision: Revision;
@@ -1561,6 +1563,8 @@ export type ServerState = (typeof SERVER_STATES)[number];
 
 export interface ServerObservation {
   readonly state: ServerState;
+  /** Since 1.6, whether the connected Agent has its own authenticated session on the approved server. */
+  readonly ownSession?: boolean;
   /** The identity the authenticated connection reported, with `confirmed` and `changed`. */
   readonly environmentId?: EnvironmentId;
 }

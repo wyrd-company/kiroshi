@@ -169,6 +169,7 @@
       "type": "object",
       "properties": {
         "state": { "$ref": "#/$defs/ServerState" },
+        "ownSession": { "type": "boolean", "description": "Since 1.6, whether the connected Agent has its own authenticated session on the approved server." },
         "environmentId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId", "description": "The identity the authenticated connection reported, with `confirmed` and `changed`." }
       },
       "required": ["state"],

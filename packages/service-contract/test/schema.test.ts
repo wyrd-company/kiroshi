@@ -233,6 +233,8 @@ describe("the schemas", () => {
       ["ControllerMessage", { type: "tool_result", requestId: "r", outcome: { result: "ok" } }],
       ["ControllerMessage", { type: "dispatch", invocationId: "i", agentId: "agent", environmentId: "dev", revision: 1, caller: { owner: "thread", origin: "agent" }, deadlineAt: "2026-12-16T12:00:00Z", ...call }],
       ["AssignedPlugin", { ...earlier, toolSettings: {} }],
+      ["ServerObservation", { state: "confirmed", environmentId: "dev", ownSession: false }],
+      ["AgentMessage", { type: "tool_cancel", requestId: "r" }],
     ] as const) {
       assert.equal(isAgentValue(definition, message, "1.6"), true, definition);
       assert.equal(isAgentValue(definition, message, "1.5"), false, definition);

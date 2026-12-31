@@ -1824,6 +1824,10 @@ export const API_SCHEMA: unknown = {
           "$ref": "#/$defs/ReadinessReason",
           "description": "Present exactly when `ready` is false."
         },
+        "ownSession": {
+          "type": "boolean",
+          "description": "Since 1.6, whether the connected Agent has its own authenticated session on the approved server."
+        },
         "acknowledged": {
           "type": "object",
           "description": "The revision the Agent last acknowledged and the plugins it last reported active, which lag the current assignment while it is disconnected.",
@@ -5496,6 +5500,10 @@ export const AGENT_SCHEMA: unknown = {
       "properties": {
         "state": {
           "$ref": "#/$defs/ServerState"
+        },
+        "ownSession": {
+          "type": "boolean",
+          "description": "Since 1.6, whether the connected Agent has its own authenticated session on the approved server."
         },
         "environmentId": {
           "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/EnvironmentId",

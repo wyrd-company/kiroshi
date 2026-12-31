@@ -18,17 +18,23 @@ const unavailable = (id, method, interrupted = false) => answer(method === "tool
 });
 
 let socket;
+let connecting;
+const initial = Promise.withResolvers();
 let initialized = false;
 let closed = false;
 let retry;
 function connect() {
   const client = createConnection(process.argv[2]);
+  connecting = client;
   client.on("connect", () => {
+    if (closed) return client.destroy();
+    initial.resolve();
     socket = client;
     if (initialized) changed();
   });
   client.on("error", () => client.destroy());
   client.on("close", () => {
+    initial.resolve();
     socket = undefined;
     for (const [id, method] of pending) unavailable(id, method, true);
     pending.clear();
@@ -46,9 +52,9 @@ const input = createInterface({ input: process.stdin });
 input.on("close", () => {
   closed = true;
   clearTimeout(retry);
-  socket?.destroy();
+  connecting?.destroy();
 });
-input.on("line", (line) => {
+input.on("line", async (line) => {
   let rpc;
   try { rpc = JSON.parse(line); } catch { return write({ id: null, error: { code: -32700, message: "Parse error" } }); }
   const { id, method, params } = rpc ?? {};
@@ -65,6 +71,7 @@ input.on("line", (line) => {
   } });
   if (method === "ping") return write({ id, result: {} });
   if (method !== "tools/list" && method !== "tools/call") return write({ id, error: { code: -32601, message: "Method not found" } });
+  await initial.promise;
   if (!socket) return unavailable(id, method);
   pending.set(id, method);
   socket.write(JSON.stringify({ id, method, threadId, params }) + "\n");

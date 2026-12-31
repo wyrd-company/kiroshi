@@ -78,7 +78,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
 
   async function readAgents() {
     const read = ++agentsRead;
-    const answer = await request("v1/agents");
+    const answer = await request("v1/agents", { headers: { "Kiroshi-Api-Version": "1.6" } });
     if (read === agentsRead) showWaiting(answer.ok && isOwner() ? answer.body.agents.filter(({ state }) => state === "pending").length : 0);
     return answer;
   }
@@ -172,7 +172,8 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       const state = agent.ready ? { tone: "success", label: "Connected" } : placeState({ reason: agent.reason });
       const description = assigned.length ? listed(assigned.map(nameOf).sort((a, b) => a.localeCompare(b))) : "No plugins run here";
       const detail = agent.reason === "server_unconfirmed" ? "It connects by itself when somebody who uses a plugin here opens T3 Code with this server." : state.detail;
-      return h("li", { class: "item" }, mark("server"), h("div", {}, h("h2", {}, agent.name), h("p", {}, description), detail && muted(detail)),
+      return h("li", { class: "item" }, mark("server"), h("div", {}, h("h2", {}, agent.name), h("p", {}, description), detail && muted(detail),
+        agent.ownSession === false && muted("Share this T3 Code server’s data directory with its Kiroshi Agent to enable agent tools and thread calls without a person.")),
         h("div", { class: "item-end" }, tone(state.tone, state.label)));
     };
     const firstServer = approved.length === 0 && pending.length === 0;
