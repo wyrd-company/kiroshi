@@ -1,0 +1,30 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Let the container operator choose when to update an Agent
+relationships:
+  related-to:
+    - devcontainer-feature-under-s6
+    - service-distribution
+description: >-
+  A fix can require a new Agent in several long-lived Dev Containers. Restarting the Agent interrupts its connection to the Controller. Rebuilding the container also stops T3 Code and its threads. A person who builds the image can pin a release, and the person operating a running container can need a different one before the next build.
+considered-options:
+  "1": >-
+    The service user changes one running installation with the Feature command. A replacement container starts the release its image supplies and reports any difference from the last successful selection.
+  "2": >-
+    The Controller orders updates across its Agents. Each host needs a policy for who can authorize installing code there, a way to report progress across disconnects and local recovery when an Agent cannot reconnect.
+  "3": >-
+    Each Agent follows a release channel on its own schedule. Each container needs rules for busy periods, pinned releases and repeated failures.
+  "4": >-
+    Preserve the local selection across rebuilds. Each installation needs to reconcile the saved selection and runtime with changes to the base image, package digest and version in the container definition.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    The service user already has the authority to install a release and restart Kiroshi. The operator can update one Agent, check a plugin call and continue even when another Agent is offline. The image remains sufficient to start the service without a registry. Keeping the local selection for the lifetime of that container gives rebuilds one source of truth, including when a home directory is mounted. The [distribution design](../technical-designs/service-distribution.yml) defines how the operator sees and keeps a desired release.
+expected-outcomes:
+  positive:
+    - >-
+        T3 Code keeps running during an update. Recovery works locally even if the new Agent never connects.
+    - >-
+        A newly built image can advance a floating release or restore an exact pin. A persistent home cannot override either choice.
+  negative:
+    - >-
+        Updating a fleet takes a command in each container. A local fix survives restarts but can disappear on replacement. Keeping it requires updating the definition or rebuilding with a fresh resolution of the floating version.

@@ -25,6 +25,8 @@ decision-outcome:
 
     - **Tests:** They run from `scripts/packaging` against the unreleased package, not in the devcontainers test layout. The sudo check is copied from there and runs on every image these tests build. Host names end in `.lan`, not `example.test`, because Kiroshi refuses to serve a public name.
 
+    - **Agent installation directory:** The [Agent update decision](agent-update-authority.yml) supersedes the choice of the home directory for Agent images so a mount cannot hide the image release. The service user still owns the installation.
+
     - **Command location:** `/usr/local/bin/kiroshi` is a wrapper, not a link into `~/.local/bin`, because it must pick the Node.js of the selected version.
 
     - **Option validation:** The installer refuses malformed values before it changes the image. The installed Kiroshi release then validates the configuration that the options produce, so a value it refuses, such as a public host name, fails the build after packages are installed. A setting that is only missing passes, because the user's own configuration can supply it.
