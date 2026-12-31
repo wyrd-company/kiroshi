@@ -910,6 +910,13 @@ async function places(world, ana) {
   await press("button", "Save", "Saved where it runs");
   await go("/servers", "Offline");
   await click("#more-agent-2");
+  record("Remove on the first server is above the next server’s menu", await evaluate(`(() => {
+    const rows = document.querySelectorAll(".item-server");
+    const remove = rows[0].querySelector(".more[open] .options button:last-child");
+    const { left, right, top, bottom } = remove.getBoundingClientRect();
+    return rows.length > 1 && [left + 5, (left + right) / 2, right - 5].every(x =>
+      document.elementFromPoint(x, (top + bottom) / 2) === remove);
+  })()`));
   await press("button", "Remove", "Remove build box?");
   record("the removal names the affected plugin and the need for a new identity", await evaluate('["Issue Links", "new Kiroshi Agent identity"].every(text => document.querySelector("dialog").innerText.includes(text))'));
   await dialog("remove-offline");

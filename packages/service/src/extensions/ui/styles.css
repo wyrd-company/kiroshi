@@ -1791,6 +1791,11 @@ legend {
   position: relative;
 }
 
+/* The menu can overlap a later row's independent actions. */
+.more[open] {
+  z-index: 3;
+}
+
 .more summary, .info-button {
   display: inline-grid;
   place-items: center;
@@ -1823,7 +1828,6 @@ legend {
 
 .options {
   position: absolute;
-  z-index: 2;
   inset-inline-end: 0;
   min-width: max-content;
   padding: 4px;
