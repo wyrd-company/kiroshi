@@ -352,12 +352,19 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     const read = ++refreshNumber;
     const results = await current.read();
     if (shown !== current || read !== refreshNumber) return;
-    draw(current, results.every(({ ok }) => ok) ? results.map(({ body }) => body) : null);
+    const data = results.every(({ ok }) => ok) ? results.map(({ body }) => body) : null;
+    // The initial subscriptions repeat the Servers read. Leave a menu or details open when nothing changed.
+    if (current.path === "/controller/servers") {
+      const snapshot = JSON.stringify([isOwner(), data]);
+      if (current.snapshot === snapshot) return;
+      current.snapshot = snapshot;
+    }
+    draw(current, data);
   }
 
   return {
     open(path) {
-      shown = { ...pages[path] };
+      shown = { path, ...pages[path] };
       pendingReview = null;
       draw(shown);
       return refresh();

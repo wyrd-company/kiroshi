@@ -1000,6 +1000,9 @@ test("Servers distinguishes disconnected reports and only an owner can confirm a
     const row = () => [...page.all()].find((item) => item.tagName === "li" && item.textContent.includes(agentBId));
     await ui.open("/controller/servers");
     assert.match(row().textContent, /Last confirmed/u);
+    const connected = row();
+    await ui.refresh();
+    assert.equal(row(), connected, "a repeated read leaves the open server controls in place");
     await agentB.stop();
     await waitFor(async () => !(await controller.v1("agents", { session: ownerSession })).body.agents.find((x) => x.agentId === agentBId).connected);
     await ui.refresh();
