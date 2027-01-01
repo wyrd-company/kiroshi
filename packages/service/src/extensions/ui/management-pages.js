@@ -292,10 +292,12 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         change?.agentId ? (agents.get(change.agentId) ?? change.agentId) : target ? targetName(target) : "";
       const label = kind === "person.sign-out" ? `Signed ${subject} out everywhere` :
         kind === "plugin.place" ? `Changed where ${subject} runs` : [actionLabels[kind] ?? "Made a change", subject].filter(Boolean).join(" ");
-      const body = exposure?.length > 0 && h("ul", { class: "plain exposure-list" }, exposure.map((item) => {
-        const plugin = plugins.get(item.pluginId);
-        return h("li", {}, h("strong", {}, plugin ? nameOf(plugin) : item.pluginId, " ", item.version), h("p", {}, targetName(item.target)));
-      }));
+      const byVersion = Map.groupBy(exposure ?? [], ({ pluginId, version }) => `${pluginId}@${version}`);
+      const body = byVersion.size > 0 && Array.from(byVersion.values(), (places) => {
+        const { pluginId, version } = places[0];
+        const plugin = plugins.get(pluginId);
+        return h("p", {}, h("strong", {}, plugin ? nameOf(plugin) : pluginId, " ", version), " on ", listed(places.map(({ target }) => targetName(target))));
+      });
       const stores = kind === "reach.confirm" && change.stores.map((store) => store === "agent" ? "T3 Code sign-ins kept on the server" : "Sign-ins, settings and plugin data kept by the Controller");
       const line = h("span", { class: "activity-line" },
         h("span", {}, h("strong", {}, label), owner && h("span", { class: "activity-owner" }, personName(owner))),
@@ -305,7 +307,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       return h("li", { class: "item activity-row" }, body || stores || summary || earlier
         ? h("details", { class: "expands", "data-entry": entryKey, open: openRows.has(entryKey), ontoggle: ({ currentTarget }) => { if (earlier && currentTarget.open) void earlier.load(); } },
           h("summary", { id: `activity-${encodeURIComponent(entryKey)}` }, line, icon("next")),
-          h("div", { class: "activity-details" }, summary && muted(named(summary)), earlier && earlier.content, stores && muted(listed(stores)), body))
+          h("div", { class: "activity-details" }, summary && muted(named(summary)), body, earlier && earlier.content, stores && muted(listed(stores))))
         : h("div", { class: "activity-static" }, line));
     };
     const entries = [...events, ...team.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

@@ -108,6 +108,10 @@ test("Activity says plugins and choices in words", async (t) => {
   assert.match(page.text(), /Link Titles, Required/u);
   assert.doesNotMatch(page.text(), /Same for everyone/u);
   assert.doesNotMatch(page.text(), /can read everything/u);
+  const addition = page.all().find(({ tagName, textContent }) => tagName === "details" && textContent.startsWith("Added Link Titles"));
+  await waitFor(() => addition.textContent.includes("Go back to before this change"), { label: "the addition details" });
+  assert.equal(count(addition.textContent, "Link Titles 1.0.0"), 1);
+  assert.match(addition.textContent, /Link Titles 1\.0\.0 on Kiroshi Controller and server-a.*Go back to before this change/u);
   assert.doesNotMatch(page.text(), /example\.links|on-thread-open/u);
 });
 
