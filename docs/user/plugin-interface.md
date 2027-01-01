@@ -45,7 +45,7 @@ Pick the place where a person is when they need the thing, and as few places as 
 | | Before a message is sent | `message-check` | A reason to hold this message, as [Check a message before it is sent](check-messages.md) describes |
 | | Settings | `settings-section` | What a person sets once, when [declared settings](plugin-settings.md) are not enough |
 
-Every contribution has a `point`, an `id` and a `title`. People turn places on and off by the `title`, under **Where it shows** on your plugin's page in Settings, so name the place or what it shows. A `composer-button` and a `cite-button` say **Message box** and **Cite window** there by themselves. Keep the `id`, so that their choice survives an update. Two more members are optional: `order`, from -1000 to 1000, decides who comes first, and `startsHidden: true` keeps a place off until a person switches it on.
+Every contribution has a `point`, an `id` and a `title`. People turn places on and off by the `title`, under **Where it shows** on your plugin's page in Settings, so name the place or what it shows. A `composer-button` and a `cite-button` say **Message box** and **Cite window** there by themselves. When two other places have the same title, the switch says the place first, such as **Thread details: Budget**. Keep the `id`, so that their choice survives an update. Two more members are optional: `order`, from -1000 to 1000, decides who comes first, and `startsHidden: true` keeps a place off until a person switches it on.
 
 ## Draw in a place
 

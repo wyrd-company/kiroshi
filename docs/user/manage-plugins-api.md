@@ -51,7 +51,7 @@ To install a newer version of a plugin, [update it](#update-a-plugin), which lea
 
 To change where a plugin runs, send `{"change":{"kind":"plugin.place","pluginId":"<plugin-id>","places":"everywhere"}}` to `POST /api/v1/changes`. When the answer is `confirmation_required`, send its `exposure` back as `confirm`. `GET /api/plugins` lists the places of each installed plugin.
 
-A plugin that begins to fit an Agent later waits there as `exposure_unconfirmed` until you confirm it with a `placement.confirm` change.
+A plugin that runs everywhere starts by itself on an Agent that it begins to fit later. Where you named the Agent or one of its tags before the plugin fitted there, it waits as `exposure_unconfirmed` until you confirm it with a `placement.confirm` change.
 
 ## Update a plugin
 

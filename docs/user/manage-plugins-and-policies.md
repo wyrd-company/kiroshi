@@ -79,7 +79,7 @@ When a shared rule from an earlier version runs the plugin, it stands below. A c
 
 ### See who has finished the setup
 
-A required plugin can need something from each person. They [enter it](use-plugins.md#set-up-a-plugin-that-your-team-requires) before they see T3 Code. **People** on the plugin's page shows who has **Finished** and who **Needs setup**. What they enter stays theirs.
+A required plugin can need something from each person. They [enter it](use-plugins.md#set-up-a-plugin-that-your-team-requires) before they see T3 Code. **People** on the plugin's page shows who has **Finished** and who **Needs setup**. What they enter stays theirs. A plugin made for Kiroshi 0.6 cannot tell, so there you only see who is **Using it**.
 
 ![The People tab shows the saved choice and each person's setup status](assets/controller-plugin-people.png)
 

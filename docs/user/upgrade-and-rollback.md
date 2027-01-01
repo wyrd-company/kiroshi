@@ -21,7 +21,7 @@ The steps are the same from 0.6.0. Read what changes, then follow [what each per
 
 ### What owners notice
 
-- **Adding or updating a plugin accepts what it uses for everyone.** Your choices of who uses it, your team's settings and what is locked stay. Which settings you required no longer counts, because each plugin now says when a person is ready. A plugin made for 0.6 cannot say so, and **People** shows everyone as ready.
+- **Adding or updating a plugin accepts what it uses for everyone.** Your choices of who uses it, your team's settings and what is locked stay. Which settings you required no longer counts, because each plugin now says when a person is ready. A plugin made for 0.6 cannot say so. It asks nobody, and **People** shows only who uses it.
 - **Servers keep working while you update them one by one.** On a server that still has an Agent of 0.6, people can use every plugin that runs there. What plugins do there without a person does not run until the Agent is updated: what they start for a new thread, and shared jobs on that server. Kiroshi does not make up the runs it missed.
 - **Servers that wait for approval still wait, and rejected ones stay out** until you [let them ask again](manage-agents.md#let-a-rejected-server-ask-again).
 - **Tools of 0.6 plugins are gone for coding agents.** Agents get tools again from a plugin version that [exports them](agent-tools.md). The rest of such a plugin works as before.
@@ -45,7 +45,7 @@ The steps are the same from 0.6.0. Read what changes, then follow [what each per
    | In a container for a team, over HTTPS | [Update a shared container](update-shared-container.md) |
    | In a Dev Container | [Update a Controller in a Dev Container](update-devcontainer.md) |
 
-3. **[Update the Agent on every server](manage-agents.md#update-an-agent)** soon after, one by one. For coding agents to get plugin tools, and for plugins to read or change a thread without a person, an Agent also needs [access to the local T3 Code](manage-agents.md#let-plugins-work-without-a-person).
+3. **[Update the Agent on every server](manage-agents.md#update-an-agent)** soon after, one by one. **Servers** says which ones are still on 0.6.1. For coding agents to get plugin tools, and for plugins to read or change a thread without a person, an Agent also needs [access to the local T3 Code](manage-agents.md#let-plugins-work-without-a-person).
 4. **Update the plugins last, and Git Identity on the same day.** With Git Identity 0.3.0, Kiroshi 0.7.0 asks a new person for nothing, and their first commit is refused. A version made for 0.7.0 cannot run on an Agent of 0.6. [The page of the update](manage-plugins-and-policies.md#update-a-plugin) names each server that has to follow first, and the installed version keeps running until then.
 5. **Tidy up the 0.6 Codex adapter** if you used it: [remove what is left of it](#remove-the-06-codex-adapter). Kiroshi 0.7.0 starts with its settings still there, ignores them and names them once in its log at each start.
 

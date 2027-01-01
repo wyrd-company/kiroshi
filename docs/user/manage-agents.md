@@ -27,7 +27,7 @@ The Agent prints `agent-enrolled` with its `SHA256:...` fingerprint and the page
 
 1. As a service owner, open **Servers** on the Controller. Requests to join stand at the top.
 2. Compare the fingerprint with the one the Agent printed where it runs. Reject requests that you do not recognize, because anyone who can reach the Controller can ask to join under any name.
-3. Choose **Approve** beside the server, and read which plugins will run on it and what their code can read there. A request that replaces an older Agent of the same server ends the older one.
+3. Choose **Approve** beside the server, and read which plugins will run on it, and which of them run code with the rights of the account that runs the Agent. A request that replaces an older Agent of the same server ends the older one.
 4. Choose **Approve server**.
 
 **Connected** means that plugins can run there, and **Ready for plugins** that none needs this server yet. When **Not paired yet** stays, the Agent has no [local access](#let-plugins-work-without-a-person), and the server is connected as soon as a person who has it in T3 Code uses a plugin there. Choose the row to see the fingerprint and the versions.
@@ -61,7 +61,7 @@ When a plugin on the server has tools for coding agents, the Agent keeps one ent
 
 ## Update an Agent
 
-Update the Controller first, then the Agent on every server, one by one. An Agent keeps its approval and connections and needs no backup. To see which servers still run an older version, open a server under **Servers** on the Controller. A combined installation updates its own Agent together with the Controller.
+Update the Controller first, then the Agent on every server, one by one. An Agent keeps its approval and connections and needs no backup. **Servers** on the Controller says which ones are left, such as **Still on Kiroshi 0.6.1**. A combined installation updates its own Agent together with the Controller.
 
 ### With npm
 
