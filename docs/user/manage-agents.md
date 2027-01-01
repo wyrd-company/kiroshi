@@ -108,7 +108,7 @@ Follow the way above that fits, with `0.6.1` wherever it says `0.7.0`. Leave the
 
 If a plugin provided tools, open **Settings → Tools** in T3 Code on each affected server. Beside `kiroshi`, choose **Remove** and confirm **Remove**. This clears the old entry that can say **Failed to start in Claude**.
 
-An Agent that you approved after the backup is unknown to the restored Controller, and its log says `unknown_key`. Give it an empty state and [approve it](#2-approve-the-agent-on-the-controller) once more:
+An Agent that you approved after the backup is unknown to the restored Controller, and its log says `unknown_key` or `bad_signature`. Give it an empty state and [approve it](#2-approve-the-agent-on-the-controller) once more:
 
 - **With npm:** stop it, move its state directory away and start it again.
 - **In a container:** run the command again with a new volume in place of `kiroshi-agent-state`.
