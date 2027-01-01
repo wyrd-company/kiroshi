@@ -48,6 +48,10 @@ curl -fsS http://127.0.0.1:3780/healthz
 
 In combined mode, this also updated the local Agent.
 
+## Next
+
+[Update the Agent on every server](manage-agents.md#update-an-agent) that runs one separately, one server at a time.
+
 ## Go back to 0.6.1
 
 Stop Kiroshi. Then put the backup in place of the state and install 0.6.1. What people and plugins saved since the backup is lost. The backup stays, and what 0.7.0 saved moves to `~/.kiroshi/service-0.7.0`.

@@ -52,6 +52,10 @@ After half a minute, check that the answer is `healthy`:
 docker inspect --format '{{.State.Health.Status}}' kiroshi-controller
 ```
 
+## Next
+
+[Update the Agent on every server](manage-agents.md#update-an-agent) that runs one separately, one server at a time.
+
 ## Go back to 0.6.1
 
 This removes what 0.7.0 saved and puts the backup in its place. What people and plugins saved since the backup is lost. The backup stays. **If you started your container with other settings, use your own `docker run` command** here too, with the version `0.6.1` at its end.
@@ -85,7 +89,3 @@ docker run -d --name kiroshi-controller \
 Then [take the Agent back to 0.6.1](manage-agents.md#take-an-agent-back-to-061) on every server where you updated it. Until then, plugins may not work there.
 
 If a plugin provided tools, open **Settings → Tools** in T3 Code on each affected server. Beside `kiroshi`, choose **Remove** and confirm **Remove**. This clears the old entry that can say **Failed to start in Claude**.
-
-## Next
-
-[Update the Agent on every server](manage-agents.md#update-an-agent) soon after, one by one.

@@ -50,6 +50,10 @@ kiroshi-update --status
 
 In combined mode, this also updated the local Agent. Now set `"version": "0.7.0"` in `devcontainer.json`. With the old value, a rebuild would start 0.6.1 on what 0.7.0 saved.
 
+## Next
+
+[Update the Agent on every server](manage-agents.md#update-an-agent) that runs one separately, one server at a time.
+
 ## Go back to 0.6.1
 
 If you rebuilt since the backup, first copy it back in on the machine that runs Docker, and give it to the development user:

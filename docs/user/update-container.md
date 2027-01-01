@@ -44,6 +44,10 @@ After half a minute, check that the answer is `healthy`:
 docker inspect --format '{{.State.Health.Status}}' kiroshi
 ```
 
+## Next
+
+[Update the Agent on every server](manage-agents.md#update-an-agent) that runs one separately, one server at a time.
+
 ## Go back to 0.6.1
 
 This removes what 0.7.0 saved and puts the backup in its place. What people and plugins saved since the backup is lost. The backup stays. **If you started your container with other settings, use your own `docker run` command** here too, with the version `0.6.1` at its end.
