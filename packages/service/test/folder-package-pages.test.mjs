@@ -221,7 +221,7 @@ test("an author changes a line and installs the same version again: it runs on t
   // The list leads there too.
   write("second");
   await s.fromList(directory);
-  await window.says("Link Titles is already added", "Version 1.0.0 is installed.");
+  await window.says("Link Titles is already added", "Version 1.0.0 is installed. The folder changed since.");
   window.press("Review it again");
   for (const [version, line, next] of [["1.0.0+2", "second", "third"], ["1.0.0+3", "third", "fourth"], ["1.0.0+4", "fourth", null]]) {
     await window.says("Install Link Titles again", "What it uses", `Its package.json says 1.0.0. Kiroshi counts each install of it from the folder, so this one is ${version}.`);

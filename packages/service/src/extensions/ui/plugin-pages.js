@@ -516,7 +516,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         if (from && staged.installed) {
           const { version } = plugin;
           const update = () => navigate(updateAddress(plugin.pluginId), { state: { from } });
-          if (staged.again) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed.`, h("button", { type: "button", id: "open-update", class: "btn", onclick: update }, "Review it again"));
+          if (staged.again) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed. The folder changed since.`, h("button", { type: "button", id: "open-update", class: "btn", onclick: update }, "Review it again"));
           if (staged.offer) return box("success", `${nameOf(plugin)} is already added`, `Version ${same.version} is installed, and this package holds ${version}.`, h("button", { type: "button", id: "open-update", class: "btn", onclick: update }, `Update to ${version}`));
           return box("success", `${nameOf(plugin)} is already added`, same.version !== version ? `Version ${same.version} is installed, and this package holds ${version}. ${RAISE}` : `Version ${version} is installed. ${from.kind === "local" ? "The folder holds nothing new." : RAISE}`, open);
         }
