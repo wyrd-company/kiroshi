@@ -20,6 +20,7 @@ import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from 
 import { createAgentServerSessions } from "./server-sessions.mjs";
 import { createToolServer } from "./tool-server.mjs";
 import { backendFailed, interruptedError, invalidInputError } from "../runtime/errors.mjs";
+import { logFailure } from "../extensions/store.mjs";
 import { openAgentStore } from "./store.mjs";
 import { serviceVersion } from "../version.mjs";
 
@@ -321,7 +322,7 @@ export async function startAgent(
     if (stopped) {
       throw new Error("Agent stopped before enrollment completed.");
     }
-    enrollment = {
+    const record = {
       agentId: enrolled.agentId,
       fingerprint: enrolled.fingerprint,
       controllerOrigin: configuration.controller.origin,
@@ -330,7 +331,8 @@ export async function startAgent(
       ...(descriptor.label ? { serverLabel: descriptor.label } : {}),
       serverUrl: configuration.server,
     };
-    store.writeEnrollment(enrollment);
+    store.writeEnrollment(record);
+    enrollment = record;
     serverSessions.setApprovedEnvironmentId(enrollment.approvedEnvironmentId);
     log("agent-enrolled", {
       agentId: enrollment.agentId,
@@ -580,7 +582,7 @@ export async function startAgent(
             try {
               store.writeTerminatedReports([...existing, { invocationId: message.invocationId, progress: reportProgress }]);
             } catch (error) {
-              log("agent-report-not-stored", { invocationId: message.invocationId, message: error.message });
+              logFailure(log, "agent-report-not-stored", error, { invocationId: message.invocationId });
             }
           }
         }
@@ -925,8 +927,9 @@ export async function startAgent(
 
         // Update approved server identity if an owner approved a server change (`agent.identity`).
         if (message.environmentId !== enrollment.approvedEnvironmentId) {
-          enrollment = { ...enrollment, approvedEnvironmentId: message.environmentId };
-          store.writeEnrollment(enrollment);
+          const moved = { ...enrollment, approvedEnvironmentId: message.environmentId };
+          store.writeEnrollment(moved);
+          enrollment = moved;
         }
         serverSessions.setApprovedEnvironmentId(message.environmentId);
 
@@ -1180,7 +1183,7 @@ export async function startAgent(
     ws.on("message", (raw, binary) =>
       handleMessage(raw, binary).catch((error) => {
         // A write failed, as on a full disk. The next connection reconciles from the start.
-        log("agent-message-failed", { agentId: enrollment.agentId, message: error.message });
+        logFailure(log, "agent-message-failed", error, { agentId: enrollment.agentId });
         ws.close(1011, "not_stored");
       }));
 
@@ -1236,7 +1239,7 @@ export async function startAgent(
         log("agent-enroll-stopped", { code: error.code, reason: error.reason ?? error.message });
         return;
       }
-      log("agent-enroll-retry", { message: error.message, retryInMs: enrollBackoffMs });
+      logFailure(log, "agent-enroll-retry", error, { retryInMs: enrollBackoffMs });
       scheduleEnrollRetry();
     }
   }

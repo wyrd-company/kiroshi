@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { classifyServerFailure, endPairing, idKey, isApiValue, markSessionRevoked, recordSession, shownId } from "@wyrd-company/kiroshi-service-contract";
 import { createDpopProof, fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
 
-import { deleteRecord, privateDirectory, readRecord, writeRecord } from "./store.mjs";
+import { deleteRecord, heldRecord, logFailure, privateDirectory, readRecord, writeRecord } from "./store.mjs";
 import { createSafeFetch, createSafeWebSocket, DestinationError, readSafe401Classification } from "./transport.mjs";
 
 const PROBE_MS = 5_000;
@@ -327,7 +327,12 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
   const endedFile = join(dir, "ended-sessions.json");
   const credentials = privateDirectory(join(dir, "credentials"));
   const records = readRecord(recordsFile, {});
+  const saveRecords = heldRecord(recordsFile, records).save;
   let ended = readRecord(endedFile, []);
+  const saveEnded = (next) => {
+    writeRecord(endedFile, next);
+    ended = next;
+  };
   const live = new Map();
   /** The pairing each user is making with a server, by both. */
   const making = new Map();
@@ -392,8 +397,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       endedAt: now(),
       cause,
     };
-    ended = [...ended, recorded];
-    writeRecord(endedFile, ended);
+    saveEnded([...ended, recorded]);
     return recorded;
   };
 
@@ -460,17 +464,45 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     }
     live.delete(pairingId);
     const recorded = { userId, environmentId, sessionId, state, ...(tokenExpiry ? { tokenExpiry } : {}), endedAt: now(), cause };
-    ended = [...ended, recorded];
-    writeRecord(endedFile, ended);
+    saveEnded([...ended, recorded]);
     log("pairing-ended", { pairing: pairingId, user: userId, environmentId, sessionId, state, cause });
     return recorded;
   };
 
   const forget = (record) => {
     delete records[record.pairingId];
-    writeRecord(recordsFile, records);
+    saveRecords();
     notifyEndedListeners(record);
     tellWindows(record.userId);
+  };
+
+  // Ends a pairing that the Controller holds. It is forgotten once its end is recorded, so that whoever
+  // ends it can do so again after a failed write. Everybody who ends it meanwhile waits for the same end.
+  const endRecord = (record, cause) => {
+    const holder = live.get(record.pairingId) ?? { store: holderStore(credentialFile(record.pairingId), true), connection: { close: async () => {} }, inFlight: new Set(), ending: false };
+    live.set(record.pairingId, holder);
+    holder.ended ??= end(holder, record, cause).then((recorded) => {
+      forget(record);
+      return recorded;
+    }).catch((error) => {
+      holder.ended = undefined;
+      throw error;
+    });
+    return holder.ended;
+  };
+
+  /** Records the end of pairings that Agents hold, and then forgets them. One whose end is recorded already, before a write that failed, is not recorded twice. */
+  const endHeld = (held, state, cause) => {
+    const isNew = ({ pairingId }) => !ended.some((entry) => entry.pairingId === pairingId);
+    const added = held.filter(isNew).map(({ pairingId, userId, environmentId, sessionId, tokenExpiry }) => ({ pairingId, userId, environmentId, sessionId, state, ...(tokenExpiry ? { tokenExpiry } : {}), endedAt: now(), cause }));
+    if (added.length > 0) saveEnded([...ended, ...added]);
+    for (const { pairingId } of held) delete records[pairingId];
+    saveRecords();
+    for (const record of held) {
+      notifyEndedListeners(record);
+      eventsRef?.notifyPairingEnded(record.pairingId);
+      tellWindows(record.userId);
+    }
   };
 
   // Pairs the user with the server at `serverUrl` once it proves to be the environment they named.
@@ -516,10 +548,16 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       throw new PairingError(409, "identity_mismatch", `The server's authenticated connection reported ${shownId(reported)}, not ${shownId(environmentId)}. Kiroshi deleted the new session's credential.`, { expected: environmentId, reported, session: recorded });
     }
 
-    await store.commit();
     const record = { pairingId, userId: user.userId, environmentId, label: descriptor.label ?? environmentId, serverUrl, holder: "controller", sessionId: session.sessionId, tokenExpiry: session.expiresAt ?? null, pairedAt: now() };
-    records[pairingId] = record;
-    writeRecord(recordsFile, records);
+    try {
+      await store.commit();
+      records[pairingId] = record;
+      saveRecords();
+    } catch (error) {
+      await holder.connection.close();
+      await store.clear();
+      throw error;
+    }
     live.set(pairingId, holder);
     log("paired", { pairing: pairingId, user: user.userId, environmentId, holder: "controller", sessionId: session.sessionId });
     notifyCreatedListeners(record);
@@ -553,9 +591,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     }
 
     if (existingDirect) {
-      forget(existingDirect);
-      const existingHolder = live.get(existingDirect.pairingId) ?? { store: holderStore(credentialFile(existingDirect.pairingId), true), connection: { close: async () => {} }, inFlight: new Set(), ending: false };
-      await end(existingHolder, existingDirect, "replaced_by_agent");
+      await endRecord(existingDirect, "replaced_by_agent");
     }
 
     const record = {
@@ -569,7 +605,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       pairedAt: now(),
     };
     records[pairingId] = record;
-    writeRecord(recordsFile, records);
+    saveRecords();
     log("paired", { pairing: pairingId, user: user.userId, environmentId, holder: agent.agentId, sessionId: record.sessionId });
     notifyCreatedListeners(record);
     tellWindows(user.userId);
@@ -671,8 +707,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         if (refusal) throw new PairingError(502, "backend_failed", refusal);
         const effect = classify(error);
         if (effect.effect === "session_rejected") {
-          forget(record);
-          await end(holder, record, `session_rejected:${effect.cause}`);
+          await endRecord(record, `session_rejected:${effect.cause}`);
           throw new PairingError(403, "denied", "Your server pairing session was rejected.", { reason: "no_pairing" });
         }
         throw new PairingError(503, "unavailable", "The paired T3 Code server could not complete the thread operation.", { reason: "server_unavailable", target: { kind: "server", environmentId } });
@@ -709,8 +744,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     allowAgain(userId, environmentId) {
       if (!this.staysEnded(userId, environmentId)) return;
       const last = ended.findLastIndex((entry) => entry.userId === userId && entry.environmentId === environmentId);
-      ended = ended.with(last, { ...ended[last], turnedOn: true });
-      writeRecord(endedFile, ended);
+      saveEnded(ended.with(last, { ...ended[last], turnedOn: true }));
     },
     grantsForAgent: (agentId) =>
       Object.values(records)
@@ -728,7 +762,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     /** Records an Agent's deletion acknowledgement, upgrading deletion_unconfirmed to deleted while preserving marked_revoked. */
     recordDeletionAck(ack) {
       let changed = false;
-      ended = ended.map((entry) => {
+      const next = ended.map((entry) => {
         if ((entry.pairingId && entry.pairingId === ack.pairingId) || (!entry.pairingId && entry.sessionId === ack.sessionId)) {
           const nextState = recordSession(entry.state, { kind: "ack", ack });
           if (nextState !== entry.state) {
@@ -738,7 +772,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         }
         return entry;
       });
-      if (changed) writeRecord(endedFile, ended);
+      if (changed) saveEnded(next);
       return changed;
     },
 
@@ -746,22 +780,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     endAllForAgent(agentId, cause) {
       const target = Object.values(records).filter((record) => holderOf(record) === agentId);
       if (target.length === 0) return [];
-      for (const record of target) {
-        delete records[record.pairingId];
-        notifyEndedListeners(record);
-        eventsRef?.notifyPairingEnded(record.pairingId);
-        tellWindows(record.userId);
-        appendEnded({
-          pairingId: record.pairingId,
-          userId: record.userId,
-          environmentId: record.environmentId,
-          sessionId: record.sessionId,
-          state: recordSession(undefined, { kind: "no_ack", cause: cause === "agent_revoked" ? "revoked" : "disconnected" }),
-          tokenExpiry: record.tokenExpiry,
-          cause,
-        });
-      }
-      writeRecord(recordsFile, records);
+      endHeld(target, recordSession(undefined, { kind: "no_ack", cause: cause === "agent_revoked" ? "revoked" : "disconnected" }), cause);
       return target;
     },
 
@@ -769,17 +788,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     handleAgentSessionRejected(agentId, { pairingId, sessionId, cause }) {
       const record = records[pairingId];
       if (!record || holderOf(record) !== agentId) return false;
-      forget(record);
-      eventsRef?.notifyPairingEnded(pairingId);
-      appendEnded({
-        pairingId: record.pairingId,
-        userId: record.userId,
-        environmentId: record.environmentId,
-        sessionId: sessionId || record.sessionId,
-        state: recordSession(undefined, { kind: "no_ack", cause: "disconnected" }),
-        tokenExpiry: record.tokenExpiry,
-        cause: `session_rejected:${cause}`,
-      });
+      endHeld([{ ...record, sessionId: sessionId || record.sessionId }], recordSession(undefined, { kind: "no_ack", cause: "disconnected" }), `session_rejected:${cause}`);
       log("agent-pairing-session-rejected", { pairing: pairingId, agent: agentId, sessionId: record.sessionId, cause });
       return true;
     },
@@ -829,7 +838,12 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         const session = await use(holder, (signal) => holder.connection.session(signal)).catch(() => null);
         if (session?.expiresAt && session.expiresAt !== record.tokenExpiry) {
           record.tokenExpiry = session.expiresAt;
-          writeRecord(recordsFile, records);
+          try {
+            saveRecords();
+          } catch (error) {
+            // The session works all the same. The next check tries again.
+            logFailure(log, "pairing-not-stored", error);
+          }
         }
         if (reported !== environmentId) return { ...view(record), state: "changed", reason: "server_changed", reported };
         return { ...view(record), state: "confirmed" };
@@ -837,8 +851,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         if (error instanceof PairingError) throw error;
         const effect = classify(error);
         if (effect.effect === "session_rejected") {
-          forget(record);
-          const recorded = await end(holder, record, `session_rejected:${effect.cause}`);
+          const recorded = await endRecord(record, `session_rejected:${effect.cause}`);
           return { ...view(record), state: "ended", reason: "session_rejected", cause: effect.cause, session: recorded };
         }
         dropHolder(record.pairingId, holder, "server_lost");
@@ -889,30 +902,16 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
       const record = find(user, environmentId);
       if (!record) throw new PairingError(403, "denied", "You have no pairing with that environment.", { reason: "no_pairing" });
       if (holderOf(record) !== "controller" && agents) {
-        forget(record);
-        eventsRef?.notifyPairingEnded(record.pairingId);
-        appendEnded({
-          pairingId: record.pairingId,
-          userId: record.userId,
-          environmentId: record.environmentId,
-          sessionId: record.sessionId,
-          state: recordSession(undefined, { kind: "no_ack", cause: "disconnected" }),
-          tokenExpiry: record.tokenExpiry,
-          cause: "removed",
-        });
+        endHeld([record], recordSession(undefined, { kind: "no_ack", cause: "disconnected" }), "removed");
         const ack = await agents.endAgentPairing(record.holder, record.pairingId);
         if (ack) {
-          ended = ended.map((entry) =>
+          saveEnded(ended.map((entry) =>
             entry.pairingId === record.pairingId ? { ...entry, state: recordSession(entry.state, { kind: "ack", ack }) } : entry,
-          );
-          writeRecord(endedFile, ended);
+          ));
         }
         return ended.findLast((entry) => entry.pairingId === record.pairingId);
       }
-      forget(record);
-      const existing = live.get(record.pairingId);
-      const holder = existing ?? { store: holderStore(credentialFile(record.pairingId), true), connection: { close: async () => {} }, inFlight: new Set(), ending: false };
-      return end(holder, record, "removed");
+      return endRecord(record, "removed");
     },
 
     /** The recorded sessions of ended pairings that are not `marked_revoked`: every one for a service owner, the user's own otherwise. */
@@ -924,8 +923,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     markRevoked(user, owner, request) {
       const marking = markSessionRevoked(ended, owner ? [user.userId] : [], { userId: user.userId, kind: "user" }, request);
       if (marking.outcome === "recorded") {
-        ended = marking.sessions;
-        writeRecord(endedFile, ended);
+        saveEnded(marking.sessions);
         log("session-marked-revoked", { user: user.userId, environmentId: request.environmentId, sessionId: request.sessionId });
       }
       return marking;

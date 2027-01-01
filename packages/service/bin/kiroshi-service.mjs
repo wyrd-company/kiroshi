@@ -77,7 +77,12 @@ Examples:
   kiroshi config show --config /etc/kiroshi/config.yml --json
 `;
 
-const isFile = fstatSync(1).isFile();
+let isFile = false;
+try {
+  isFile = fstatSync(1).isFile();
+} catch {
+  // Somebody closed the output.
+}
 const log = (event, fields = {}) => {
   const line = `${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`;
   if (!isFile) return process.stdout.write(line);

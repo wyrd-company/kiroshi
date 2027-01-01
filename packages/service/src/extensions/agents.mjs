@@ -64,7 +64,7 @@ import {
 } from "../agent/crypto.mjs";
 import { backendFailed, cancelledError, INVALID_INPUT_MESSAGES, interruptedError, invalidInputError, invalidReply, timeoutError } from "../runtime/errors.mjs";
 import { PairingError } from "./pairings.mjs";
-import { readRecord, writeRecord } from "./store.mjs";
+import { heldRecord, logFailure, readRecord } from "./store.mjs";
 
 export const AGENT_WS_PATH = "/ws/agent";
 export const AGENT_HEARTBEAT_MS = 15_000;
@@ -190,7 +190,8 @@ export function createAgents({
 
   for (const agent of stored.agents) getRuntime(agent.agentId);
 
-  const saveAgents = () => writeRecord(agentsFile, stored);
+  const held = heldRecord(agentsFile, stored);
+  const saveAgents = held.save;
 
   const findStored = (agentId) => stored.agents.find((candidate) => candidate.agentId === agentId);
   const approvedForServer = (environmentId) =>
@@ -707,8 +708,8 @@ export function createAgents({
           };
           const agents = known ? stored.agents.map((item) => item === known ? agent : item) : [...stored.agents, agent];
           const nextId = known ? stored.nextId : stored.nextId + 1;
-          writeRecord(agentsFile, { ...stored, agents, nextId });
           Object.assign(stored, { agents, nextId });
+          saveAgents();
           getRuntime(agentId);
           accept(agentId);
           eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
@@ -1115,7 +1116,7 @@ export function createAgents({
         handleMessage(raw, binary);
       } catch (error) {
         // A write failed, as on a full disk. The Agent says it again once it is back.
-        log("agent-message-failed", { agentId: conn.agentId, connectionId, message: error.message });
+        logFailure(log, "agent-message-failed", error, { agentId: conn.agentId, connectionId });
         closeNormally(1011, "not_stored");
       }
     });
@@ -1165,6 +1166,12 @@ export function createAgents({
       }
     });
   };
+
+  /** Ends every pairing that an Agent holds, and keeps for its next connection that it has to end them too. */
+  function endPairingsOf(agent, cause) {
+    const ended = pairingsBridge?.endAllForAgent(agent.agentId, cause) ?? [];
+    if (ended.length > 0) agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
+  }
 
   /** Marks a live Agent connection as revoking and settles its active invocations/thread ops as revoked before pairing listeners run. */
   function markLiveConnectionRevoking(agent) {
@@ -1238,9 +1245,8 @@ export function createAgents({
 
     recordPersonSignOut(user, person) {
       const entry = { kind: "person.sign-out", owner: activityOwner(user), person: activityOwner(person), at: new Date(clock()).toISOString(), exposure: [] };
-      const changeHistory = [...stored.changeHistory, entry];
-      writeRecord(agentsFile, { ...stored, changeHistory });
-      stored.changeHistory = changeHistory;
+      stored.changeHistory.push(entry);
+      saveAgents();
       eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
     },
 
@@ -1271,6 +1277,7 @@ export function createAgents({
         content: { ...stored, ...next },
         done: () => {
           Object.assign(stored, next);
+          held.keep();
           this.syncAfterPluginMutation(entry.owner, "committed", entry.pluginId ?? entry.change.pluginId);
         },
       };
@@ -1286,8 +1293,8 @@ export function createAgents({
       try {
         saveAgents();
       } catch (error) {
-        // The next write stores the revision, and the settings are stored already.
-        log("agents-not-stored", { message: error.message });
+        // The settings are stored already, and the Agents run with them.
+        logFailure(log, "agents-not-stored", error);
       }
       syncConnectedAgents();
     },
@@ -1295,6 +1302,7 @@ export function createAgents({
     /** Recomputes Controller active plugins and pushes any updated assignments after plugin install/pin/revoke/startup validation. */
     syncAfterPluginMutation(actor, kind, pluginId, confirmedExposure = []) {
       const beforeRevision = stored.revision;
+      let failure = null;
       if (kind === "plugin.revoke_trust") {
         // Bump revision when an assigned plugin's pin or trust changes so connected Agents acknowledge the new revision.
         const isAssignedAnywhere = stored.policies.some((p) => p.plugins.includes(pluginId));
@@ -1313,7 +1321,12 @@ export function createAgents({
           at: new Date(clock()).toISOString(),
           exposure: Array.isArray(confirmedExposure) ? [...confirmedExposure] : [],
         });
-        saveAgents();
+        try {
+          saveAgents();
+        } catch (error) {
+          // The trust is withdrawn and stored already, so every Agent hears of it before the owner hears of this.
+          failure = error;
+        }
       }
       syncConnectedAgents();
       if (kind !== "startup") {
@@ -1324,6 +1337,7 @@ export function createAgents({
       if (stored.revision !== beforeRevision) {
         log("plugin-mutation-synced", { kind, pluginId, revision: stored.revision });
       }
+      if (failure) throw failure;
     },
 
     handles: (pathname) => pathname === AGENT_WS_PATH,
@@ -1390,9 +1404,8 @@ export function createAgents({
         throw new AgentApiError(409, { code: "refused", reason: "unknown_agent", names: [agentId], message: "Only a rejected request can ask again." });
       }
       const entry = { kind: "agent.retry", change: { agentId }, owner: activityOwner(user), at: new Date(clock()).toISOString(), exposure: [] };
-      const changeHistory = [...stored.changeHistory, entry];
-      writeRecord(agentsFile, { ...stored, changeHistory });
-      stored.changeHistory = changeHistory;
+      stored.changeHistory.push(entry);
+      saveAgents();
       eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
     },
 
@@ -1459,65 +1472,70 @@ export function createAgents({
         const revokedAgents = [];
         const reidentifiedAgents = [];
 
+        // What an Agent held for its server ends first. When a later write fails, the owner makes the whole change
+        // again, and the Agent, cut off below, ends what it is granted no more.
         for (const nextAgent of after.agents) {
           const current = findStored(nextAgent.agentId);
           if (!current) continue;
           const wasApproved = current.state === "approved";
-          const wasState = current.state;
           const oldEnvId = current.server.environmentId;
-
-          current.state = nextAgent.state;
-          current.tags = [...nextAgent.tags];
-          current.server = nextAgent.server;
-
-          if (wasState !== "revoked" && nextAgent.state === "revoked") {
-            current.publicKey = null;
-            revokedAgents.push({ agent: current, wasApproved });
-          } else if (wasApproved && oldEnvId !== nextAgent.server.environmentId) {
-            reidentifiedAgents.push({ agent: current, oldEnvId });
+          const isRevoked = current.state !== "revoked" && nextAgent.state === "revoked";
+          const isReidentified = !isRevoked && wasApproved && oldEnvId !== nextAgent.server.environmentId;
+          if (isRevoked) revokedAgents.push({ agent: current, wasApproved });
+          else if (isReidentified) reidentifiedAgents.push({ agent: current, oldEnvId });
+        }
+        try {
+          for (const { agent, wasApproved } of revokedAgents) {
+            // Mark the Agent's active invocations revoked BEFORE ending pairings so pairing-ended
+            // listeners cannot emit a spurious `cancel(access_revoked)` ahead of `revoke`.
+            markLiveConnectionRevoking(agent);
+            // A rejected request never served its environment; another approved Agent may be serving it now.
+            if (wasApproved) eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
+            endPairingsOf(agent, "agent_revoked");
           }
+          for (const { agent, oldEnvId } of reidentifiedAgents) {
+            eventsBridge?.notifyHolderLost(oldEnvId, "server_lost");
+            endPairingsOf(agent, "agent_identity_changed");
+          }
+          for (const nextAgent of after.agents) {
+            const current = findStored(nextAgent.agentId);
+            if (!current) continue;
+            current.state = nextAgent.state;
+            current.tags = [...nextAgent.tags];
+            current.server = nextAgent.server;
+          }
+          for (const { agent } of revokedAgents) agent.publicKey = null;
+
+          stored.revision = after.revision;
+          stored.policies = [...after.policies];
+          stored.bindings = [...after.bindings];
+          stored.confirmedReach = { ...after.confirmedReach };
+          stored.confirmedPlaces = { ...after.confirmedPlaces };
+          stored.changeHistory.push({
+            revision: stored.revision,
+            kind: request.change.kind === "agent.revoke" && revokedAgents.some(({ wasApproved }) => !wasApproved)
+              ? "agent.reject" : request.change.kind,
+            change: request.change,
+            owner: activityOwner(user),
+            at: new Date(clock()).toISOString(),
+            exposure: request.change.kind === "placement.confirm" ? [request.change] : (request.confirm ?? []),
+          });
+          saveAgents();
+        } catch (error) {
+          held.undo();
+          // The Agent is as it was. It connects again, and its work starts anew.
+          for (const { agent } of [...revokedAgents, ...reidentifiedAgents]) connections.get(agent.agentId)?.closeNormally(1011, "not_stored");
+          throw error;
         }
 
-        stored.revision = after.revision;
-        stored.policies = [...after.policies];
-        stored.bindings = [...after.bindings];
-        stored.confirmedReach = { ...after.confirmedReach };
-        stored.confirmedPlaces = { ...after.confirmedPlaces };
-        stored.changeHistory.push({
-          revision: stored.revision,
-          kind: request.change.kind === "agent.revoke" && revokedAgents.some(({ wasApproved }) => !wasApproved)
-            ? "agent.reject" : request.change.kind,
-          change: request.change,
-          owner: activityOwner(user),
-          at: new Date(clock()).toISOString(),
-          exposure: request.change.kind === "placement.confirm" ? [request.change] : (request.confirm ?? []),
-        });
-        saveAgents();
-
-        for (const { agent, wasApproved } of revokedAgents) {
-          // Mark the Agent's active invocations revoked BEFORE ending pairings so pairing-ended
-          // listeners cannot emit a spurious `cancel(access_revoked)` ahead of `revoke`.
-          markLiveConnectionRevoking(agent);
-          // A rejected request never served its environment; another approved Agent may be serving it now.
-          if (wasApproved) eventsBridge?.notifyHolderLost(agent.server.environmentId, "agent_revoked");
-          const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_revoked") : [];
-          if (ended.length > 0) {
-            agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
-            saveAgents();
-          }
+        for (const { agent } of revokedAgents) {
           await revokeLiveConnection(agent);
           const rt = getRuntime(agent.agentId);
           rt.connected = false;
           rt.reconciled = false;
         }
 
-        for (const { agent, oldEnvId } of reidentifiedAgents) {
-          eventsBridge?.notifyHolderLost(oldEnvId, "server_lost");
-          const ended = pairingsBridge ? pairingsBridge.endAllForAgent(agent.agentId, "agent_identity_changed") : [];
-          if (ended.length > 0) {
-            agent.pendingEndPairings = [...new Set([...(agent.pendingEndPairings ?? []), ...ended.map((item) => item.pairingId)])];
-            saveAgents();
-          }
+        for (const { agent } of reidentifiedAgents) {
           const rt = getRuntime(agent.agentId);
           rt.serverState = "unconfirmed";
           rt.observedServer = undefined;
@@ -2002,7 +2020,12 @@ export function createAgents({
       if (!agent) return null;
       if (!agent.pendingEndPairings.includes(pairingId)) {
         agent.pendingEndPairings.push(pairingId);
-        saveAgents();
+        try {
+          saveAgents();
+        } catch (error) {
+          // An Agent that is not told now ends it when it connects again, because it is granted no more.
+          logFailure(log, "agents-not-stored", error);
+        }
       }
       const conn = connections.get(agentId);
       if (!conn || conn.phase !== "reconciled" || conn.socket.readyState !== conn.socket.OPEN || !conn.heldPairings.has(pairingId)) {

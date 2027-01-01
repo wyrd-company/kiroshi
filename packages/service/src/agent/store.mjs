@@ -4,7 +4,7 @@
 // pending deletion acknowledgements, and pending worker journal/termination reports.
 import { join } from "node:path";
 
-import { privateDirectory, readRecord, writeRecord } from "../extensions/store.mjs";
+import { heldRecord, privateDirectory, readRecord, writeRecord } from "../extensions/store.mjs";
 import { loadEd25519Identity } from "./crypto.mjs";
 
 export const AGENT_KEY_FILE = "agent-key.pem";
@@ -30,7 +30,7 @@ export function openAgentStore(dir, { createKey = true } = {}) {
     writeEnrollment: (record) => writeRecord(identityFile, record),
 
     readPairings: () => readRecord(pairingsFile, {}),
-    writePairings: (records) => writeRecord(pairingsFile, records),
+    holdPairings: (records) => heldRecord(pairingsFile, records),
 
     readPendingDeletions: () => readRecord(deletionsFile, []),
     writePendingDeletions: (deletions) => writeRecord(deletionsFile, deletions),

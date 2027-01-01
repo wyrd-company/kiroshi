@@ -14,12 +14,11 @@
 //   - `agent`: child logs `agent-ready` (state loaded, journal recovered, outbound connection started;
 //     no frontend server or scheduler started).
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { acquireStoreLock, isLockHolderAlive, isProcessAlive, isStoreLockHeld } from "./extensions/store.mjs";
+import { acquireStoreLock, isLockHolderAlive, isProcessAlive, isStoreLockHeld, logFailure, writeRecord } from "./extensions/store.mjs";
 import { restrictDirectory } from "./identity.mjs";
 import { serviceVersion } from "./version.mjs";
 
@@ -59,13 +58,6 @@ function readJsonSafe(file) {
   } catch {
     return null;
   }
-}
-
-function writeJsonAtomic(file, data) {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temp, file);
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -188,9 +180,9 @@ export async function runSupervisor({
   const persistState = (patch = {}) => {
     state = { ...state, ...patch };
     try {
-      writeJsonAtomic(stateFile, state);
+      writeRecord(stateFile, state);
     } catch (error) {
-      emit("supervisor-state-not-stored", { message: error.message });
+      logFailure(emit, "supervisor-state-not-stored", error);
     }
   };
   persistState();

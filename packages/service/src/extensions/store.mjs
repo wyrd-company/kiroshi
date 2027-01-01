@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 const ACTIVE_LOCKS = new Set();
 const WAIT_SAB = new Int32Array(new SharedArrayBuffer(4));
@@ -427,10 +428,55 @@ export function writeRecord(file, value) {
   writePrivateFile(file, recordText(value));
 }
 
+/** What memory holds goes back to what was stored, with every object that something else refers to still the same one. */
+function putBack(value, was) {
+  if (isDeepStrictEqual(value, was)) return value;
+  const fits = value !== null && was !== null && typeof value === "object" && typeof was === "object" && Array.isArray(value) === Array.isArray(was) && !Object.isFrozen(value);
+  if (!fits) return was;
+  if (Array.isArray(value)) value.length = Math.min(value.length, was.length);
+  else for (const key of Object.keys(value)) if (!Object.hasOwn(was, key)) delete value[key];
+  for (const key of Object.keys(was)) value[key] = putBack(value[key], was[key]);
+  return value;
+}
+
+/**
+ * A record that is changed in memory and then saved. When the write fails, memory goes back to what was stored
+ * last before the caller hears of it. So both always agree, and the same change can be made again.
+ * `keep` says that something else stored what memory holds now, and `undo` takes back what was not saved.
+ */
+export function heldRecord(file, value) {
+  let stored = recordText(value);
+  const undo = () => void putBack(value, JSON.parse(stored));
+  return {
+    undo,
+    save() {
+      const text = recordText(value);
+      try {
+        writePrivateFile(file, text);
+      } catch (error) {
+        undo();
+        throw error;
+      }
+      stored = text;
+    },
+    keep() {
+      stored = recordText(value);
+    },
+  };
+}
+
 /** Writes one part of a change, and then lets it hold in memory as well. */
 export function savePart({ file, content, done }) {
   writeRecord(file, content);
   done();
+}
+
+/** The files that took nothing at the last attempt. */
+const failing = new Set();
+
+/** Logs why something failed. A file that takes nothing is named once, and again after a write to it has worked. */
+export function logFailure(log, event, error, fields = {}) {
+  if (!error.repeated) log(event, { ...fields, message: error.message });
 }
 
 /** Replaces a private file: writes a new one with mode 600, syncs it, then renames it over the old one. */
@@ -445,9 +491,12 @@ export function writePrivateFile(file, data) {
       closeSync(fd);
     }
     renameSync(temporary, file);
+    failing.delete(file);
   } catch (error) {
     // Every retry on a full disk would leave another one.
     rmSync(temporary, { force: true });
+    error.repeated = failing.has(file);
+    failing.add(file);
     throw error;
   }
   const folder = openSync(dirname(file), "r");

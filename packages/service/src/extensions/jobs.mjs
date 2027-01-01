@@ -35,7 +35,7 @@ import {
 } from "@wyrd-company/kiroshi-service-contract";
 
 import { validateJsonSchema } from "../runtime/json-schema.mjs";
-import { acquireStoreLock, readRecord, writeRecord } from "./store.mjs";
+import { acquireStoreLock, logFailure, readRecord, writeRecord } from "./store.mjs";
 
 export const JOBS_FILE = "jobs.json";
 export const DEFAULT_TICK_INTERVAL_MS = 1_000;
@@ -647,7 +647,7 @@ export function createJobScheduler({
     timer = setInterval(() => {
       if (tickInFlight || closed) return;
       tickInFlight = tick(clock(), { waitForCompletion: true })
-        .catch((error) => log("jobs-tick-error", { message: error.message }))
+        .catch((error) => logFailure(log, "jobs-tick-error", error))
         .finally(() => {
           tickInFlight = null;
         });

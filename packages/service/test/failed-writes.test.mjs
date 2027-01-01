@@ -2,20 +2,21 @@
 // log says what was not stored, and each goes on by itself when there is room again.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { resolveAgentConfiguration } from "../src/agent/config.mjs";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { createAccounts } from "../src/extensions/accounts.mjs";
 import { runSupervisor } from "../src/supervisor.mjs";
 import { add, OPERATION, PLUGIN, requestFor, SERVERS, stage, world, writePlugin } from "./support/adding.mjs";
 import { makeBuild } from "./support/builds.mjs";
 import { isolatedCliEnv } from "./support/cli-env.mjs";
-import { freePort } from "./support/extensions.mjs";
-import { waitFor } from "./support/policy-helpers.mjs";
+import { freePort, openEvents } from "./support/extensions.mjs";
+import { CONTRACT_HEADERS, waitFor } from "./support/policy-helpers.mjs";
 import { stopWritesAfter } from "./support/stopped-writes.mjs";
 
 const bin = fileURLToPath(new URL("../bin/kiroshi-service.mjs", import.meta.url));
@@ -32,12 +33,159 @@ test("a server that connects while the disk is full joins by itself once there i
   t.after(disk.restore);
   const back = await startAgent(config, { connector: here.servers.connector, ...TRIES });
   here.running.add(back);
-  await waitFor(() => controller.events.filter(({ event }) => event === "agent-message-failed").length > 1, { label: "a second try" });
+  const count = (name) => controller.events.filter(({ event }) => event === name).length;
+  const tried = count("agent-authenticated");
+  await waitFor(() => count("agent-authenticated") > tried + 2, { label: "a third try" });
+  assert.equal(count("agent-message-failed"), 1, "the log says it once for an outage");
   assert.equal((await fetch(`${controller.origin}/healthz`)).status, 200);
   assert.deepEqual(readdirSync(join(controller.state, "controller")).filter((name) => name.endsWith(".tmp")), [], "a failed write leaves nothing behind");
 
   disk.restore();
   await waitFor(() => back.status().reconciled, { label: "the server is back" });
+  const again = stopWritesAfter(0);
+  t.after(again.restore);
+  await here.stop(back);
+  here.running.add(await startAgent(config, { connector: here.servers.connector, ...TRIES }));
+  await waitFor(() => count("agent-message-failed") === 2, { label: "the next outage in the log" });
+});
+
+/** Does something while a write fails, and again with room. It has to fail as a whole and then happen as a whole. */
+async function twice(t, act, done, failing = [0]) {
+  const disk = stopWritesAfter(...failing);
+  t.after(disk.restore);
+  assert.equal((await act()).status, 500);
+  assert.notEqual(disk.stopped(), null);
+  disk.restore();
+  const answer = await act();
+  assert.ok(answer.status < 300, JSON.stringify(answer.body));
+  assert.notEqual(answer.body?.outcome, "unchanged");
+  await done();
+}
+
+for (const [what, ...failing] of [["nothing", 0], ["everything but the list of servers", 99, { before: "agents.json", once: true }], ["everything but the pairings", 99, { before: "pairings.json", once: true }]]) {
+  test(`a server is removed as a whole after the disk took ${what}`, async (t) => {
+    const here = await world(t);
+    let controller = await here.start();
+    const owner = await here.session(controller, "owner-1", "Ana");
+    const { agent, agentId } = await here.agent(controller, owner, "a", TRIES);
+    assert.equal((await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+    const state = async () => (await controller.v1("agents", { session: owner })).body.agents[0].state;
+    await twice(t, () => controller.v1("changes", { method: "POST", session: owner, body: { change: { kind: "agent.revoke", agentId } } }), async () => {
+      await waitFor(() => agent.status().revoked && !agent.status().connected, { label: "the server is cut off" });
+      assert.equal(await state(), "revoked");
+    }, failing);
+    const sessions = async () => (await controller.v1("sessions", { session: owner })).body.sessions.length;
+    assert.equal(await sessions(), 1, "its session ended once");
+    await here.stop(controller);
+    controller = await here.again(controller);
+    assert.equal(await state(), "revoked");
+    assert.deepEqual([await sessions(), (await controller.api("pairings", { session: owner })).body.pairings], [1, []]);
+  });
+}
+
+test("a person is signed out as a whole, by themselves and by an owner", async (t) => {
+  const here = await world(t);
+  let controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const mine = await here.session(controller, "ben", "Ben");
+  const other = await here.session(controller, "ben", "Ben");
+  const check = async (session) => (await controller.api("auth/session", { session })).status;
+  const { userId } = (await controller.api("auth/session", { session: mine })).body.user;
+  const closed = async (session) => {
+    const events = await openEvents(controller, { origin: controller.origin });
+    t.after(() => events.socket.close());
+    events.send({ type: "hello", apiVersion: "1.6", session });
+    assert.ok(await events.next(({ type }) => type === "welcome"));
+    return () => events.next(({ type, error }) => type === "error" && error.reason === "revoked");
+  };
+  for (const [session, act] of [
+    [mine, () => controller.api("auth/sign-out", { method: "POST", session: mine, body: {} })],
+    [other, () => controller.api(`people/${userId}/sign-out`, { method: "POST", session: owner, body: {}, headers: CONTRACT_HEADERS })],
+  ]) {
+    const hears = await closed(session);
+    await twice(t, act, async () => {
+      assert.ok(await hears(), "the open window hears it");
+      assert.equal(await check(session), 401);
+    });
+  }
+  await here.stop(controller);
+  controller = await here.again(controller);
+  assert.deepEqual([await check(mine), await check(other)], [401, 401]);
+});
+
+test("trust is withdrawn as a whole, and every server hears of it although the list of servers took nothing", async (t) => {
+  for (const [stored, ...failing] of [[false, 0], [true, 99, { before: "agents.json", once: true }]]) {
+    await t.test(stored ? "the list of servers fails" : "the plugins fail", async (t) => {
+      const here = await world(t);
+      let controller = await here.start();
+      const owner = await here.session(controller, "owner-1", "Ana");
+      const { agent } = await here.agent(controller, owner, "a");
+      const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
+      assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
+      const runs = () => agent.status().activePlugins.length;
+      await waitFor(() => runs() === 1, { label: "the plugin runs" });
+      const revoked = () => controller.extensions.plugins.getInstalledPlugin(PLUGIN).pinned.trust.revokedAt !== null;
+      let tries = 0;
+      await twice(t, async () => {
+        const answer = await controller.api(`plugins/${PLUGIN}/revoke-trust`, { method: "POST", session: owner, body: {} });
+        if ((tries += 1) === 1) {
+          assert.equal(revoked(), stored);
+          if (stored) await waitFor(() => runs() === 0, { label: "the server hears of it at once" });
+          else assert.equal(runs(), 1);
+        }
+        return answer;
+      }, () => waitFor(() => runs() === 0, { label: "the plugin stops" }), failing);
+      await here.stop(controller);
+      controller = await here.again(controller);
+      assert.equal(revoked(), true);
+    });
+  }
+});
+
+test("a pairing ends as a whole, and an Agent's word that it deleted the session is kept", async (t) => {
+  const here = await world(t);
+  let controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const unpair = (environmentId) => controller.api(`pairings/${environmentId}`, { method: "DELETE", session: owner });
+  const pair = (name) => controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS[name]), environmentId: `env-${name}` } });
+  const states = async () => (await controller.v1("sessions", { session: owner })).body.sessions.map(({ environmentId, state }) => [environmentId, state]);
+  const { agent, config } = await here.agent(controller, owner, "a");
+  assert.equal((await pair("a")).status, 201);
+  assert.equal((await pair("b")).status, 201);
+  // One that the Controller holds itself.
+  for (const name of ["pairings.json", "ended-sessions.json"]) {
+    await twice(t, () => unpair("env-b"), async () => assert.deepEqual((await states()).at(-1), ["env-b", "deleted"]), [99, { before: name, once: true }]);
+    assert.equal((await pair("b")).status, 201);
+  }
+  await here.stop(agent);
+  await twice(t, () => unpair("env-a"), async () => assert.deepEqual((await states()).at(-1), ["env-a", "deletion_unconfirmed"]), [99, { before: "pairings.json", once: true }]);
+
+  const disk = stopWritesAfter(99, { before: "ended-sessions.json", once: true });
+  t.after(disk.restore);
+  const back = await startAgent(config, { connector: here.servers.connector, ...TRIES });
+  here.running.add(back);
+  const ofA = async () => (await states()).filter(([environmentId]) => environmentId === "env-a");
+  await waitFor(async () => (await ofA())[0][1] === "deleted", { label: "the Agent says it again" });
+  assert.equal(disk.stopped(), "ended-sessions.json");
+  await here.stop(controller);
+  controller = await here.again(controller);
+  assert.deepEqual(await ofA(), [["env-a", "deleted"]]);
+});
+
+test("an Agent that could not store its enrolment asks again by itself", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const disk = stopWritesAfter(99, { before: "identity.json", once: true });
+  t.after(disk.restore);
+  const configuration = resolveAgentConfiguration({ state: join(here.scratch, "late"), "agent-controller": controller.origin, "agent-server": SERVERS.a }, {});
+  const agent = await startAgent(configuration, { connector: here.servers.connector, ...TRIES, retryInitialEnroll: true });
+  here.running.add(agent);
+  await waitFor(() => existsSync(join(here.scratch, "late", "identity.json")), { label: "the stored enrolment" });
+  assert.equal(disk.stopped(), "identity.json");
+  const { agentId } = agent.enrollment();
+  assert.equal((await controller.v1("changes", { method: "POST", session: owner, body: { change: { kind: "agent.approve", agentId } } })).status, 200);
+  await waitFor(() => agent.status().reconciled, { label: "the Agent connects" });
 });
 
 test("a write that fails in the Agent ends its connection and not the process it shares with the Controller", async (t) => {
@@ -131,7 +279,8 @@ test("a supervisor that can store neither its log nor its state keeps the servic
   const ended = runSupervisor({ stateDir: state, role: "controller", childArgs: ["--build", makeBuild(join(scratch, "build"), "v1"), "--origin", origin], env: isolatedCliEnv(scratch), log: (event) => logged.push(event) });
   await waitFor(() => logged.includes("supervisor-child-ready"), { label: "the service", timeoutMs: 15_000 });
   assert.equal((await fetch(`${origin}/healthz`)).status, 200);
-  assert.ok(logged.includes("supervisor-state-not-stored"));
+  assert.equal(logged.filter((event) => event === "supervisor-state-not-stored").length, 1);
+  assert.deepEqual(readdirSync(state).filter((name) => name.endsWith(".tmp")), []);
   process.emit("SIGTERM");
   assert.equal(await ended, 0);
 });

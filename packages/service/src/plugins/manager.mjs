@@ -39,7 +39,7 @@ import {
   validatePluginManifest,
 } from "@wyrd-company/kiroshi-service-contract";
 
-import { privateDirectory, readRecord, savePart, writePrivateFile, writeRecord } from "../extensions/store.mjs";
+import { heldRecord, privateDirectory, readRecord, savePart, writePrivateFile } from "../extensions/store.mjs";
 import { SETUP_MS, supportsSetup } from "../runtime/check.mjs";
 import { resolveContainedModulePath } from "../runtime/worker-host.mjs";
 import { fetchPackageSource, PackageSourceError, placeOf } from "./sources.mjs";
@@ -205,7 +205,7 @@ export function createPluginManager({
   // import must not erase which releases passed package verification, or open the activation gate.
   let verifiedForSetup = new WeakSet();
 
-  const savePlugins = () => writeRecord(pluginsFile, pluginStore);
+  const held = heldRecord(pluginsFile, pluginStore);
   /** Tells who listens that a plugin was `installed`, `updated` or `removed`. */
   const notifyChanged = (pluginId, change) => {
     for (const listener of [...pluginChangedListeners]) {
@@ -481,6 +481,7 @@ export function createPluginManager({
       content: { plugins },
       done() {
         pluginStore.plugins = plugins;
+        held.keep();
         verifiedForSetup.add(record.releases[record.version]);
         for (const [version, { packages }] of Object.entries(before?.releases ?? {})) {
           if (!Object.hasOwn(record.releases, version)) dropFiles(record.pluginId, version, packages);
@@ -498,6 +499,7 @@ export function createPluginManager({
       content: { plugins },
       done() {
         pluginStore.plugins = plugins;
+        held.keep();
         notifyChanged(pluginId, "removed");
         try {
           rmSync(join(installedRoot, pluginId), { recursive: true, force: true });
@@ -955,7 +957,7 @@ export function createPluginManager({
         revokedAt: nowIso(),
         revokedBy: actor.userId,
       };
-      savePlugins();
+      held.save();
       onTrustRevoked?.(pluginId, targetVersion);
       for (const listener of [...trustRevokedListeners]) {
         try {

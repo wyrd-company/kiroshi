@@ -30,7 +30,7 @@ test("only an authenticated session of the approved server can do thread work or
     },
   };
   const sessions = createAgentServerSessions({
-    store: { readPairings: () => ({}) }, connector, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
+    store: { readPairings: () => ({}), holdPairings: () => ({ save() {} }) }, connector, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
     onThreadEvent: (pairing, event) => events.push([pairing, event.threadId]),
   });
   t.after(() => sessions.close());
@@ -74,7 +74,7 @@ test("renewal keeps the old stream through a failed attempt and drains its host 
   const events = [];
   let opens = 0;
   const sessions = createAgentServerSessions({
-    store: { readPairings: () => ({}) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
+    store: { readPairings: () => ({}), holdPairings: () => ({ save() {} }) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
     retryBaseMs: 10,
     onThreadEvent: (_, event) => events.push(event.threadId),
     onObservation: (observation) => observations.push(observation.state),
@@ -135,7 +135,7 @@ test("when the server is down, retries back off without issuing thread or settin
   let offline = true;
   const retries = [];
   const sessions = createAgentServerSessions({
-    store: { readPairings: () => ({}) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
+    store: { readPairings: () => ({}), holdPairings: () => ({ save() {} }) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
     retryBaseMs: 10, retryMaxMs: 40,
     connector: {
       async descriptor() { if (offline) throw new Error("offline"); },
@@ -160,7 +160,7 @@ test("the first archived and active snapshots can take longer than an identity p
   const events = [];
   const threads = (prefix) => Array.from({ length: 10_000 }, (_, i) => ({ id: prefix + i, createdAt: "2026-01-01T00:00:00Z" }));
   const sessions = createAgentServerSessions({
-    store: { readPairings: () => ({}) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
+    store: { readPairings: () => ({}), holdPairings: () => ({ save() {} }) }, serverUrl: "http://localhost:1234", approvedEnvironmentId: "dev",
     probeMs: 50,
     onThreadEvent: (_, event) => events.push(event.threadId),
     connector: {

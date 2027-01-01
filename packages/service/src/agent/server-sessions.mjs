@@ -14,7 +14,7 @@ import { fileCredentialStore, generateDpopKey, memoryCredentialStore } from "@wy
 
 import { createPairingPolicy } from "../extensions/pairing-policy.mjs";
 import { classify, CLIENT_LABEL, createLibraryConnector, serverRefusal } from "../extensions/pairings.mjs";
-import { deleteRecord } from "../extensions/store.mjs";
+import { deleteRecord, logFailure } from "../extensions/store.mjs";
 
 const DEFAULT_PROBE_MS = 5_000;
 // The first live snapshot also waits for archived threads, which can number in the thousands.
@@ -111,7 +111,7 @@ export function createAgentServerSessions({
   let lastObservation = { state: "unconfirmed" };
   let closed = false;
 
-  const saveRecords = () => store.writePairings(records);
+  const saveRecords = store.holdPairings(records).save;
 
   let own = null;
   let monitor = null;
@@ -290,7 +290,12 @@ export function createAgentServerSessions({
           const session = await use(entry, (signal) => entry.connection.session(signal)).catch(() => null);
           if (session?.expiresAt && session.expiresAt !== record.tokenExpiry) {
             record.tokenExpiry = session.expiresAt;
-            saveRecords();
+            try {
+              saveRecords();
+            } catch (error) {
+              // The session works all the same. The next check tries again.
+              logFailure(log, "agent-pairing-not-stored", error);
+            }
           }
           if (entry.ending || closed) return;
           entry.reportedEnvironmentId = reported;
@@ -537,7 +542,6 @@ export function createAgentServerSessions({
         return { ok: false, reason: "identity_mismatch", expected: expectedEnvironmentId, observed: reported, deletion };
       }
 
-      await credStore.commit();
       const record = {
         pairingId,
         userId,
@@ -545,8 +549,15 @@ export function createAgentServerSessions({
         sessionId: session.sessionId,
         ...(session.expiresAt ? { tokenExpiry: session.expiresAt } : {}),
       };
-      records[pairingId] = record;
-      saveRecords();
+      try {
+        await credStore.commit();
+        records[pairingId] = record;
+        saveRecords();
+      } catch (error) {
+        await entry.connection.close().catch(() => {});
+        await credStore.clear().catch(() => {});
+        throw error;
+      }
       entry.record = record;
       entry.open = true;
       entry.reportedEnvironmentId = reported;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { signOutPerson } from "@wyrd-company/kiroshi-service-contract";
 
-import { readRecord, writeRecord } from "./store.mjs";
+import { heldRecord, logFailure, readRecord } from "./store.mjs";
 
 export const SESSION_PREFIX = "kiroshi_";
 /** How long a revoked or expired session is remembered, so a caller learns why it no longer works. */
@@ -35,12 +35,14 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
   const ownerSubjects = new Set(owners);
   const isConfiguredOwner = (user) => Boolean(issuer && user && user.issuer === issuer && ownerSubjects.has(user.subject));
 
+  const heldUsers = heldRecord(usersFile, users);
+  const heldSessions = heldRecord(sessionsFile, sessions);
   const saveSessions = () => {
     const now = clock();
     for (const [key, session] of Object.entries(sessions)) {
       if (Math.max(session.expiresAt, session.revokedAt ?? 0) + REMEMBER_MS < now) delete sessions[key];
     }
-    writeRecord(sessionsFile, sessions);
+    heldSessions.save();
   };
   const isLive = (session) => session.revokedAt === undefined && session.expiresAt > clock();
   const saw = (user) => {
@@ -48,10 +50,10 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
     if (user.lastSeenAt !== undefined && now - Date.parse(user.lastSeenAt) < SEEN_MS) return;
     user.lastSeenAt = new Date(now).toISOString();
     try {
-      writeRecord(usersFile, users);
+      heldUsers.save();
     } catch (error) {
-      // Nobody is refused for it. The next write stores it.
-      log("last-seen-not-stored", { message: error.message });
+      // Nobody is refused for it. Their next request tries again.
+      logFailure(log, "last-seen-not-stored", error);
     }
   };
   const publicUser = (user) => ({ userId: user.userId, name: user.name ?? null, email: user.email ?? null, issuer: user.issuer, subject: user.subject, owner: isConfiguredOwner(user) });
@@ -65,7 +67,7 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
         users[user.userId] = user;
       }
       Object.assign(user, { name: name ?? user.name ?? null, sharedName, email: email ?? user.email ?? null, verifiedEmail });
-      writeRecord(usersFile, users);
+      heldUsers.save();
       const token = `${SESSION_PREFIX}${randomBytes(32).toString("base64url")}`;
       const now = clock();
       const expiresAt = now + (client === "page" ? shortTtlMs : ttlMs);
