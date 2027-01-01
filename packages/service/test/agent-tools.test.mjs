@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { discoverTools } from "../src/agent/tool-server.mjs";
 import { openEvents } from "./support/extensions.mjs";
-import { checkTranscript } from "@wyrd-company/kiroshi-service-contract";
+import { checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { add, OPERATION, PLUGIN, SERVERS, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, waitFor } from "./support/policy-helpers.mjs";
 
@@ -74,6 +74,9 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   const session = await command(t, entry.transport, "one");
   const outside = await command(t, entry.transport, "");
   assert.deepEqual(await outside.list(), []);
+  const missing = JSON.parse((await outside.call("links_add", {})).content[0].text);
+  assert.ok(isApiValue("ApiError", missing, "1.6"));
+  assert.equal(missing.reason, "thread_context_missing");
   assert.deepEqual((await session.list()).map((tool) => tool.name), ["links_add"]);
   const reply = await session.call("links_add", { url: "here", threadId: "two", environmentId: "elsewhere" });
   assert.equal(reply.isError, undefined, JSON.stringify(reply));
@@ -99,6 +102,11 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   const framesOf = () => agent.transcripts().at(-1).frames;
   session.send({ id: "cancel", method: "tools/call", params: { name: "links_add", arguments: { url: "wait" } } });
   await waitFor(() => framesOf().some(({ message }) => message.type === "dispatch" && message.input.url === "wait"));
+  session.send({ id: "cancel", method: "tools/call", params: { name: "links_missing", arguments: {} } });
+  const duplicate = await waitFor(() => session.messages.find(({ id }) => id === "cancel"));
+  const repeated = JSON.parse(duplicate.result.content[0].text);
+  assert.ok(isApiValue("ApiError", repeated, "1.6"));
+  assert.equal(repeated.reason, "malformed_request");
   session.send({ method: "notifications/cancelled", params: { requestId: "cancel" } });
   await waitFor(() => framesOf().some(({ message }) => message.type === "terminated"));
   const base = (await controller.api("configuration", { session: owner })).body.base.latest;
@@ -110,9 +118,16 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   const updated = await update(controller, owner, updateFor(await offer("1.1.0", "save"), "update-links"));
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
   await waitFor(async () => (await session.list())[0]?.name === "links_save", { label: "new pin" });
-  const gone = await session.call("links_add", { url: "old" });
-  assert.equal(gone.isError, true);
-  assert.deepEqual(JSON.parse(gone.content[0].text), { code: "unavailable", message: "This tool is no longer available on this server." });
+  for (const name of ["links_add", "links_never_existed"]) {
+    const result = await session.call(name, { url: "old" });
+    assert.equal(result.isError, true);
+    const error = JSON.parse(result.content[0].text);
+    assert.ok(isApiValue("ApiError", error, "1.6"), JSON.stringify(error));
+    assert.deepEqual(error, {
+      code: "unavailable", reason: "not_assigned", target: { kind: "server", environmentId: "env-a" },
+      message: "This tool is not available on this server.",
+    });
+  }
   assert.ok(session.messages.some((message) => message.method === "notifications/tools/list_changed"));
   assert.equal((await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [] })).status, 200);
   await waitFor(() => entry === null, { label: "entry removed" });

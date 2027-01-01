@@ -159,6 +159,7 @@ export async function startAgent(
   });
 
   const tools = createToolServer({
+    environmentId: () => enrollment.approvedEnvironmentId,
     state: store.dir, serverSessions, log,
     async call({ plugin, tool }, threadId, input, signal) {
       const conn = activeConn;

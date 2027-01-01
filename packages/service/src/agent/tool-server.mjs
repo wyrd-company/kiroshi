@@ -59,7 +59,7 @@ export async function discoverTools(assignment, active, packages, workerHost, lo
   return entries;
 }
 
-export function createToolServer({ state, serverSessions, call, log }) {
+export function createToolServer({ state, serverSessions, environmentId, call, log }) {
   const path = join(state, "tools.sock");
   const transport = { type: "stdio", command: process.execPath, args: [fileURLToPath(new URL("./tool-command.mjs", import.meta.url)), path] };
   const clients = new Set();
@@ -102,7 +102,7 @@ export function createToolServer({ state, serverSessions, call, log }) {
         return;
       }
       if (!entry) {
-        send(client, { id, error: { code: "unavailable", message: "This tool is no longer available on this server." } });
+        send(client, { id, error: { code: "unavailable", reason: "not_assigned", target: { kind: "server", environmentId: environmentId() }, message: "This tool is not available on this server." } });
         return;
       }
       const abort = new AbortController();

@@ -77,7 +77,7 @@ When a plugin gives agents tools, every coding agent in a thread of that server 
 
 ### Use new tools in a thread that is already running
 
-A running thread keeps the tool list it started with when an owner adds or updates a plugin. If a tool was removed, the agent learns that it is no longer available on this server. To give the thread the new tools, press **Ctrl+K** (**Cmd+K** on macOS), choose **Restart agent session** and send your next message. The conversation stays. A new thread has the tools at once.
+A running thread keeps the tool list it started with when an owner adds or updates a plugin. If a tool was removed, the agent learns that it is not available on this server. To give the thread the new tools, press **Ctrl+K** (**Cmd+K** on macOS), choose **Restart agent session** and send your next message. The conversation stays. A new thread has the tools at once.
 
 ### In the sidebar
 
