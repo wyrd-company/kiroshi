@@ -627,10 +627,17 @@ async function people(world, ana) {
     record("adding as Required starts with setup first and no individual fields", initial?.settings.length === 0 && initial.first === true, initial);
 
     await ana.ab("scrollintoview", '.tabs-line a[href$="/people"]');
-    await press('.tabs-line a[href$="/people"]', "Using it");
+    await press('.tabs-line a[href$="/people"]', "Needs setup");
     await pause(1500);
+    for (const [who, name] of [["ana", "Ana Lee"], ["ben", "Ben Ortiz"]]) await world.setUp(who, pluginId, { name });
+    // The table reads again by itself after half a minute. Opening it again is faster.
+    await press('.tabs-line a:first-child', "Where it runs");
+    await press('.tabs-line a[href$="/people"]', "Finished");
+    await pause(2000);
   });
 
+  const states = await ana.evaluate('[...document.querySelectorAll(".plugin-people tbody tr")].map((row) => row.innerText.match(/Finished|Needs setup/u)?.[0]).join()');
+  record("People says who has finished and who still needs setup", states === "Finished,Finished,Needs setup,Needs setup", states);
   await ana.shoot("plugin-people");
   record("the plugin reports readiness without field or reminder choices", await ana.evaluate(`
     document.querySelectorAll(".plugin-people tbody tr").length === 4 &&

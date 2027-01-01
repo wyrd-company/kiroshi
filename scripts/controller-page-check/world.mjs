@@ -96,9 +96,10 @@ const PLUGINS = [
     id: "northwind.commit-identity",
     title: "Commit Identity",
     version: "1.4.0",
-    contract: "1.4",
+    contract: "1.6",
     where: "both",
     check: HELPER_CHECK,
+    setup: 'settings.name ? true : { name: "Commits need a name." }',
     access: ["config.read"],
     description: "Commits and pushes from your threads use your own name, email and SSH key.",
     settings: {
@@ -108,7 +109,6 @@ const PLUGINS = [
       defaultEmail: { type: "string", title: "Default email", own: true, suggest: "account.email", format: "email" },
       sshPublicKey: { type: "string", title: "SSH public key", own: true, format: "multiline" },
     },
-    suggestedRequired: ["name", "defaultEmail"],
     daysAgo: 8,
     weekly: 1870,
   },
@@ -126,20 +126,21 @@ const ON_GITHUB = [
 
 const REPOSITORIES = { "@northwind": "https://github.com/northwind", "@acme-robotics": "https://github.com/acme-robotics" };
 
-/** `settings` adds to the plugin's settings, `check` answers what is left to do on a `target`, `node` is the Node.js that it needs, and `notes` its changelog. */
-function writePackage(scratch, { name, id, title, version, where = "controller", icon, access, optional = [], description, settings = {}, suggestedRequired, ownerSettings, connections, contract = "1.3", check, keywords = ["kiroshi-plugin"], node, notes }) {
+/** `settings` adds to the plugin's settings, `check` answers what is left to do on a `target`, `setup` whether a person with these `settings` is ready, `node` is the Node.js that it needs, and `notes` its changelog. */
+function writePackage(scratch, { name, id, title, version, where = "controller", icon, access, optional = [], description, settings = {}, ownerSettings, connections, contract = "1.3", check, setup, keywords = ["kiroshi-plugin"], node, notes }) {
   const operation = (own) => ({ name: `${id}/v1/${own}`, input: { type: "object" }, result: { type: "object" }, access: [], thread: "none" });
   const kiroshi = {
     pluginId: id,
     hostApi: "^1.0.0",
     places: { controller: ["controller"], both: ["controller", "server"], servers: ["server"] }[where],
-    ...(icon ? { icon, uses: access } : { access: { required: access, optional } }),
-    configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings }, ...(suggestedRequired && { suggestedRequired }), ...(ownerSettings && { ownerSettings }) },
+    ...(icon && { icon }),
+    ...(contract === "1.6" ? { uses: access } : { access: { required: access, optional } }),
+    configuration: { title, description, settings: { shown: { type: "boolean", title: "Show it" }, ...settings }, ...(ownerSettings && { ownerSettings }) },
     ...(connections && { connections }),
     frontend: { module: "frontend.mjs" },
     backend: { runtime: "javascript", module: "backend.mjs", backendContract: contract, ...(where === "servers" && { requires: ["server-host"] }), operations: [operation("read"), ...(check ? [operation("left-to-do")] : [])], ...(check && { check: `${id}/v1/left-to-do` }) },
   };
-  const directory = writePluginPackage(join(scratch, `${id}-${version}`), { name, version, description, type: "module", keywords, ...(node && { engines: { node } }), kiroshi }, { "backend.mjs": `import { existsSync } from "node:fs";\nimport { delimiter, join } from "node:path";\nexport const invoke = ({ operation, target }) => [0, operation.endsWith("/left-to-do") ? (${check ?? "{}"}) : {}];\nexport const resume = (outcome) => [0, outcome];\n`, "frontend.mjs": "export default { register() {} };\n" });
+  const directory = writePluginPackage(join(scratch, `${id}-${version}`), { name, version, description, type: "module", keywords, ...(node && { engines: { node } }), kiroshi }, { "backend.mjs": `import { existsSync } from "node:fs";\nimport { delimiter, join } from "node:path";\nexport const invoke = ({ operation, target }) => [0, operation.endsWith("/left-to-do") ? (${check ?? "{}"}) : {}];\nexport const resume = (outcome) => [0, outcome];\n${setup ? `export const checkSetup = ({ settings }) => ${setup};\n` : ""}`, "frontend.mjs": "export default { register() {} };\n" });
   if (notes) writeFileSync(join(directory, "CHANGELOG.md"), notes);
   return directory;
 }
@@ -270,6 +271,13 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       },
       /** What the Controller tells somebody about the settings. */
       configuration: async (who) => (await controller.api("configuration", { session: sessions[who] })).body,
+      /** Somebody fills in what a plugin asks of them, in T3 Code. */
+      async setUp(who, id, settings) {
+        const session = sessions[who];
+        const { personal } = (await controller.api("configuration", { session })).body;
+        const { status, body } = await controller.api("configuration/personal", { method: "PUT", session, body: { expectedRevision: personal.revision, layers: [...personal.layers, { id: "personal", name: "Personal", plugins: { [id]: { enabled: true, settings } } }] } });
+        if (status !== 200) throw new Error(`The settings were not saved: ${JSON.stringify(body)}`);
+      },
       /** Makes a plugin optional as another owner while the first owner's page is still open. */
       async makeOptional(id, who, enabled) {
         const session = sessions[who];
