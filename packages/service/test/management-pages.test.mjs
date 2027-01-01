@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { createManagementPages } from "../src/extensions/ui/management-pages.js";
 import { add, PLUGIN, requestFor, stage, world, writePlugin } from "./support/adding.mjs";
 import { fakeDocument, FakeElement } from "./support/fake-dom.mjs";
-import { waitFor } from "./support/policy-helpers.mjs";
+import { waitFor, writePluginPackage } from "./support/policy-helpers.mjs";
 
 const configuration = { title: "Link Titles", settings: { when: { type: "string", title: "When to look", enum: ["on-thread-open", "on-demand"] } } };
 
@@ -71,6 +71,14 @@ test("approving a server says once what the code can do there", async (t) => {
   await waitFor(() => page.text().includes("What will run here"), { label: "the approval" });
   assert.match(page.text(), /Link Titles 1\.0\.0Other Things 1\.0\.0Their code runs with Kiroshi's own rights\./u);
   assert.doesNotMatch(page.text(), /can read/u);
+
+  // A plugin with only a browser part runs no code on the server.
+  const staged = await stage(controller, owner, { kind: "local", directory: writePluginPackage(join(here.scratch, "window"), { name: "@example/window", version: "1.0.0", type: "module", kiroshi: { pluginId: "example.window", hostApi: "^1.0.0", places: ["server"], configuration: { title: "Window Only", settings: {} }, frontend: { module: "frontend.mjs" } } }, { "frontend.mjs": "export default {};\n" }) });
+  assert.equal((await add(controller, owner, requestFor(staged, "add-window"))).status, 201);
+  const mixed = await open(t, controller, owner, "/controller/servers");
+  mixed.byId(`approve-${agentId}`).press();
+  await waitFor(() => mixed.text().includes("What will run here"), { label: "the next approval" });
+  assert.match(mixed.text(), /Window Only 1\.0\.0The code of Link Titles and Other Things runs with Kiroshi's own rights\./u);
 });
 
 test("Activity says plugins and choices in words", async (t) => {
@@ -83,6 +91,10 @@ test("Activity says plugins and choices in words", async (t) => {
   const changed = { ...layer, plugins: { ...layer.plugins, [PLUGIN]: { enabled: true, settings: { when: "on-thread-open" } } } };
   const saved = await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: revision, summary: `Changed the settings of ${PLUGIN}`, layer: changed, required: { [PLUGIN]: { settings: [], first: true } } } });
   assert.equal(saved.status, 201, JSON.stringify(saved.body));
+
+  // A short ID is not the end of another word.
+  const short = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { pluginId: "hanged", name: "@example/hanged", manifest: { configuration: { title: "Short Name", settings: {} } } }) });
+  assert.equal((await add(controller, owner, requestFor(short, "add-hanged"))).status, 201);
 
   const page = await open(t, controller, owner, "/controller/activity");
   for (const details of page.all().filter(({ tagName }) => tagName === "details")) {

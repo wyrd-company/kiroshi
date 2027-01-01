@@ -2,7 +2,7 @@
 import { applyChange, menu } from "./placement.js";
 import { historyDetails } from "./team-settings.js";
 import { ask, box, h, heading, icon, readable, tone } from "./dom.js";
-import { ago, codeCanRead, codeRuns, counted, listed, nameOf, placeName, placeState } from "./words.js";
+import { ago, codeCanRead, counted, listed, nameOf, placeName, placeState } from "./words.js";
 
 const personName = (user) => user.name || user.email || user.subject;
 const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -100,7 +100,8 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     }
     if (!answer.ok) return showToast("Kiroshi could not open the approval. Try again.", true);
     const { revision, fingerprint, replaces, exposure, plugins } = answer.body;
-    const rights = codeRuns(plugins.map(({ reach }) => reach).find((reach) => reach?.kind === "account"), plugins.length === 1 ? "Its" : "Their").trim();
+    const trusted = plugins.filter(({ reach }) => reach?.kind === "account");
+    const whose = trusted.length < plugins.length ? `The code of ${listed(trusted.map(nameOf))} runs` : trusted.length === 1 ? "Its code runs" : "Their code runs";
     ask({
       title: `Approve ${agent.name}?`,
       startAtTitle: true,
@@ -114,7 +115,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
           ? h("ul", { class: "plain exposure-list" }, plugins.map((plugin) =>
             h("li", {}, nameOf(plugin), " ", plugin.version)))
           : h("p", {}, "No plugin code will run here after approval."),
-        rights && h("p", {}, rights),
+        trusted.length > 0 && h("p", {}, `${whose} with Kiroshi's own rights.`),
       ].filter(Boolean),
       label: "Approve server",
       async act() {
@@ -288,7 +289,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       return { ...event, publication };
     });
     /** A change names a plugin by its ID. */
-    const named = (summary) => summary.replace(/[a-z0-9]+(?:[.-][a-z0-9]+)*/gu, (word) => (plugins.has(word) ? nameOf(plugins.get(word)) : word));
+    const named = (summary) => summary.replace(/(?<![\w.-])[a-z0-9]+(?:[.-][a-z0-9]+)*(?![\w-])/gu, (word) => (plugins.has(word) ? nameOf(plugins.get(word)) : word));
     const openRows = new Set([...page.querySelectorAll(".activity-row details[open]")].map(({ dataset }) => dataset.entry));
     const row = (entry) => {
       const { change, owner, at, person, kind, exposure, summary, revision } = entry;

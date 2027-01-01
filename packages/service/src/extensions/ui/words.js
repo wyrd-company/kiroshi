@@ -148,7 +148,7 @@ export function pluginState({ trust, assignedTargets, checks = [] }) {
 }
 
 /** What the code of a plugin can do, or nothing for one that is held to what it declares. */
-export const codeRuns = (reach, whose = "Its") => (reach?.kind === "account" ? `${whose} code runs with Kiroshi's own rights. ` : "");
+export const codeRuns = (reach) => (reach?.kind === "account" ? `Its code runs with Kiroshi's own rights. ` : "");
 
 /**
  * What a plugin's code can read: a sentence for its backend and one for its part in T3 Code, and what that
