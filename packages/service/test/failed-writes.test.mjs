@@ -2,7 +2,8 @@
 // log says what was not stored, and each goes on by itself when there is room again.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -336,4 +337,31 @@ test("a service whose log is a file on a full disk keeps running", { timeout: 30
   });
   await waitFor(() => child.exitCode !== null || fetch(`${origin}/healthz`).then(({ status }) => status === 200, () => false), { label: "the service", timeoutMs: 15_000 });
   assert.equal(child.exitCode, null);
+});
+
+test("an Agent retries an installation when its disk has room again", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent } = await here.agent(controller, owner, "a", { installationRetryMs: 100 });
+  const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
+  const { renameSync } = fs;
+  let full = true;
+  let attempts = 0;
+  const target = join(agent.packageStore.storeDir, "agent-packages", PLUGIN, "1.0.0");
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === target) attempts += 1;
+    if (full && to === target) throw Object.assign(new Error("No space left"), { code: "ENOSPC" });
+    return renameSync(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
+  await waitFor(() => attempts > 0 && controller.events.some(({ event, active }) => event === "agent-assignment-ack" && active === 0), { label: "the Agent could not store the package" });
+  full = false;
+  await waitFor(() => controller.events.some(({ event, active }) => event === "agent-assignment-ack" && active === 1), { label: "the Agent retried without restarting" });
+  assert.equal(agent.status().activePlugins.length, 1);
 });

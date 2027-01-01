@@ -1293,9 +1293,10 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
             manifest: validated.manifest,
           });
           active.push({ pluginId: assigned.pluginId, version: assigned.version });
-        } catch {
+        } catch (error) {
           rmSync(stageDir, { recursive: true, force: true });
-          rejected.push({ pluginId: assigned.pluginId, version: assigned.version, reason: "extraction_failed" });
+          const reason = error.code === "ENOSPC" || error.code === "EDQUOT" ? "disk_full" : "extraction_failed";
+          rejected.push({ pluginId: assigned.pluginId, version: assigned.version, reason });
         }
       }
 

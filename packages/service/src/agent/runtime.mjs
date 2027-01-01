@@ -60,6 +60,7 @@ export async function startAgent(
     resolver = null,
     heartbeatMs = AGENT_HEARTBEAT_MS,
     backoffBaseMs = DEFAULT_BACKOFF_BASE_MS,
+    installationRetryMs = 30_000,
     rejectedRetryMs = 60_000,
     backoffMaxMs = DEFAULT_BACKOFF_MAX_MS,
     handshakeMs = DEFAULT_HANDSHAKE_MS,
@@ -384,6 +385,7 @@ export async function startAgent(
       missedHeartbeats: 0,
       heartbeatTimer: null,
       handshakeTimer: null,
+      installationTimer: null,
       activePlugins: new Set(),
       latestAssignmentRevision: -1,
       packageRequests: new Map(), // integrity -> { chunks: Map<offset, Buffer>, resolve, reject, timer }
@@ -423,6 +425,7 @@ export async function startAgent(
         conn.pendingThreadOps.clear();
       },
       stopTimers() {
+        clearTimeout(conn.installationTimer);
         if (conn.handshakeTimer) {
           clearTimeout(conn.handshakeTimer);
           conn.handshakeTimer = null;
@@ -797,6 +800,30 @@ export async function startAgent(
       conn.sendFrame({ type: "hello", protocol: protocolVersion });
     });
 
+    // Retry only a disk-space failure, and only while this connection still owns the assignment.
+    function retryIfFull(message, result) {
+      if (!result.rejected.some(({ reason }) => reason === "disk_full")) return;
+      conn.installationTimer = setTimeout(() => {
+        if (!revoked && conn.phase === "reconciled" && conn.latestAssignmentRevision === message.revision) void install(message);
+      }, installationRetryMs);
+      conn.installationTimer.unref?.();
+    }
+
+    async function install(message) {
+      tools.cancelDiscovery();
+      try {
+        const syncResult = await syncAssignment(message.assignment);
+        if (!syncResult || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
+        if (revoked || message.revision !== conn.latestAssignmentRevision) return;
+        conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
+        conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: syncResult.active });
+        retryIfFull(message, syncResult);
+        tools.discover(message.assignment, syncResult.active, packageStore, workerHost);
+      } catch (error) {
+        log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
+      }
+    }
+
     const handleMessage = async (raw, binary) => {
       if (conn.phase === "closed") return;
       let message;
@@ -986,6 +1013,7 @@ export async function startAgent(
         // Send initial heartbeat immediately after reconciled so Controller has live sequence 1.
         conn.sendHeartbeat(serverObs);
         startHeartbeatLoop();
+        retryIfFull(message, syncResult);
         tools.discover(message.assignment, syncResult.active, packageStore, workerHost);
         // Flush any definitive stock-session rejections learned while reconnecting or offline for
         // pairings that the Controller still grants.
@@ -1104,18 +1132,9 @@ export async function startAgent(
           return;
         }
         case "assignment": {
-          tools.cancelDiscovery();
+          clearTimeout(conn.installationTimer);
           conn.latestAssignmentRevision = message.revision;
-          try {
-            const syncResult = await syncAssignment(message.assignment);
-            if (!syncResult || conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) return;
-            if (revoked || message.revision !== conn.latestAssignmentRevision) return;
-            conn.activePlugins = new Set(syncResult.active.map(pluginVersionKey));
-            conn.sendFrame({ type: "assignment_ack", revision: message.revision, active: syncResult.active });
-            tools.discover(message.assignment, syncResult.active, packageStore, workerHost);
-          } catch (error) {
-            log("agent-assignment-sync-failed", { agentId: enrollment.agentId, message: error?.message });
-          }
+          await install(message);
           return;
         }
         case "dispatch": {
