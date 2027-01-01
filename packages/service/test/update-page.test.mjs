@@ -218,6 +218,7 @@ test("the page names each server that the new version starts on, also for a plug
   const setup = await withPlugin(t, { manifest: { configuration } }, (here, controller, owner) => here.agent(controller, owner, "a"));
   const { here, npm, controller, owner, later } = setup;
   assert.equal((await controller.api(`plugins/${PLUGIN}`, { method: "DELETE", session: owner })).status, 200);
+  await here.agent(controller, owner, "b");
   const browserOnly = (version, places) => {
     const directory = writePluginPackage(join(here.scratch, `browser-${version}`), { name: "@example/kiroshi-links", version, keywords: ["kiroshi-plugin"], kiroshi: { pluginId: PLUGIN, hostApi: "^1.0.0", places, configuration, frontend: { module: "ui.mjs" } } }, { "ui.mjs": "export default {};\n" });
     npm.publish(directory);
@@ -234,11 +235,11 @@ test("the page names each server that the new version starts on, also for a plug
   await window.go("/controller");
   await waitFor(async () => (await window.refresh(), window.find("a", "Update ")), { label: "the page knows the newer version" });
   await window.follow("Update ");
-  await window.says("Starts to run on: server-a");
+  await window.says("Starts to run on: server-a and server-b");
   assert.doesNotMatch(window.text(), /Nobody has to do anything/u);
   window.press("Update to 3.1.0");
   await window.says("Link Titles 3.1.0 is installed", "server-a");
-  assert.deepEqual(await runsOn(), ["controller", "server-a"], "and it starts there and nowhere else");
+  assert.deepEqual(await runsOn(), ["controller", "server-a", "server-b"], "and it starts there and nowhere else");
 });
 
 test("the team settings that the new version does not accept are removed or corrected on the page, in the same change", async (t) => {

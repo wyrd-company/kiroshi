@@ -157,7 +157,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       ...useLines({ ...staged.plugin, uses: uses.filter((name) => !previous.uses.includes(name)) }).map((text) => line("add", "New:", text)),
       ...settings.map(({ key, title }) => line("add", "Each person can fill in:", title ?? key)),
       ...useLines({ ...previous, uses: previous.uses.filter((name) => !uses.includes(name)) }).map((text) => line("remove", "No longer:", text)),
-      ...offer.adds.map((target) => line("add", "Starts to run on:", placeName(target))),
+      ...(offer.adds.length ? [line("add", "Starts to run on:", listed(offer.adds.map(placeName)))] : []),
       ...blocked.map(({ target }) => line("remove", "Stops running on:", placeName(target))),
     ];
     return h(
