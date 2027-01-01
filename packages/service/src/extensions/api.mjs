@@ -22,6 +22,7 @@ import { JobError } from "./jobs.mjs";
 import { PairingError } from "./pairings.mjs";
 import { createPluginRoutes } from "./plugin-routes.mjs";
 import { CALLBACK_PATH } from "./config.mjs";
+import { LOGO } from "./controller-ui.mjs";
 import { SignInError } from "./signin.mjs";
 import { StoredSecretError } from "./stored-secrets.mjs";
 
@@ -265,7 +266,9 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
     "X-Content-Type-Options": "nosniff",
   };
 
-  const htmlPage = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.5}h2{font-size:1.1rem;margin-top:2rem}code{font-size:1.5rem;letter-spacing:.08em}.open{display:inline-block;padding:.6rem 1.1rem;border-radius:.5rem;background:#1d4ed8;color:#fff;font-weight:600;text-decoration:none}</style><h1>${escapeHtml(title)}</h1>${body}</html>\n`;
+  // The callback can have another origin than the Controller's pages, so it brings their look along.
+  const callbackStyle = `:root{color-scheme:light dark;--canvas:#faf8f6;--surface:#fff;--line:#e6dfd8;--text:#121324;--muted:#625c69;--accent:#d1004f;--on-accent:#fff}@media(prefers-color-scheme:dark){:root{--canvas:#010108;--surface:#0c0c14;--line:#262632;--text:#f7f3ef;--muted:#a8a3ac;--accent:#fc036a;--on-accent:#010108}}*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--canvas);color:var(--text);font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}header{display:flex;align-items:center;gap:12px;margin-bottom:24px;font-size:17px;font-weight:700}body>*{max-width:34rem;margin-inline:auto}main{padding:20px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}h1,h2{margin:0 0 8px;font-size:24px;font-weight:600;line-height:1.25}h2{margin-top:24px;font-size:16px}p{margin:0 0 12px}p:last-of-type{margin-bottom:0}code{font-size:24px;letter-spacing:.08em}.muted{color:var(--muted)}.open{display:inline-flex;align-items:center;min-height:34px;padding:4px 14px;border-radius:8px;background:var(--accent);color:var(--on-accent);font-weight:600;text-decoration:none}:focus-visible{outline:3px solid var(--text);outline-offset:2px}`;
+  const htmlPage = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${callbackStyle}</style><header>${LOGO}Kiroshi</header><main><h1>${escapeHtml(title)}</h1>${body}</main></html>\n`;
 
   function renderCallbackPage(page) {
     if (page.kind === "desktop") {
@@ -275,9 +278,9 @@ export function createApi({ origin, identity, callbackHost, accounts, signIn, pa
         `<p>You signed in as <strong>${escapeHtml(account)}</strong>.</p>` +
           `<p><a class="open" id="open-t3-code" href="${escapeHtml(page.link)}">Open T3 Code</a></p>` +
           "<h2>T3 Code does not open?</h2>" +
-          "<p>In the T3 Code window that waits for you, choose <strong>Enter a code</strong> under Settings → Plugins, and type this. It also works when T3 Code runs on another computer.</p>" +
+          "<p>In the T3 Code window that waits for you, choose <strong>Enter the code from the browser</strong> and type this. It also works when T3 Code runs on another computer.</p>" +
           `<p><code>${escapeHtml(page.code)}</code></p>` +
-          "<p>Type it only where you started signing in yourself. If someone else asks you for it, close this page.</p>" +
+          "<p class=\"muted\">Type it only where you started signing in yourself. If someone else asks you for it, close this page.</p>" +
           `<script src="${CALLBACK_SCRIPT_PATH}"></script>`,
       );
     }

@@ -2,7 +2,7 @@
 import { applyChange, menu } from "./placement.js";
 import { historyDetails } from "./team-settings.js";
 import { ask, box, h, heading, icon, readable, tone } from "./dom.js";
-import { ago, codeCanRead, counted, listed, nameOf, placeName, placeState } from "./words.js";
+import { ago, codeCanRead, codeRuns, counted, listed, nameOf, placeName, placeState } from "./words.js";
 
 const personName = (user) => user.name || user.email || user.subject;
 const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -44,8 +44,8 @@ function serverSetup(firstServer) {
     fingerprintHelp(),
   ];
   return firstServer
-    ? h("section", { class: "panel server-setup" }, h("h2", {}, "No servers yet"), steps)
-    : h("details", { class: "panel server-setup" }, h("summary", {}, "How to add a server", icon("next")), steps);
+    ? h("section", { class: "panel" }, h("h2", {}, "No servers yet"), steps)
+    : h("details", { class: "panel expands" }, h("summary", {}, "How to add a server", icon("next")), steps);
 }
 
 export function createManagementPages({ page, api, configuration, showToast, showWaiting }) {
@@ -100,7 +100,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     }
     if (!answer.ok) return showToast("Kiroshi could not open the approval. Try again.", true);
     const { revision, fingerprint, replaces, exposure, plugins } = answer.body;
-    const target = { kind: "agent", label: agent.name };
+    const rights = codeRuns(plugins.map(({ reach }) => reach).find((reach) => reach?.kind === "account"), plugins.length === 1 ? "Its" : "Their").trim();
     ask({
       title: `Approve ${agent.name}?`,
       startAtTitle: true,
@@ -112,9 +112,9 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         h("h3", {}, "What will run here"),
         plugins.length
           ? h("ul", { class: "plain exposure-list" }, plugins.map((plugin) =>
-            h("li", {}, h("strong", {}, nameOf(plugin), " ", plugin.version),
-              readable(codeCanRead(plugin, [{ target, reach: plugin.reach }]), "Its code can read only what the plugin declares."))))
+            h("li", {}, nameOf(plugin), " ", plugin.version)))
           : h("p", {}, "No plugin code will run here after approval."),
+        rights && h("p", {}, rights),
       ].filter(Boolean),
       label: "Approve server",
       async act() {
@@ -214,13 +214,12 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       const actions = isOwner() && menu(`more-${agent.agentId}`, `More for ${agent.name}`, [
         ["Groups…", () => groups(agent)], ["Remove…", () => forget(agent, assigned)],
       ]);
-      const report = agent.acknowledged?.active.map(({ pluginId, version }) => `${pluginId} ${version}`);
+      const older = installed.servers?.find(({ agentId }) => agentId === agent.agentId)?.older && `Still on Kiroshi ${agent.runtime.kiroshi}`;
       return h("li", { class: "item item-server" }, mark("server"), h("div", {},
         h("details", { class: "server-details" }, h("summary", { id: `server-${agent.agentId}` }, h("strong", {}, agent.name)),
-          muted(`${agent.agentId} · ${agent.server.environmentId}`), h("code", {}, agent.fingerprint),
-          agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Kiroshi ${agent.runtime.kiroshi} · Node ${agent.runtime.node}`),
-          report && muted(`${agent.connected ? "Last confirmed" : "Before disconnecting"}: ${listed(report) || "no plugins"}`)),
-        description && h("p", {}, description), detail && muted(detail),
+          h("code", {}, agent.fingerprint),
+          agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Kiroshi ${agent.runtime.kiroshi} · Node ${agent.runtime.node}`)),
+        description && h("p", {}, description), older && muted(older), detail && muted(detail),
         agent.ownSession === false && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
           h("a", { href: "https://wyrd.foo/docs/kiroshi/agent-tools#on-the-server", target: "_blank", rel: "noopener noreferrer" }, "How to enable tools")])),
         h("div", { class: "actions" }, agent.tags.length > 0 && h("span", { class: "muted" }, listed(agent.tags)), idle ? h("span", { class: "muted" }, state.label) : tone(state.tone, state.label), actions), icon("next"));
@@ -229,7 +228,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       list(requests.map((agent) => h("li", { class: "item" }, mark("server"), h("div", {}, h("strong", {}, agent.name), muted(agent.fingerprint)),
         agent.waiting ? muted("Waiting for the Agent to ask again") :
           h("button", { class: "btn", type: "button", id: `again-${agent.agentId}`, onclick: () => again(agent) }, "Allow it to ask again")))));
-    const ended = sessions.length > 0 && h("details", { class: "panel" }, h("summary", {}, "Ended sessions"),
+    const ended = sessions.length > 0 && h("details", { class: "panel expands" }, h("summary", {}, "Ended sessions", icon("next")),
       sessions.map((session) => h("div", { class: "rule" }, h("strong", {}, session.environmentId), h("p", {}, h("code", {}, session.sessionId)),
         muted(session.state === "deleted" ? "Local copy deleted" : "Local deletion unconfirmed"),
         session.tokenExpiry && muted(["Last known expiry ", time(session.tokenExpiry)]),
@@ -288,6 +287,8 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       team.delete(publication);
       return { ...event, publication };
     });
+    /** A change names a plugin by its ID. */
+    const named = (summary) => summary.replace(/[a-z0-9]+(?:[.-][a-z0-9]+)*/gu, (word) => (plugins.has(word) ? nameOf(plugins.get(word)) : word));
     const openRows = new Set([...page.querySelectorAll(".activity-row details[open]")].map(({ dataset }) => dataset.entry));
     const row = (entry) => {
       const { change, owner, at, person, kind, exposure, summary, revision } = entry;
@@ -307,9 +308,9 @@ export function createManagementPages({ page, api, configuration, showToast, sho
       const entryKey = JSON.stringify([kind, at, revision, id, change?.agentId, person?.userId]);
       const earlier = entry.publication && historyDetails(entry.publication, configuration, installed, request, showToast);
       return h("li", { class: "item activity-row" }, body || stores || summary || earlier
-        ? h("details", { "data-entry": entryKey, open: openRows.has(entryKey), ontoggle: ({ currentTarget }) => { if (earlier && currentTarget.open) void earlier.load(); } },
-          h("summary", { id: `activity-${encodeURIComponent(entryKey)}` }, line),
-          h("div", { class: "activity-details" }, summary && muted(summary), earlier && earlier.content, stores && muted(listed(stores)), body))
+        ? h("details", { class: "expands", "data-entry": entryKey, open: openRows.has(entryKey), ontoggle: ({ currentTarget }) => { if (earlier && currentTarget.open) void earlier.load(); } },
+          h("summary", { id: `activity-${encodeURIComponent(entryKey)}` }, line, icon("next")),
+          h("div", { class: "activity-details" }, summary && muted(named(summary)), earlier && earlier.content, stores && muted(listed(stores)), body))
         : h("div", { class: "activity-static" }, line));
     };
     const entries = [...events, ...team.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

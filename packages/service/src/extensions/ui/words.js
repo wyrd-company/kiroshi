@@ -120,7 +120,7 @@ const NOT_KNOWN = {
 /** What is left to do for a plugin on a place where it runs, from what its check found. */
 export function checkState(result) {
   if (result.state === "action-needed") return { tone: "warning", label: "One step left", detail: result.title };
-  if (result.state === "ready") return { ...STATES.active, detail: "Nothing is left to do here." };
+  if (result.state === "ready") return STATES.active;
   return { tone: result.reason === "not_checked" ? "neutral" : "warning", label: "Running, not checked", detail: NOT_KNOWN[result.reason] };
 }
 
@@ -146,6 +146,9 @@ export function pluginState({ trust, assignedTargets, checks = [] }) {
   if (unchecked.length > 0) return { tone: "neutral", label: "Running, not checked", detail: `Kiroshi has not checked ${listed(unchecked)} yet` };
   return { tone: "success", label: "Working" };
 }
+
+/** What the code of a plugin can do, or nothing for one that is held to what it declares. */
+export const codeRuns = (reach, whose = "Its") => (reach?.kind === "account" ? `${whose} code runs with Kiroshi's own rights. ` : "");
 
 /**
  * What a plugin's code can read: a sentence for its backend and one for its part in T3 Code, and what that

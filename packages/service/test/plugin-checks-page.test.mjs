@@ -54,7 +54,7 @@ test("an owner sees the step that is left on a server, runs it there and sees th
 
   writeFileSync(helperOn(scratch, agentId), "");
   window.press("Check again");
-  await window.says("Running", "Nothing is left to do here.");
+  await window.says("server-aT3 Code serverRunning");
   assert.deepEqual(await found(), { state: "ready" });
   assert.equal(window.find("button", "Show it"), undefined);
   assert.equal(window.find("dialog", ""), undefined, "the dialog is closed");
@@ -73,7 +73,7 @@ test("a check that says nothing leaves the plugin running, with the reason and a
   window.press("Check again");
   await window.says("Checking…");
   window.press("Checking…");
-  await window.says("Nothing is left to do here.");
+  await window.says("server-aT3 Code serverRunning");
   assert.equal(window.sent.filter(({ path }) => path.endsWith("/check")).length, 1, "one press, one check");
   await window.go("/controller");
   await window.says("Working");

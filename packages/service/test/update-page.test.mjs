@@ -55,7 +55,8 @@ test("an owner sees on the start page that an update is there, reads what it cha
   await window.follow("Review update");
   await window.says("Update Link Titles to 1.1.0", "You have 1.0.0.", "Built from github.com/example/links", "1.1.0, yesterday", "Closed issues are struck through.");
   await window.says("New: Read data for threads, the team or each person", "New: Read the thread it runs in", "Each person can fill in: Your handle", "No longer: Keep data for threads, the team or each person");
-  await window.says("More than before", "1.0.0 had no part in T3 Code.", "On the Kiroshi Controller's machine, its code can read everything", "In T3 Code, it can do everything that T3 Code's own window can do.");
+  await window.says("Its code runs with Kiroshi's own rights. Install it only if you trust example. You cannot go back to 1.0.0 afterwards.");
+  assert.doesNotMatch(window.text(), /can read/u);
   await window.says("You cannot go back to 1.0.0 afterwards.");
   assert.doesNotMatch(window.text(), /The first version/u, "what is installed already is not new");
   await window.hear();
@@ -88,7 +89,7 @@ test("an update that leaves the Controller distinguishes the installation check 
   const window = await openWindow(t, setup.controller, setup.owner);
   await released(setup, window, writePlugin(setup.here.scratch, "1.1.0", { manifest: { configuration, places: ["server"] }, backend: { requires: ["server-host"] } }));
   await window.follow("Update ");
-  await window.says("Stops running on: Kiroshi Controller", "The Controller still loads the code", "On server-a, its code can read everything", "Everything Kiroshi stores");
+  await window.says("Stops running on: Kiroshi Controller", "Its code runs with Kiroshi's own rights.");
   assert.doesNotMatch(window.text(), /On the Kiroshi Controller's machine/u);
 });
 

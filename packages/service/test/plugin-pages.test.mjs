@@ -117,7 +117,7 @@ test("adding a required plugin without required settings leaves everyone finishe
   const npm = await startNpm(t);
   const controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
-  publish(npm, here);
+  publish(npm, here, { manifest: { access: undefined, uses: ["config.read"] }, backend: { backendContract: "1.6" } });
   const window = await openWindow(t, controller, owner);
   await window.go(LISTED);
   await window.says("Who uses it");
@@ -280,7 +280,7 @@ test("a place that waits for the owner is shown with what the code can read ther
   await installLocalPlugin(controller, owner, plugin(PLUGIN, "Link Titles"));
   await installLocalPlugin(controller, owner, plugin("example.other", "Other Things"));
 
-  // The server had an older Node.js when the owner placed the plugin everywhere, and comes back with one that fits.
+  // The server had an older Node.js when the owner chose it for the plugin, and comes back with one that fits.
   await here.stop(enrolled.agent);
   await here.stop(controller);
   const file = join(controller.state, "controller", "agents.json");
@@ -288,7 +288,7 @@ test("a place that waits for the owner is shown with what the code can read ther
   kept.agents[0].runtime.node = "22.0.0";
   writeFileSync(file, JSON.stringify(kept));
   controller = await here.again(controller);
-  for (const pluginId of [PLUGIN, "example.other"]) await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId, places: "everywhere" });
+  for (const pluginId of [PLUGIN, "example.other"]) await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId, places: [{ kind: "controller" }, { kind: "agent", agentId: enrolled.agentId }] });
   const agent = await startAgent(enrolled.config, { connector: here.servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
   here.running.add(agent);
   await waitFor(() => agent.status().reconciled, { label: "the server is back" });

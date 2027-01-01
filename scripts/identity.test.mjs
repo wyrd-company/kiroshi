@@ -37,7 +37,7 @@ describe("Kiroshi identity files", () => {
   });
 
   test("every other file with the logo draws the same shapes", () => {
-    const large = ["docs/user/assets/brand/logo.svg", "docs/user/assets/brand/logo-dark.svg", "docs/user/assets/brand/mark-dark.svg", "docs/user/assets/brand/social-image.svg", "packages/service/src/extensions/ui/index.html", "packaging/devcontainer-feature/src/kiroshi/logo.svg"];
+    const large = ["docs/user/assets/brand/logo.svg", "docs/user/assets/brand/logo-dark.svg", "docs/user/assets/brand/mark-dark.svg", "docs/user/assets/brand/social-image.svg", "packages/service/src/extensions/controller-ui.mjs", "packaging/devcontainer-feature/src/kiroshi/logo.svg"];
     for (const [drawing, files] of [[KIROSHI_MARK, large], [KIROSHI_MARK_SMALL, ["docs/user/assets/brand/favicon.svg"]]]) {
       for (const file of files) {
         const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");

@@ -75,7 +75,9 @@ test("the People form keeps concurrent edits and sends a required map only when 
   const required = { settings: [], first: true };
   assert.deepEqual((await base()).required[PLUGIN], required);
   assert.deepEqual((await base()).layer.plugins[PLUGIN].settings, { greeting: "Welcome" });
-  await window.says("Finished");
+  // A plugin made for 0.6 cannot say whether a person is ready.
+  await window.says("Using it");
+  assert.doesNotMatch(window.text(), /Finished|Needs setup/u);
 
   at("use-off").choose();
   lost = true;

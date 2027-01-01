@@ -1,10 +1,10 @@
-// The page that updates one plugin: what is new, what changes for people and what the new code can read, the
-// servers and team settings it does not fit, and one button.
+// The page that updates one plugin: what is new, what changes for people, the servers and team settings it does
+// not fit, and one button.
 import { createCorrections } from "./corrections.js";
-import { box, h, heading, icon, readable } from "./dom.js";
+import { box, h, heading, icon } from "./dom.js";
 import { notes } from "./notes.js";
-import { ADD, back, byStaged, codeWords, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { countedInstall, useLines, lacks, listed, nameOf, organizationOf, originOf, placeName, remedy, siteOf, sourceOf, targetKey, whyNot, whyUnread } from "./words.js";
+import { ADD, back, byStaged, HOME, mark, newId, pluginAddress } from "./pieces.js";
+import { codeRuns, countedInstall, useLines, lacks, listed, nameOf, organizationOf, originOf, placeName, publisherOf, remedy, siteOf, sourceOf, targetKey, whyNot, whyUnread } from "./words.js";
 
 /** What an author does with a package that holds the version that is installed. */
 export const RAISE = "To install a change, give it a higher version.";
@@ -148,9 +148,9 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     );
   }
 
-  /** What changes for people and where the plugin runs, and what the new version's code can read. */
+  /** What changes for people and where the plugin runs. */
   function changesPanel() {
-    const { installed: before, plugin: { uses }, settings, grows, blocked, offer, places } = staged;
+    const { installed: before, plugin: { uses }, settings, blocked, offer } = staged;
     const previous = installed(pluginId);
     const line = (symbol, label, text) => h("li", {}, icon(symbol), h("span", {}, h("b", {}, label), " ", text));
     const changes = [
@@ -160,15 +160,11 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       ...offer.adds.map((target) => line("add", "Starts to run on:", placeName(target))),
       ...blocked.map(({ target }) => line("remove", "Stops running on:", placeName(target))),
     ];
-    const more = [...(grows.includes("browser-bundle") ? [`${before} had no part in T3 Code.`] : []), ...(grows.includes("javascript") ? [`${before} could read only what it declared.`] : [])];
     return h(
       "section",
       { class: "panel" },
       h("h2", {}, "What it uses"),
       changes.length > 0 ? h("ul", { class: "changes" }, changes) : h("p", {}, `The same as ${before}. Nobody has to do anything.`),
-      h("h3", {}, "What its code can read"),
-      more.length > 0 && box("warning", "More than before", more.join(" ")),
-      readable(codeWords(staged, offer.confirm, places)),
     );
   }
 
@@ -241,13 +237,14 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
 
     return h(
       "form",
-      { class: "stack", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void submit(); } },
+      { class: "stack plugin-form", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void submit(); } },
       stops && blockedBox(plugin, version),
       !(staged.again && staged.notes.length === 0) && newsPanel(published),
       changesPanel(),
       corrections && h("section", { class: "panel" }, corrections.element),
+      !isKept && h("p", { class: "muted" }, `${codeRuns(staged.controllerReach)}Install it only if you trust ${publisherOf(published) ?? "its author"}. You cannot go back to ${staged.again ? "what is installed now" : plugin.version} afterwards.`),
       problem,
-      h("div", { class: "actions" }, !isKept && button, h("a", { class: "btn", href: pluginAddress(pluginId) }, stops ? `Keep ${plugin.version}` : "Not now"), !isKept && h("span", { class: "muted" }, staged.again ? "You cannot go back to what is installed now." : `You cannot go back to ${plugin.version} afterwards.`)),
+      h("div", { class: "actions" }, h("a", { class: "btn", href: pluginAddress(pluginId) }, stops ? `Keep ${plugin.version}` : "Not now"), !isKept && button),
     );
   }
 
@@ -263,7 +260,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       `Update ${name}`,
       link,
       h("div", { class: "page-head plugin-head" }, mark(staged?.plugin ?? plugin, true), h("div", {}, h("h1", { id: "page-title", tabindex: "-1" }, staged?.again ? `Install ${name} again` : `Update ${name}${version ? ` to ${version}` : ""}`), h("p", {}, `You have ${plugin.version}. `, staged?.again && countedInstall(staged.source, version)), staged && byStaged(staged))),
-      h("div", { class: "stack narrow" }, staged ? (form ??= makeForm(plugin)) : (notice ?? h("p", { class: "muted", role: "status" }, "Fetching the new version and checking it…"))),
+      h("div", { class: "stack" }, staged ? (form ??= makeForm(plugin)) : (notice ?? h("p", { class: "muted", role: "status" }, "Fetching the new version and checking it…"))),
     );
   }
 

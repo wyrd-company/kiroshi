@@ -12,6 +12,7 @@ import { createSources } from "./plugin-sources.js";
 import { createUpdatePage, RAISE } from "./update-page.js";
 import {
   codeCanRead,
+  codeRuns,
   countedInstall,
   counted,
   descriptionOf,
@@ -354,7 +355,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       h("div", { class: "toolbar" }, h("div", { class: "search" }, icon("search"), search), sources.element),
       status,
       results,
-      h("div", {}, h("button", { type: "button", class: "btn-quiet", id: "package-add", onclick: () => packages.open() }, "Add from a folder or registry")),
+      h("p", { class: "muted" }, h("button", { type: "button", class: "btn-quiet", id: "package-add", onclick: () => packages.open() }, "Add from a folder or registry")),
     ];
     let drawn = false;
     return {
@@ -498,11 +499,11 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const { element: users } = useChoices(chosen.use, (use) => { chosen.use = use; });
       return h(
         "form",
-        { class: "stack plugin-add", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void add(); } },
+        { class: "stack plugin-add plugin-form", onsubmit: (event) => { event.preventDefault(); if (!button.disabled) void add(); } },
         usesPanel(plugin),
         h("section", { class: "panel" }, users),
         h("section", { class: "panel" }, places.element),
-        h("p", { class: "muted" }, `${staged.controllerReach?.kind === "account" ? "Its code runs with Kiroshi's own rights. " : ""}Add it only if you trust ${publisherOf(plugin) ?? "its author"}.`),
+        h("p", { class: "muted" }, `${codeRuns(staged.controllerReach)}Add it only if you trust ${publisherOf(plugin) ?? "its author"}.`),
         problem,
         h("div", { class: "actions" }, h("a", { class: "btn", href: ADD }, "Cancel"), button),
       );

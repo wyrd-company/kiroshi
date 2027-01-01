@@ -96,7 +96,7 @@ test("the visible People table refreshes while the owner keeps editing", async (
   const take = (path) => waiting.find((request) => request.path === path);
   await answer(reads()[0], config);
   assert.equal(take("/api/plugins").headers["Kiroshi-Api-Version"], "1.6", "the Controller page keeps the plugin API version");
-  await answer(take("/api/plugins"), { plugins: [{ pluginId, packageName: "example-links", use: "required", configuration: { title: "Link Titles" } }] });
+  await answer(take("/api/plugins"), { plugins: [{ pluginId, packageName: "example-links", use: "required", tellsSetup: true, configuration: { title: "Link Titles" } }] });
   await answer(take("/api/v1/policies"), { policies: [], bindings: [] });
   await answer(take(path), roster(false));
   assert.match(view.textContent, /BenNeeds setup/u);

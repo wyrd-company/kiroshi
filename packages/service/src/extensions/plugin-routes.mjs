@@ -6,6 +6,8 @@ import { acceptsVersion, API_VERSION_HEADER, assignmentIn, authorizeRead, availa
 import { HostOperationConfigError } from "../plugins/connections.mjs";
 import { apiErrorHttpStatus } from "../plugins/dispatcher.mjs";
 import { disclosureOf } from "../plugins/listing.mjs";
+import { supportsSetup } from "../runtime/check.mjs";
+import { serviceVersion } from "../version.mjs";
 import { createCatalogApi } from "./catalog-api.mjs";
 import { StoredSecretError } from "./stored-secrets.mjs";
 
@@ -234,6 +236,8 @@ export function createPluginRoutes({
                   }),
                   update: updates.updateOf(entry),
                   newerVersions: entry.retainedVersions.filter((version) => comparePackageVersions(version, entry.version) > 0),
+                  // An older plugin cannot tell Kiroshi who is ready.
+                  tellsSetup: supportsSetup(manifest.backend),
                   placeKinds: manifest.release.places,
                   places: placeOptions(model, entry.pluginId, manifest.release),
                   source: entry.pinned.source,
@@ -260,7 +264,7 @@ export function createPluginRoutes({
             confirmedStores,
           };
         });
-        const servers = user.owner ? model.agents.filter(({ state }) => state === "approved").map(({ agentId, name, tags }) => ({ agentId, name, tags })) : undefined;
+        const servers = user.owner ? model.agents.filter(({ state }) => state === "approved").map(({ agentId, name, tags, runtime }) => ({ agentId, name, tags, older: runtime !== undefined && comparePackageVersions(runtime.kiroshi, serviceVersion()) < 0 })) : undefined;
         return [200, { revision: model.revision, startupValidated: plugins.isStartupValidated(), plugins: installed, targetReach, servers }];
       },
     ],

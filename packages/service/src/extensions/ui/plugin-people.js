@@ -73,7 +73,7 @@ export function createPeople({ pluginId, configuration, request, errorOf, instal
   const nameOf = ({ name, email, subject }) => name || email || subject;
 
   function drawPeople() {
-    const waiting = saved === "required";
+    const waiting = saved === "required" && installed()?.tellsSetup;
     const row = ({ user, enabled, finished }) => {
       const name = nameOf(user);
       let state;

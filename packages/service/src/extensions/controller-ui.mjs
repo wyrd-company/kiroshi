@@ -15,6 +15,9 @@ export const SIGNED_IN_PATH = "/controller/signed-in";
 /** The addresses of the Controller's page. Its script shows what belongs to each. */
 const PAGES = /^\/controller(?:\/|\/plugins(?:\/.+)?|\/(?:servers|people|activity))?$/u;
 
+/** Kiroshi's sign, which every page of the service shows. */
+export const LOGO = `<svg class="brand-mark" viewBox="290 170 760 900" width="24" height="28" aria-hidden="true"><path fill="currentColor" d="M310 479 406 383 406 708 310 804ZM444 333 585 192 585 529 444 670ZM458 872 585 745 585 919 458 1046ZM621 703 661 663 778 663 1025 919 837 919Z"/><path fill="#fc036a" d="M310 856 806 360 1020 360 751 622 663 622 310 975Z"/></svg>`;
+
 const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "ui");
 
 const ASSETS = new Map([
@@ -61,6 +64,7 @@ export function createControllerUi({ origin, log = () => {} }) {
     const file = join(UI_DIR, meta.file);
     const body = route === CONTROLLER_UI_PREFIX
       ? Buffer.from(readFileSync(file, "utf8")
+        .replace("{{logo}}", LOGO)
         .replace("{{encodedVersion}}", encodeURIComponent(serviceVersion()))
         .replace("{{version}}", serviceVersion()))
       : readFileSync(file);

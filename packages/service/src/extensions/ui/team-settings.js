@@ -1,4 +1,5 @@
 // Team settings travel together. A file cannot change its own publication metadata or the revision it replaces.
+import { choiceLabel } from "./choice-label.js";
 import { linesOf } from "./setting-controls.js";
 import { ask, h, icon } from "./dom.js";
 import { menu } from "./placement.js";
@@ -10,30 +11,33 @@ const print = (value) => value === undefined ? "Not set" : typeof value === "boo
 /** The same comparison appears before an import and in Activity. Lists and structured settings replace as a whole. */
 function comparison(previous, next, plugins) {
   const lines = [];
-  const add = (title, a, b) => {
+  const add = (title, a, b, choices) => {
     if (print(a) === print(b)) return;
-    lines.push(h("div", { class: "setting-change" }, h("strong", {}, title), h("div", {}, h("del", {}, print(a)), " → ", h("ins", {}, print(b)))));
+    const say = (value) => (choices?.includes(value) ? choiceLabel(value, choices) : print(value));
+    lines.push(h("div", { class: "setting-change" }, h("strong", {}, title), h("div", {}, h("del", {}, say(a)), " → ", h("ins", {}, say(b)))));
   };
+  const titleOf = (id) => nameOf(plugins.find(({ pluginId }) => pluginId === id) ?? { pluginId: id });
   const keys = (a, b) => new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
   const before = fields(previous);
   const after = fields(next);
   for (const id of keys(before.layer.plugins, after.layer.plugins)) {
     const plugin = plugins.find(({ pluginId }) => pluginId === id);
-    const title = plugin ? nameOf(plugin) : id;
+    const title = titleOf(id);
     const a = before.layer.plugins[id];
     const b = after.layer.plugins[id];
     add(`${title}, on by default`, a?.enabled, b?.enabled);
     for (const key of keys(a?.settings, b?.settings)) {
-      add(`${title}, ${plugin?.configuration?.settings?.[key]?.title ?? key}`, a?.settings?.[key], b?.settings?.[key]);
+      const rules = plugin?.configuration?.settings?.[key];
+      add(`${title}, ${rules?.title ?? key}`, a?.settings?.[key], b?.settings?.[key], rules?.enum);
     }
   }
   add("Team settings name", before.layer.name, after.layer.name);
   // A 0.6.1 file can still list setup choices. Publication keeps only which plugins are required.
   for (const id of keys(before.required, after.required)) {
-    add(`${id}, Required`, Object.hasOwn(before.required, id), Object.hasOwn(after.required, id));
+    add(`${titleOf(id)}, Required`, Object.hasOwn(before.required, id), Object.hasOwn(after.required, id));
   }
   for (const [key, label] of [["schemas", "Rules"], ["locked", "Same for everyone"], ["owner", "Only for owners"]]) {
-    for (const id of keys(before[key], after[key])) add(`${id}, ${label}`, before[key][id], after[key][id]);
+    for (const id of keys(before[key], after[key])) add(`${titleOf(id)}, ${label}`, before[key][id], after[key][id]);
   }
   return lines;
 }
