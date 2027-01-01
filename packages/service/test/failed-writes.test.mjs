@@ -249,7 +249,7 @@ test("a changed setting reaches the coding agents' tools although the Controller
     directory: writePlugin(here.scratch, "1.0.0", { manifest: { access: undefined, uses: ["agent.tools"], places: ["server"] }, backend: { backendContract: "1.6", operations: [] }, code: "export const tools = () => [];" }),
   });
   assert.equal((await add(controller, owner, requestFor(staged, "add-links", "everywhere", "off"))).status, 201);
-  await waitFor(() => agent.status().activePlugins.length === 1, { label: "the plugin runs" });
+  await waitFor(() => controller.events.some(({ event, active }) => event === "agent-assignment-ack" && active === 1), { label: "the Controller recorded the running plugin" });
 
   const { revision } = (await controller.api("configuration", { session: owner })).body.base.latest;
   const disk = stopWritesAfter(99, { before: "agents.json", once: true });
