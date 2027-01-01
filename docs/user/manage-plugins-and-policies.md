@@ -20,7 +20,7 @@ To do the same from a program, see [Manage plugins from a program](manage-plugin
 4. Keep **Everywhere it can run**, which includes servers that you approve later, or choose single places.
 5. Choose **Add** with the plugin's name.
 
-If the plugin gives tools to coding agents, new threads have them at once. Tell people to [restart the agent](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running) in threads that are already running.
+If the plugin gives tools to coding agents, new threads have them at once. Tell people to [choose **Restart agent session** in the command palette](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running) in threads that are already running.
 
 ![The checked Issue Links package with Optional selected and the service it can call](assets/controller-add-plugin.png)
 
@@ -133,6 +133,8 @@ Kiroshi looks for newer versions by itself. Only service owners are told, here a
 ![The update for Issue Links marks reading the thread as new before the owner installs it](assets/controller-update-plugin.png)
 
 ![An owner reviews the changes in Issue Links and installs the update](assets/controller-update-plugin.gif)
+
+If the update adds tools, tell people to [choose **Restart agent session** in the command palette](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running) in open threads.
 
 When the new version does not fit, the page says so and nothing changes until you decide:
 

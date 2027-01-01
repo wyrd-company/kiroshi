@@ -97,8 +97,12 @@ export function createToolServer({ state, serverSessions, call, log }) {
         return;
       }
       const entry = entries.get(params?.name);
-      if (!hasThread || !entry || calls.has(id)) {
+      if (!hasThread || typeof params?.name !== "string" || !params.name || calls.has(id)) {
         send(client, { id, error: invalidInputError(hasThread ? "malformed_request" : "thread_context_missing") });
+        return;
+      }
+      if (!entry) {
+        send(client, { id, error: { code: "unavailable", message: "This tool is no longer available on this server." } });
         return;
       }
       const abort = new AbortController();

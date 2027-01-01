@@ -123,7 +123,10 @@ test("trust is withdrawn as a whole, and every server hears of it although the l
       const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
       assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
       const runs = () => agent.status().activePlugins.length;
-      await waitFor(() => runs() === 1, { label: "the plugin runs" });
+      // The Agent can start the plugin before the Controller saves its acknowledgement.
+      // Let that write finish so only the trust change can hit the simulated disk failure.
+      await waitFor(() => controller.events.some(({ event, active }) => event === "agent-assignment-ack" && active === 1), { label: "the Controller recorded the running plugin" });
+      assert.equal(runs(), 1);
       const revoked = () => controller.extensions.plugins.getInstalledPlugin(PLUGIN).pinned.trust.revokedAt !== null;
       let tries = 0;
       await twice(t, async () => {

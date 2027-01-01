@@ -9,6 +9,8 @@ import {
   useMemo,
   useRef,
   type RefCallback,
+  type ReactNode,
+  type Ref,
   useState,
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -32,13 +34,16 @@ import {
   useVisibleContributions,
   useContributionHostBridge,
   useContributionVisibility,
-  usePluginSuspensionReason,
+  CONTROLLER_PAUSED,
+  usePluginSuspension,
 } from "./activation-react.ts";
 import { observeResize } from "../../lib/observeResize";
 import { useFailureReport } from "./contribution-failures.ts";
 import type { PluginSettingsHostCalls } from "./plugin-settings.ts";
 import { useKiroshiRegistry } from "./registry";
 import { requestPanelFocus, type PanelFocusRequest } from "./panel-focus";
+import { Button } from "../../components/ui/button";
+import { Empty, EmptyDescription } from "../../components/ui/empty";
 import { cn } from "../../lib/utils";
 import {
   useRightPanelStore,
@@ -47,13 +52,39 @@ import {
 
 type Point = InlinePoint | "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button" | "message-check";
 
-export const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
+const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "is no longer installed.",
   "plugin-disabled": "is disabled.",
   "signed-out": "requires signing in to Kiroshi.",
   "grant-revoked": "no longer has required access.",
-  "server-unreachable": "cannot reach its paired server right now.",
+  "server-unreachable": "cannot reach its server right now.",
 };
+
+export function unavailableText(title: string, reason: UnavailableReason, detail?: string) {
+  if (reason === "server-unreachable" && detail === "controller_unreachable") return CONTROLLER_PAUSED;
+  return `${title} ${UNAVAILABLE_TEXT[reason]}`;
+}
+
+function ViewNotice({ panel, ref, reason, children, action }: {
+  panel: boolean;
+  ref?: Ref<HTMLDivElement>;
+  reason?: UnavailableReason | "hidden";
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  const status = { ref, role: "status", tabIndex: -1, "data-kiroshi-unavailable": reason };
+  return panel ? (
+    <Empty {...status} size="compact" className="min-h-full justify-center-safe">
+      <EmptyDescription>{children}</EmptyDescription>
+      {action}
+    </Empty>
+  ) : (
+    <div {...status} className="flex flex-wrap items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+      <span>{children}</span>
+      {action}
+    </div>
+  );
+}
 
 export function viewNavigation(
   router: ReturnType<typeof useRouter>,
@@ -109,7 +140,8 @@ export function ContributionView<P extends Point>({
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
   const navigation = viewNavigation(useRouter(), contribution.pluginId);
   const hostBridge = useContributionHostBridge(contribution.pluginId);
-  const suspendedReason = usePluginSuspensionReason(contribution.pluginId);
+  const suspension = usePluginSuspension(contribution.pluginId);
+  const suspendedReason = suspension?.reason ?? null;
   const mount = useEffectEvent((element: HTMLDivElement) => {
     let disposed = false;
     let latestState: ContributionState | undefined;
@@ -223,23 +255,18 @@ export function ContributionView<P extends Point>({
       <div ref={container} tabIndex={-1} />
       {overlay}
       {state.status === "mounting" && (!quiet || contribution.point === "message-check") ? (
-        <p role="status">Loading {contribution.title}…</p>
+        <ViewNotice panel={contribution.point === "right-panel-tab"}>Loading {contribution.title}…</ViewNotice>
       ) : null}
       {unavailable && !quiet ? (
-        <div ref={notice} tabIndex={-1} role="status" data-kiroshi-unavailable={unavailable.reason}>
-          <p>
-            {contribution.title} {UNAVAILABLE_TEXT[unavailable.reason]}
-          </p>
-        </div>
+        <ViewNotice panel={contribution.point === "right-panel-tab"} ref={notice} reason={unavailable.reason}>
+          {unavailableText(contribution.title, unavailable.reason, suspension?.detail)}
+        </ViewNotice>
       ) : null}
       {failure && !quiet ? (
-        <div ref={notice} tabIndex={-1} role="status">
-          <p>
-            {contribution.title}. {failureText}
-          </p>
-          <button
-            type="button"
-            className="underline"
+        <ViewNotice panel={contribution.point === "right-panel-tab"} ref={notice} action={
+          <Button
+            size="sm"
+            variant="outline"
             onClick={(event) => {
               const button = event.currentTarget;
               if (button.ownerDocument.activeElement === button) {
@@ -249,8 +276,10 @@ export function ContributionView<P extends Point>({
             }}
           >
             Retry
-          </button>
-        </div>
+          </Button>
+        }>
+          {contribution.title}. {failureText}
+        </ViewNotice>
       ) : null}
     </>
   );
@@ -346,7 +375,8 @@ function KiroshiPanelView({
   );
   const isVisible = useContributionVisibility();
   const hidden = contribution && !isVisible(contribution);
-  const missingReason = usePluginSuspensionReason(surface.pluginId) ?? "not-installed";
+  const suspension = usePluginSuspension(surface.pluginId);
+  const missingReason = suspension?.reason ?? "not-installed";
   const scope = useMemo(
     () => createRightPanelTabScope({ ...threadScope, visible }),
     [threadScope, visible],
@@ -394,12 +424,14 @@ function KiroshiPanelView({
           }}
         />
       ) : (
-        <div ref={unavailable} role="status" tabIndex={-1} data-kiroshi-unavailable={hidden ? "hidden" : missingReason}>
-          <p>{surface.title} {hidden ? "is turned off in Settings → Plugins." : UNAVAILABLE_TEXT[missingReason]}</p>
-          <button type="button" className="underline" onClick={onClose}>
-            Close tab
-          </button>
-        </div>
+        <ViewNotice
+          panel
+          ref={unavailable}
+          reason={hidden ? "hidden" : missingReason}
+          action={<Button size="sm" variant="outline" onClick={onClose}>Close tab</Button>}
+        >
+          {hidden ? `${surface.title} is turned off in Settings → Plugins.` : unavailableText(surface.title, missingReason, suspension?.detail)}
+        </ViewNotice>
       )}
     </div>
   );

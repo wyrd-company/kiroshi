@@ -44,6 +44,8 @@ export function useKiroshiActivationState(): LiveActivationState {
   return useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
 }
 
+export const CONTROLLER_PAUSED = "Waiting for the Kiroshi Controller to reconnect.";
+
 export function usePluginSuspension(pluginId: string): SuspendedPluginDescriptor | null {
   const state = useKiroshiActivationState();
   return state.suspendedByPlugin[pluginId] ?? null;

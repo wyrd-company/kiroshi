@@ -84,6 +84,7 @@ test("an owner adds a published plugin without typing anything, and its pages sa
   assert.deepEqual([lastBody(window, "plugins/add").places, lastBody(window, "plugins/add").use], ["everywhere", "on"]);
   await waitFor(async () => (await window.refresh(), window.text().split("Running").length === 3), { label: "it runs in both places" });
   await window.says("Link Titles is added", "It is on for everyone who is signed in to T3 Code", "On by default", "Off until a person turns it on.");
+  assert.equal(window.find("a", "Restart agent session")?.attributes.href, "https://wyrd.foo/docs/kiroshi/use-plugins#use-new-tools-in-a-thread-that-is-already-running");
   assert.ok(window.byId("use-on").checked);
   assert.equal("connections" in (await controller.api("plugins", earlier)).body.plugins[0], false);
   const current = await controller.api("plugins", { session: owner, headers: { "Kiroshi-Api-Version": "1.6" } });
@@ -155,6 +156,7 @@ test("a list that changed while the owner looked is shown again before anything 
   assert.equal(window.byId("use-off").attributes.checked, "", "the choice made before is kept");
   window.press("Add Link Titles");
   await window.says("Link Titles is added", "Optional");
+  assert.doesNotMatch(window.text(), /Restart agent session/u);
   assert.ok(window.byId("use-off").checked);
   const { pins, bindings, base } = await records(controller, owner);
   assert.deepEqual([pins, bindings, base[1]], [[[PLUGIN, "1.0.0", ["config.read"]]], ["managed-1:everywhere"], { [PLUGIN]: false }]);

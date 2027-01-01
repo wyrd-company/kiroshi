@@ -22,7 +22,8 @@ import { pluginSettingsHref } from "../host/activation.ts";
 import {
   useContributionHostBridge,
   useContributionVisibility,
-  usePluginSuspensionReason,
+  CONTROLLER_PAUSED,
+  usePluginSuspension,
 } from "../host/activation-react.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
 import { SidebarInset } from "../../components/ui/sidebar";
@@ -38,7 +39,7 @@ const failureText = {
   reported: "The contribution reported a problem.",
 };
 
-export function contributionMessage(state: ContributionState): string | null {
+export function contributionMessage(state: ContributionState, detail?: string): string | null {
   if (state.status === "failed") return state.message ?? failureText[state.code];
   if (state.status === "mounting") return "Loading…";
   if (state.status !== "unavailable") return null;
@@ -47,7 +48,7 @@ export function contributionMessage(state: ContributionState): string | null {
     "plugin-disabled": "This plugin is disabled.",
     "signed-out": "Sign in to Kiroshi to use this contribution.",
     "grant-revoked": "This contribution’s access was revoked.",
-    "server-unreachable": "The server for this contribution is unavailable.",
+    "server-unreachable": detail === "controller_unreachable" ? CONTROLLER_PAUSED : "The server for this contribution is unavailable.",
   }[state.reason];
 }
 
@@ -82,7 +83,8 @@ function MountedView({ contribution, scope, host, focusOnOpen, restoreFocus }: {
   const notice = useRef<HTMLDivElement>(null);
   const instance = useRef<HostedView<"sidebar-page"> | null>(null);
   const [state, setState] = useState<ContributionState>({ status: "mounting" });
-  const suspendedReason = usePluginSuspensionReason(contribution.pluginId);
+  const suspension = usePluginSuspension(contribution.pluginId);
+  const suspendedReason = suspension?.reason ?? null;
   const shouldFocus = useRef(focusOnOpen === true);
   const focusNotice = useRef(false);
   const latest = useRef({ scope, host, restoreFocus, suspendedReason });
@@ -147,7 +149,7 @@ function MountedView({ contribution, scope, host, focusOnOpen, restoreFocus }: {
     shouldFocus.current = false;
   }, [state]);
 
-  const message = contributionMessage(state);
+  const message = contributionMessage(state, suspension?.detail);
   return (
     <div data-kiroshi-contribution={contribution.qualifiedId}>
       <div ref={container} />
@@ -198,7 +200,7 @@ function KiroshiPageView({ page, contribution }: {
   );
 }
 
-function UnavailablePage({ reason, leave }: { readonly reason: UnavailableReason | "hidden"; readonly leave: () => void }) {
+function UnavailablePage({ reason, detail, leave }: { readonly detail: string | undefined; readonly reason: UnavailableReason | "hidden"; readonly leave: () => void }) {
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     // Removing a focused page leaves focus on the body. If another control owns
@@ -209,7 +211,7 @@ function UnavailablePage({ reason, leave }: { readonly reason: UnavailableReason
   return (
     <div className="space-y-2" data-kiroshi-unavailable={reason}>
       <h1 className="text-lg font-semibold">Extension page unavailable</h1>
-      <p>{reason === "hidden" ? "This page is turned off in Settings → Plugins." : contributionMessage({ status: "unavailable", reason })}</p>
+      <p>{reason === "hidden" ? "This page is turned off in Settings → Plugins." : contributionMessage({ status: "unavailable", reason }, detail)}</p>
       <button type="button" className="min-h-6 underline" onClick={leave} ref={back}>
         Back to threads
       </button>
@@ -224,7 +226,7 @@ export function KiroshiSidebarPage() {
   const page = useMemo(() => parsePageHref(href), [href]);
   const contribution = page && registry.find("sidebar-page", page.pluginId, page.pageId);
   const visible = useContributionVisibility();
-  const suspendedReason = usePluginSuspensionReason(page?.pluginId ?? "");
+  const suspension = usePluginSuspension(page?.pluginId ?? "");
   return (
     <SidebarInset role="main" className="h-dvh min-h-0 overflow-hidden" data-kiroshi-page="">
       {/* Keeps the place of the button that opens the sidebar free, as the stock pages do. */}
@@ -236,7 +238,7 @@ export function KiroshiSidebarPage() {
             <KiroshiPageView key={contribution.qualifiedId} page={page} contribution={contribution} />
           </>
         ) : (
-          <UnavailablePage reason={contribution ? "hidden" : suspendedReason ?? "not-installed"} leave={() => void router.navigate({ to: "/" })} />
+          <UnavailablePage detail={suspension?.detail} reason={contribution ? "hidden" : suspension?.reason ?? "not-installed"} leave={() => void router.navigate({ to: "/" })} />
         )}
       </div>
     </SidebarInset>

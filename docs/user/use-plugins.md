@@ -60,6 +60,8 @@ Open the thread details. Each plugin's rows stand below T3 Code's own, with a li
 
 A list or a tool opens beside the conversation. Open the right panel and choose it under **Open a surface**, or press the letter beside it. With a tab open already, choose **+** first.
 
+If the tab says it is waiting for the Kiroshi Controller, you can leave it open. Its contents return automatically when the Controller reconnects.
+
 ![The list of surfaces has Decisions and Bookmarks after T3 Code's own, with the letter K beside Bookmarks](assets/panel-surfaces.png)
 
 - **Under a message,** point at it to see its actions. A plugin's action shows only where it applies.
@@ -75,7 +77,7 @@ When a plugin gives agents tools, every coding agent in a thread of that server 
 
 ### Use new tools in a thread that is already running
 
-A running thread keeps the tools it started with, also after an owner adds a plugin with new ones. To give it the new tools, press **Ctrl+K** (**Cmd+K** on macOS), choose **Restart agent session** and send your next message. The conversation stays. A new thread has the tools at once.
+A running thread keeps the tool list it started with when an owner adds or updates a plugin. If a tool was removed, the agent learns that it is no longer available on this server. To give the thread the new tools, press **Ctrl+K** (**Cmd+K** on macOS), choose **Restart agent session** and send your next message. The conversation stays. A new thread has the tools at once.
 
 ### In the sidebar
 

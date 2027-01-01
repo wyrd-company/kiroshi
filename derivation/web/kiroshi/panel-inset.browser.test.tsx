@@ -8,6 +8,9 @@ import type { MountContext } from "../frontend-extensions/index.ts";
 import { kiroshiPanelSurface } from "./panel-storage.ts";
 import { setKiroshiDefinitions } from "./registry-store.ts";
 import { KiroshiPanelSlot, useKiroshiPanelViews } from "./ThreadContributions.tsx";
+import { usePluginSuspension } from "./activation-react.ts";
+
+vi.mock("./activation-react.ts", { spy: true });
 
 const linked = vi.hoisted(() => ({
   thread: {
@@ -73,4 +76,35 @@ it.each([1280, 390].flatMap((width) => ["dark", "light"].map((theme) => [width, 
   const [label, details] = [screen.getByText("Test report"), screen.getByText("Opened yesterday")].map((node) => node.element());
   expect(from(plugin, details!).start).toBe(from(plugin, label!).start);
   if (import.meta.env.VITE_KIROSHI_PICTURES) await page.getByTestId("picture").screenshot({ path: `./pictures/panel-inset-${width}-${theme}.png` });
+});
+
+it.each(["dark", "light"])("centres a Controller outage in the open panel and restores its contents in %s", async (theme) => {
+  await page.viewport(420, 600);
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  const suspension = { pluginId: "example", reason: "server-unreachable", detail: "controller_unreachable" } as const;
+  vi.mocked(usePluginSuspension).mockReturnValue(suspension);
+  try {
+    await using screen = await render(
+      <div data-testid="panel" className="flex h-96 flex-col bg-background text-foreground"><Surface /></div>,
+    );
+    await expect.element(screen.getByRole("button", { name: "Close tab" })).toBeVisible();
+    if (import.meta.env.VITE_KIROSHI_PICTURES) await screen.getByTestId("panel").screenshot({ path: `./pictures/controller-away-${theme}.png` });
+    const panel = screen.getByTestId("panel").element();
+    const status = screen.getByRole("status").element();
+    expect(status.textContent).toContain("Kiroshi Controller");
+    expect(status.querySelector('[data-slot="button"]')).not.toBeNull();
+    const bounds = panel.getBoundingClientRect();
+    const words = status.querySelector('[data-slot="empty-description"]')!.getBoundingClientRect();
+    expect(Math.abs(words.left + words.width / 2 - bounds.left - bounds.width / 2)).toBeLessThan(2);
+    expect(words.top - bounds.top).toBeGreaterThan(bounds.height / 4);
+    vi.mocked(usePluginSuspension).mockReturnValue(null);
+    setKiroshiDefinitions([{ source: "example", definition: { pluginId: "example", contractVersion: "1.4", contributions: [{
+      point: "right-panel-tab", id: "list", title: "Example",
+      mount({ element }: MountContext<"right-panel-tab">) { element.textContent = "Project brief"; },
+    }] } }]);
+    await expect.element(screen.getByText("Project brief")).toBeVisible();
+    expect(panel.querySelector("[data-kiroshi-unavailable]")).toBeNull();
+  } finally {
+    vi.mocked(usePluginSuspension).mockReset();
+  }
 });

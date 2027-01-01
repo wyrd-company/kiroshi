@@ -37,7 +37,8 @@ import {
   threadKey,
 } from "../frontend-extensions/index.ts";
 import { useKiroshiRegistry } from "../host/registry.ts";
-import { ContributionView, UNAVAILABLE_TEXT } from "../host/ThreadContributions.tsx";
+import { usePluginSuspension } from "../host/activation-react.ts";
+import { ContributionView, unavailableText } from "../host/ThreadContributions.tsx";
 import { onActivation } from "./activation.ts";
 import { activeTurnOf, AFTER_WAITING } from "./delivery.ts";
 import { answerKey, pickedModel, setCheckBroken, setModelForSend, type ChosenSend, type SendOutcome } from "./send.ts";
@@ -244,14 +245,15 @@ function OwnChoices({ check, state, gone, send, close }: {
   readonly send: () => void;
   readonly close: () => void;
 }) {
-  const what = state.status === "unavailable" ? UNAVAILABLE_TEXT[state.reason] : gone ? "is no longer active." : state.status === "failed" ? "stopped working." : "shows no choices.";
+  const suspension = usePluginSuspension(check.pluginId);
+  const what = gone ? "is no longer active." : state.status === "failed" ? "stopped working." : "shows no choices.";
   return (
     <ComposerBanner.Row>
       <ComposerBanner.Icon>
         <CircleAlertIcon />
       </ComposerBanner.Icon>
       <ComposerBanner.Content>
-        <span className="min-w-0 truncate font-medium">{`${check.title} ${what}`}</span>
+        <span className="min-w-0 truncate font-medium">{state.status === "unavailable" ? unavailableText(check.title, state.reason, suspension?.detail) : `${check.title} ${what}`}</span>
       </ComposerBanner.Content>
       <ComposerBanner.Actions>
         <Button type="button" size="xs" variant="ghost" onClick={send}>

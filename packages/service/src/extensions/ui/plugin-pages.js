@@ -697,10 +697,17 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       const view = peopleView(pluginId);
       view.draw();
       const busy = plugin.assignedTargets.some(({ reason }) => reason === "reconciling");
+      const confirmation = (text) => [
+        h("p", {}, text),
+        plugin.uses.includes("agent.tools") && h("p", {}, "In an open thread, choose ", h("a", {
+          href: "https://wyrd.foo/docs/kiroshi/use-plugins#use-new-tools-in-a-thread-that-is-already-running",
+          target: "_blank", rel: "noopener noreferrer",
+        }, "Restart agent session"), " in T3 Code’s command palette to get the new tools."),
+      ];
       const next = added === "required" ? "It is on for everyone and nobody can turn it off." : added === "on" ? "It is on for everyone who is signed in to T3 Code, and each person can turn it off." : "Everyone finds it in T3 Code, under Settings, Plugins, and can turn it on there.";
       return [
-        added === plugin.use && !busy && box("success", `${nameOf(plugin)} is added`, next, added === "required" && plugin.setup?.ready === false && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Check who is ready")),
-        updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, "The places below use it now. A server that is offline gets it when it is back."),
+        added === plugin.use && !busy && box("success", `${nameOf(plugin)} is added`, confirmation(next), added === "required" && plugin.setup?.ready === false && h("a", { class: "btn", href: `${pluginAddress(pluginId)}/people` }, "Check who is ready")),
+        updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, confirmation("The places below use it now. A server that is offline gets it when it is back.")),
         plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version from Versions.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
         where(plugin),

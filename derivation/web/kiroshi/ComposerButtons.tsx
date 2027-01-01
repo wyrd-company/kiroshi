@@ -19,7 +19,7 @@ import { useContributionVisibility, useSuspendedContributions, useVisibleContrib
 import { iconMask, visibleComposerButtons, type ComposerButtonWidths } from "./composer-buttons.ts";
 import { KiroshiMark } from "./identity.tsx";
 import type { PanelFocusRequest } from "./panel-focus.ts";
-import { ContributionView, UNAVAILABLE_TEXT } from "./ThreadContributions.tsx";
+import { ContributionView, unavailableText } from "./ThreadContributions.tsx";
 
 const CONTROLS = '[data-chat-composer-footer-controls="true"]';
 /** The parts of the stock controls whose size can change on its own, as the stock layout observes them. */
@@ -297,7 +297,7 @@ function PopupContent({
   if ("reason" in button) {
     return (
       <p role="status" data-kiroshi-unavailable={button.reason}>
-        {button.title} {UNAVAILABLE_TEXT[button.reason]}
+        {unavailableText(button.title, button.reason, button.detail)}
       </p>
     );
   }

@@ -12,7 +12,7 @@ import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
 import { EXTENSION_POINTS, createSettingsSectionScope, type ContributionState, type ExtensionPointId, type RegisteredContribution, type UnavailableReason } from "../frontend-extensions/index.ts";
 import type { LiveActivationState } from "./activation.ts";
-import { setContributionVisible, useContributionVisibility, useSuspendedContributions } from "./activation-react.ts";
+import { CONTROLLER_PAUSED, setContributionVisible, useContributionVisibility, useSuspendedContributions } from "./activation-react.ts";
 import { useContributionFailures, type ContributionFailure } from "./contribution-failures.ts";
 import { isPersonal } from "./personal-layers.ts";
 import { useLines, placeKey, placeName, placesOf, placeStatus, pluginRows, publisherOf, type Placement } from "./plugin-status.ts";
@@ -117,10 +117,10 @@ const SECTION_UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "grant-revoked": "A service owner stopped this plugin.",
   "server-unreachable": "This shows again once the plugin runs. The other settings still save.",
 };
-const PAUSED_TEXT = "Paused until Kiroshi answers.";
+
 
 function whyUnavailable(reason: UnavailableReason, activation: LiveActivationState): string {
-  if (activation.status === "reconnecting") return PAUSED_TEXT;
+  if (activation.status === "reconnecting") return CONTROLLER_PAUSED;
   return SECTION_UNAVAILABLE_TEXT[reason];
 }
 

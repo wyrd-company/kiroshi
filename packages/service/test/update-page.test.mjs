@@ -70,6 +70,7 @@ test("an owner sees on the start page that an update is there, reads what it cha
   await window.hear();
   release();
   await window.says("Link Titles 1.1.0 is installed", "Where it runs");
+  assert.doesNotMatch(window.text(), /Restart agent session/u);
   assert.equal(window.sent.filter(({ path }) => path === "plugins/update").length, 1);
   assert.equal(location.pathname, `/controller/plugins/${PLUGIN}`);
   assert.deepEqual([lastUpdate(window).places, lastUpdate(window).base], [undefined, undefined], "nothing else changes");
@@ -173,11 +174,12 @@ test("a plugin that runs everywhere goes on doing so when the new version is onl
   assert.deepEqual((await records(controller, owner)).bindings, ["managed-1:everywhere"]);
 
   // So a later version that is meant for servers again reaches them by itself. The same holds when an owner's own policy is what runs it everywhere.
-  await released(setup, window, writePlugin(here.scratch, "1.2.0", { manifest: { configuration } }));
+  await released(setup, window, writePlugin(here.scratch, "1.2.0", { manifest: { configuration, access: undefined, uses: ["config.read", "agent.tools"] }, backend: { backendContract: "1.6" } }));
   await window.follow("Update ");
   await window.says("Starts to run on: server-a");
   window.press("Update to 1.2.0");
   await window.says("Link Titles 1.2.0 is installed", "server-a");
+  assert.ok(window.find("a", "Restart agent session"));
   await applyOwnerChange(controller, owner, { kind: "policy.put", policy: "all", plugins: [PLUGIN] });
   await applyOwnerChange(controller, owner, { kind: "binding.create", policy: "all", selector: { kind: "everywhere" } });
   await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [] });

@@ -110,7 +110,9 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   const updated = await update(controller, owner, updateFor(await offer("1.1.0", "save"), "update-links"));
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
   await waitFor(async () => (await session.list())[0]?.name === "links_save", { label: "new pin" });
-  assert.equal((await session.call("links_add", { url: "old" })).isError, true);
+  const gone = await session.call("links_add", { url: "old" });
+  assert.equal(gone.isError, true);
+  assert.deepEqual(JSON.parse(gone.content[0].text), { code: "unavailable", message: "This tool is no longer available on this server." });
   assert.ok(session.messages.some((message) => message.method === "notifications/tools/list_changed"));
   assert.equal((await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [] })).status, 200);
   await waitFor(() => entry === null, { label: "entry removed" });
