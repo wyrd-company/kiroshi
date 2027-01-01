@@ -564,12 +564,12 @@ it("offers the bundled frontend on both steps, including when the identity provi
   const addresses: string[] = [];
   restoreBundledFrontend.mockImplementation(async () => void addresses.push(location.hash));
   const before = location.href;
-  for (const hash of ["#/settings/plugins", "#/settings/plugins/git-identity", "#/kiroshi/broam/budget?day=2", "#/settings/general", "#/env/thread"]) {
+  for (const hash of ["#/settings/plugins", "#/settings/plugins/git-identity", "#/kiroshi/broam/budget?day=2", "#/settings/plugins#where", "#/settings/general", "#/env/thread"]) {
     history.replaceState(history.state, "", hash);
     await restore.click();
   }
   history.replaceState(history.state, "", before);
-  expect(addresses).toEqual(["#/", "#/", "#/", "#/settings/general", "#/env/thread"]);
+  expect(addresses).toEqual(["#/", "#/", "#/", "#/", "#/settings/general", "#/env/thread"]);
   restoreBundledFrontend.mockRejectedValue(new Error("no"));
   await restore.click();
   await expect.element(page.getByText(/Choose View → Restore Bundled Frontend/u)).toBeVisible();

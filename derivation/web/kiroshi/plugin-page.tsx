@@ -245,7 +245,7 @@ const BUTTON_PLACES: Partial<Record<ExtensionPointId, string>> = { "composer-but
 const OTHER_PLACES: Partial<Record<ExtensionPointId, string>> = {
   "sidebar-page": "Sidebar",
   "thread-details-widget": "Thread details",
-  "right-panel-tab": "Right panel",
+  "right-panel-tab": "Side panel",
   "thread-field": "Thread list",
   "message-action": "Messages",
   "composer-below": "Below the message box",
