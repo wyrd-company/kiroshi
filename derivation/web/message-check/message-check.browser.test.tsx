@@ -36,6 +36,7 @@ import {
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import type { CheckedMessage, FrontendPluginDefinition, MessageCheckHost, MessageVerdict } from "../frontend-extensions/index.ts";
+import { usePluginSuspension } from "../host/activation-react.ts";
 import { setKiroshiDefinitions } from "../host/registry-store.ts";
 import { openTeamApp } from "../sidebar/app.fixture.ts";
 import { laterThreads, TEAM } from "../sidebar/team.fixture.ts";
@@ -43,6 +44,7 @@ import { deliveryOf, turnInProgress } from "./delivery.ts";
 import { createExample } from "./example.fixture.ts";
 import { checkBeforeSend } from "./send.ts";
 
+vi.mock("../host/activation-react.ts", { spy: true });
 vi.mock("~/environments/primary/auth", { spy: true });
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { teamDriver }, Layer] = await Promise.all([
@@ -1005,6 +1007,29 @@ describe("a check that is slow or broken", () => {
     await send("And the next");
     await vi.waitFor(() => expect(texts()).toEqual(["Still here", "And the next"]));
     expect(app.example.checked).toHaveLength(1);
+  });
+
+  it.each([
+    ["controller_unreachable", "Waiting for the Kiroshi Controller to reconnect."],
+    ["server_unavailable", "Allowance cannot reach its server right now."],
+  ] as const)("restores the held message after %s", async (detail, notice) => {
+    await using app = await open();
+    await send("Still here");
+    await expect.element(choice("Send and wait")).toBeVisible();
+    const suspension = vi.mocked(usePluginSuspension);
+    try {
+      suspension.mockReturnValue({ pluginId: app.example.definition.pluginId, reason: "server-unreachable", detail });
+      setKiroshiDefinitions([]);
+      await expect.element(choices().getByText(notice)).toBeVisible();
+      expect(messages()).toEqual([]);
+      suspension.mockReturnValue(null);
+      setKiroshiDefinitions([{ source: "again", definition: app.example.definition, granted: GRANTED }]);
+      await expect.element(choice("Send and wait")).toBeVisible();
+      expect(draftOf()?.prompt).toBe("Still here");
+      expect(messages()).toEqual([]);
+    } finally {
+      suspension.mockReset();
+    }
   });
 
   it("keeps the draft when the plugin is turned off or the person takes the permission back", async () => {

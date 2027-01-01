@@ -246,6 +246,7 @@ function OwnChoices({ check, state, gone, send, close }: {
   readonly close: () => void;
 }) {
   const suspension = usePluginSuspension(check.pluginId);
+  const reason = gone ? suspension?.reason : state.status === "unavailable" ? state.reason : null;
   const what = gone ? "is no longer active." : state.status === "failed" ? "stopped working." : "shows no choices.";
   return (
     <ComposerBanner.Row>
@@ -253,7 +254,7 @@ function OwnChoices({ check, state, gone, send, close }: {
         <CircleAlertIcon />
       </ComposerBanner.Icon>
       <ComposerBanner.Content>
-        <span className="min-w-0 truncate font-medium">{state.status === "unavailable" ? unavailableText(check.title, state.reason, suspension?.detail) : `${check.title} ${what}`}</span>
+        <span className="min-w-0 truncate font-medium">{reason ? unavailableText(check.title, reason, suspension?.detail) : `${check.title} ${what}`}</span>
       </ComposerBanner.Content>
       <ComposerBanner.Actions>
         <Button type="button" size="xs" variant="ghost" onClick={send}>
