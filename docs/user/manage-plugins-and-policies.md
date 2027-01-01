@@ -134,7 +134,7 @@ Kiroshi looks for newer versions by itself. Only service owners are told, here a
 
 ![An owner reviews the changes in Issue Links and installs the update](assets/controller-update-plugin.gif)
 
-If the update adds tools, tell people to [choose **Restart agent session** in the command palette](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running) in open threads.
+If the plugin gives tools to coding agents, tell people to [choose **Restart agent session** in the command palette](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running) in open threads.
 
 When the new version does not fit, the page says so and nothing changes until you decide:
 
