@@ -107,3 +107,18 @@ test("Activity says plugins and choices in words", async (t) => {
   assert.match(page.text(), /Link Titles, Required/u);
   assert.doesNotMatch(page.text(), /example\.links|on-thread-open/u);
 });
+
+test("Servers warns about missing local access only where an assigned plugin offers tools", async (t) => {
+  const here = await world(t);
+  here.servers.connector.localSession = async () => { throw new Error("No local access"); };
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  await here.agent(controller, owner, "a");
+  const servers = () => open(t, controller, owner, "/controller/servers");
+  assert.doesNotMatch((await servers()).text(), /No tools for coding agents/u);
+  const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", {
+    manifest: { configuration, access: undefined, uses: ["config.read", "agent.tools"] }, backend: { backendContract: "1.6" },
+  }) });
+  assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
+  assert.match((await servers()).text(), /No tools for coding agents/u);
+});

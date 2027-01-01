@@ -221,7 +221,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
           h("code", {}, agent.fingerprint),
           agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Kiroshi ${agent.runtime.kiroshi} · Node ${agent.runtime.node}`)),
         description && h("p", {}, description), older && muted(older), detail && muted(detail),
-        agent.ownSession === false && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
+        agent.ownSession === false && assigned.some(({ uses }) => uses.includes("agent.tools")) && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
           h("a", { href: "https://wyrd.foo/docs/kiroshi/agent-tools#on-the-server", target: "_blank", rel: "noopener noreferrer" }, "How to enable tools")])),
         h("div", { class: "actions" }, agent.tags.length > 0 && h("span", { class: "muted" }, listed(agent.tags)), idle ? h("span", { class: "muted" }, state.label) : tone(state.tone, state.label), actions), icon("next"));
     };
