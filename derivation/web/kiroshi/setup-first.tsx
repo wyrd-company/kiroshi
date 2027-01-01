@@ -13,6 +13,7 @@ import { pluginRows } from "./plugin-status.ts";
 import { KiroshiMark } from "./identity.tsx";
 import { SetupForm } from "./required-setup.tsx";
 import { Banner, BUSY, PluginMark, pluginSettings, useBusy, usePluginSettings } from "./settings-parts.tsx";
+import { openStandardFrontend } from "./standard-frontend.ts";
 import { accountQuestion, answerAccount, KiroshiAccountDialog, nameOf, SignInCard } from "./sign-in.tsx";
 
 /** How often a window asks again what comes first, when nothing tells it. */
@@ -80,7 +81,7 @@ function RestoreBundledFrontend() {
   if (typeof restore !== "function") return null;
   return (
     <>
-      <Button size="sm-multiline" variant="ghost-muted" className="max-w-full text-[13px]" onClick={() => void restore().catch(() => setFailed(true))}>Use the standard T3 Code</Button>
+      <Button size="sm-multiline" variant="ghost-muted" className="max-w-full text-[13px]" onClick={() => void openStandardFrontend(restore).catch(() => setFailed(true))}>Use the standard T3 Code</Button>
       {failed ? <p role="alert" className="text-destructive-foreground">Desktop could not switch. Choose View → Restore Bundled Frontend in its menu. On Windows and Linux, Alt shows the menu.</p> : null}
     </>
   );

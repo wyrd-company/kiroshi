@@ -115,7 +115,8 @@ export function KiroshiComposerButtons({
 }) {
   const contributions = useVisibleContributions("composer-button");
   const visible = useContributionVisibility();
-  const suspended = useSuspendedContributions("composer-button").filter(visible);
+  // A plugin that is paused comes back by itself. One that is turned off leaves like everything else of it.
+  const suspended = useSuspendedContributions("composer-button").filter((button) => button.reason !== "plugin-disabled" && visible(button));
   if (threadId === null || contributions.length + suspended.length === 0) return null;
   return (
     <ComposerButtonRegion

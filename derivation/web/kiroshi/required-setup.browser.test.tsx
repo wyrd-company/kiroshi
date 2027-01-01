@@ -42,6 +42,9 @@ it("submits a key despite its pattern and puts the plugin's refusal at the field
   controller.world.refusal = { ready: true, unavailable: true };
   await finish().click();
   await expect.element(page.getByText("The plugin did not answer. Try again.")).toBeVisible();
+  // The text has the focus, so that it is read out. A ring would cut through it.
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("The plugin did not answer. Try again."));
+  expect([getComputedStyle(document.activeElement!).outlineStyle, getComputedStyle(document.activeElement!).boxShadow]).toEqual(["none", "none"]);
   await expect.element(key()).toHaveValue(KEY);
   controller.world.refusal = null;
   await page.getByRole("button", { name: "Try again" }).click();

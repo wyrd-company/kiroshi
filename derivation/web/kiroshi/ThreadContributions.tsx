@@ -216,13 +216,13 @@ export function ContributionView<P extends Point>({
 
   const failure = state.status === "failed" ? state : null;
   const unavailable = state.status === "unavailable" ? state : null;
-  const failureText = failure && (failure.message || (failure.code === "mount-timeout" ? "It took too long to load." : "The extension stopped working."));
+  const failureText = failure && (failure.message || (failure.code === "mount-timeout" ? "It took too long to load." : "The plugin stopped working."));
   useFailureReport(contribution, quiet ? failureText : null, () => view.current?.retry());
   return (
     <>
       <div ref={container} tabIndex={-1} />
       {overlay}
-      {state.status === "mounting" && (!quiet || contribution.point === "thread-details-widget" || contribution.point === "message-check") ? (
+      {state.status === "mounting" && (!quiet || contribution.point === "message-check") ? (
         <p role="status">Loading {contribution.title}…</p>
       ) : null}
       {unavailable && !quiet ? (

@@ -105,15 +105,16 @@ it("restores focus from a popup, closes on disposal and ignores a stale opener",
   await vi.waitFor(() => expect(field.isConnected).toBe(false));
 });
 
-it("insets the host's loading notice and collapses the block when a slow mount draws nothing", async () => {
+it("leaves no trace of a plugin that does not answer, until it draws something", async () => {
   const ready = Promise.withResolvers<void>();
-  await using screen = await details(() => ready.promise);
-  const notice = screen.getByRole("status").element();
-  const stock = screen.getByTestId("workspace").element();
-  expect(notice.getBoundingClientRect().left).toBe(stock.firstElementChild!.getBoundingClientRect().left);
+  await using screen = await details(async ({ element }) => {
+    await ready.promise;
+    element.append("Ready");
+  });
+  const region = screen.container.querySelector<HTMLElement>("[data-kiroshi-details-widgets]")!;
+  expect([region.innerText.trim(), region.offsetHeight]).toEqual(["", 0]);
   ready.resolve();
-  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
-  await vi.waitFor(() => expect(screen.container.querySelector<HTMLElement>("[data-kiroshi-details-widgets]")!.offsetHeight).toBe(0));
+  await expect.element(screen.getByText("Ready")).toBeVisible();
 });
 
 it("keeps a retry action separate from the text and operable by keyboard", async () => {

@@ -411,7 +411,7 @@ it("leaves a failed widget and field to the plugin's page, which tries again", a
 
   await screen.getByRole("link", { name: "Settings: Issue Links" }).click();
   const stopped = screen.container.querySelector<HTMLElement>("[data-kiroshi-stopped-parts]")!;
-  expect([...stopped.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["Linked issue: The extension stopped working.", "Issue: No answer from the tracker."]);
+  expect([...stopped.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["Linked issue: The plugin stopped working.", "Issue: No answer from the tracker."]);
   broken = false;
   await screen.getByRole("button", { name: "Try again" }).click();
   await expect.element(screen.getByText("Some of what it adds to T3 Code does not work")).not.toBeInTheDocument();
@@ -753,6 +753,9 @@ it("names the switches of buttons in the message box and the cite window by thei
   await expect.element(screen.getByRole("switch", { name: "Cite window" })).toBeChecked();
   register(entry("composer-button", "history", "Earlier prompts"));
   await vi.waitFor(() => expect(names()).toEqual(["Cite window", "Linked issue", "Message box: Earlier prompts", "Message box: Quick Prompts"]));
+  const same = (point: string, more: object = {}) => ({ point, id: point, title: "Budget", mount() {}, ...more });
+  register(same("thread-details-widget"), same("composer-below", { side: "left" }), same("thread-header"));
+  await vi.waitFor(() => expect(names()).toEqual(["Below the message box: Budget", "Cite window", "Linked issue", "Message box", "Thread details: Budget", "Thread header: Budget"]));
   setKiroshiDefinitions([]);
 });
 

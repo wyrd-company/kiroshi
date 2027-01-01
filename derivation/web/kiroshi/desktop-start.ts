@@ -4,6 +4,7 @@ import { RELEASE_VERSION } from "../release-version.ts";
 // Before the app, so that a covered window keeps its keys from the app.
 import "./cover.ts";
 import "./desktop-start.css";
+import { openStandardFrontend } from "./standard-frontend.ts";
 
 const VERSION_READ_TIMEOUT_MS = 5_000;
 
@@ -77,7 +78,7 @@ function showRecovery(failure: StartupFailure): void {
         button.setAttribute("aria-disabled", "true");
         status.textContent = "Restoring the bundled frontend…";
         try {
-          await restoreBundledFrontend();
+          await openStandardFrontend(restoreBundledFrontend);
         } catch {
           status.textContent = "Desktop couldn’t restore the bundled frontend from this page.";
           nativeRecovery.hidden = false;

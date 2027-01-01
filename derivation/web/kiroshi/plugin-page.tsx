@@ -241,10 +241,23 @@ function SettingsOf({ pluginId, title, plugin, activation, settings, disabled }:
 
 /** Two places whose buttons usually have the same title, which is their tooltip, so the place names the switch. */
 const BUTTON_PLACES: Partial<Record<ExtensionPointId, string>> = { "composer-button": "Message box", "cite-button": "Cite window" };
+/** The other places, for a plugin that gives two of them the same title. */
+const OTHER_PLACES: Partial<Record<ExtensionPointId, string>> = {
+  "sidebar-page": "Sidebar",
+  "thread-details-widget": "Thread details",
+  "right-panel-tab": "Right panel",
+  "thread-field": "Thread list",
+  "message-action": "Messages",
+  "composer-below": "Below the message box",
+  "composer-above": "Above the message box",
+  "thread-header": "Thread header",
+  "thread-menu": "Thread menu",
+  "group-menu": "Group menu",
+};
 
 function placeTitle(place: RegisteredContribution<ExtensionPointId>, places: readonly RegisteredContribution<ExtensionPointId>[]): string {
   const name = BUTTON_PLACES[place.point];
-  if (!name) return place.title;
+  if (!name) return places.some((other) => other !== place && other.title === place.title && !BUTTON_PLACES[other.point]) ? `${OTHER_PLACES[place.point]}: ${place.title}` : place.title;
   return places.filter(({ point }) => point === place.point).length > 1 ? `${name}: ${place.title}` : name;
 }
 

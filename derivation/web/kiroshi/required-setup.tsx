@@ -145,7 +145,7 @@ export function SetupForm({ plugin, activation, settings, everySetting = false, 
 
   return (
     <div ref={box} data-kiroshi-setup={pluginId} className="grid min-w-0 gap-[17px]">
-      {message ? <div tabIndex={-1} data-kiroshi-problem=""><Problem>{message}</Problem></div> : null}
+      {message ? <div tabIndex={-1} className="outline-none" data-kiroshi-problem=""><Problem>{message}</Problem></div> : null}
       {fields.map((key) => (
         <PluginSetting
           key={key}
