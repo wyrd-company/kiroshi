@@ -697,6 +697,8 @@ async function checks(world, ana) {
   await ana.press("button", "Check again", "This step is still left.");
   await ana.shoot("step-still-left", { full: false });
   await ana.press("button", "Close", "Who uses it");
+  // The text above is on the page behind the dialog too, so it does not say that the dialog is gone.
+  await waitFor(() => ana.evaluate(`document.querySelector("dialog") === null`), { label: "the step to close" });
   record("closing the step returns to its button", (await ana.evaluate("document.activeElement.textContent")) === "Show it studio");
 
   let ran = "";
