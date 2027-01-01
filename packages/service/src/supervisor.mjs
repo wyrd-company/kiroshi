@@ -15,7 +15,7 @@
 //     no frontend server or scheduler started).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -153,11 +153,16 @@ export async function runSupervisor({
   const lock = acquireStoreLock(dir, SUPERVISOR_LOCK_FILE);
   const stateFile = join(dir, SUPERVISOR_STATE_FILE);
   const logFile = join(dir, SUPERVISOR_LOG_FILE);
-  const logStream = createWriteStream(logFile, { flags: "a", mode: 0o600 });
+  // A line that a full disk does not take is lost. A stream would end the supervisor, and with it the service.
+  const append = (text) => {
+    try {
+      appendFileSync(logFile, text, { mode: 0o600 });
+    } catch {}
+  };
 
   const emit = (event, fields = {}) => {
     const line = `${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`;
-    logStream.write(line);
+    append(line);
     log(event, fields);
   };
 
@@ -182,7 +187,11 @@ export async function runSupervisor({
   };
   const persistState = (patch = {}) => {
     state = { ...state, ...patch };
-    writeJsonAtomic(stateFile, state);
+    try {
+      writeJsonAtomic(stateFile, state);
+    } catch (error) {
+      emit("supervisor-state-not-stored", { message: error.message });
+    }
   };
   persistState();
 
@@ -264,7 +273,7 @@ export async function runSupervisor({
 
     const handleLine = (line) => {
       if (!line) return;
-      logStream.write(`${line}\n`);
+      append(`${line}\n`);
       try {
         const parsed = JSON.parse(line);
         if (!childReady && isReadyEvent(role, parsed)) {
@@ -291,7 +300,7 @@ export async function runSupervisor({
       }
     });
     child.stderr.on("data", (chunk) => {
-      logStream.write(chunk);
+      append(chunk);
     });
 
     child.once("exit", (code, signal) => {
@@ -371,7 +380,6 @@ export async function runSupervisor({
       killProcessGroup(currentChild.pid, "SIGKILL");
     }
     lock.release();
-    await new Promise((done) => logStream.end(done));
   }
   return exitCode;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // kiroshi / kiroshi-service: serves a Kiroshi frontend build to T3 Code Desktop as signed
 // assets, runs service roles, supervises installations and validates runtime config.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, fstatSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -77,7 +77,15 @@ Examples:
   kiroshi config show --config /etc/kiroshi/config.yml --json
 `;
 
-const log = (event, fields = {}) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`);
+const isFile = fstatSync(1).isFile();
+const log = (event, fields = {}) => {
+  const line = `${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`;
+  if (!isFile) return process.stdout.write(line);
+  // A line that a full disk does not take is lost. `process.stdout` would end the process.
+  try {
+    writeSync(1, line);
+  } catch {}
+};
 const fail = (code, message) => {
   process.stderr.write(`kiroshi: ${message}\n`);
   process.exit(code);

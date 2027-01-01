@@ -502,7 +502,13 @@ export function createJobScheduler({
     // Mark `dispatching` and persist atomically BEFORE sending!
     const dispatched = transitionRecord(rec, { kind: "dispatch" });
     stored.records[recordIndex] = dispatched;
-    save();
+    try {
+      save();
+    } catch (error) {
+      // Nothing was sent, so the next tick tries again.
+      stored.records[recordIndex] = rec;
+      throw error;
+    }
 
     const ac = new AbortController();
     let set = activeAborts.get(instance.instanceId);

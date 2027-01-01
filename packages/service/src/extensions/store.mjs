@@ -436,14 +436,20 @@ export function savePart({ file, content, done }) {
 /** Replaces a private file: writes a new one with mode 600, syncs it, then renames it over the old one. */
 export function writePrivateFile(file, data) {
   const temporary = `${file}.${randomUUID()}.tmp`;
-  const fd = openSync(temporary, "wx", 0o600);
   try {
-    writeFileSync(fd, data);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+      writeFileSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, file);
+  } catch (error) {
+    // Every retry on a full disk would leave another one.
+    rmSync(temporary, { force: true });
+    throw error;
   }
-  renameSync(temporary, file);
   const folder = openSync(dirname(file), "r");
   try {
     fsyncSync(folder);

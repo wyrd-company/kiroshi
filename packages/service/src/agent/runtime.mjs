@@ -577,7 +577,11 @@ export async function startAgent(
           const existing = store.readTerminatedReports();
           if (!existing.some((item) => item.invocationId === message.invocationId)) {
             const reportProgress = finalProgress === "ended" ? "result_unreported" : finalProgress;
-            store.writeTerminatedReports([...existing, { invocationId: message.invocationId, progress: reportProgress }]);
+            try {
+              store.writeTerminatedReports([...existing, { invocationId: message.invocationId, progress: reportProgress }]);
+            } catch (error) {
+              log("agent-report-not-stored", { invocationId: message.invocationId, message: error.message });
+            }
           }
         }
       };
@@ -791,7 +795,7 @@ export async function startAgent(
       conn.sendFrame({ type: "hello", protocol: protocolVersion });
     });
 
-    ws.on("message", async (raw, binary) => {
+    const handleMessage = async (raw, binary) => {
       if (conn.phase === "closed") return;
       let message;
       try {
@@ -1171,7 +1175,14 @@ export async function startAgent(
         default:
           failProtocol(`Unexpected Controller message ${message.type}.`);
       }
-    });
+    };
+
+    ws.on("message", (raw, binary) =>
+      handleMessage(raw, binary).catch((error) => {
+        // A write failed, as on a full disk. The next connection reconciles from the start.
+        log("agent-message-failed", { agentId: enrollment.agentId, message: error.message });
+        ws.close(1011, "not_stored");
+      }));
 
     ws.on("error", (error) => {
       log("agent-connection-error", { agentId: enrollment?.agentId, message: error.message });

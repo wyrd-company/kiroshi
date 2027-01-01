@@ -78,6 +78,7 @@ export function createExtensions({
     clock,
     latestBaseRevision: () => configuration.latestBaseRevision(),
     signedIn: (userId) => setup.signedIn(userId),
+    log,
   });
   const signIn = createSignIn({
     oidc: { ...settings.oidc, clientSecretProvider: resolvedSecretProvider },

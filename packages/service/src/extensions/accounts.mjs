@@ -25,7 +25,7 @@ const digest = (token) => createHash("sha256").update(token).digest("hex");
  * - `ttlMs` is how long a session lasts from sign-in. Sessions of the Controller's page last `SHORT_SESSION_MS` at most.
  * - `latestBaseRevision` gives the team base revision that a request reads from its start to its end.
  */
-export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, latestBaseRevision = () => 0, signedIn = () => {} }) {
+export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.now, latestBaseRevision = () => 0, signedIn = () => {}, log = () => {} }) {
   const shortTtlMs = Math.min(SHORT_SESSION_MS, ttlMs);
   const usersFile = join(dir, "users.json");
   const sessionsFile = join(dir, "sessions.json");
@@ -47,7 +47,12 @@ export function createAccounts({ dir, issuer, owners = [], ttlMs, clock = Date.n
     const now = clock();
     if (user.lastSeenAt !== undefined && now - Date.parse(user.lastSeenAt) < SEEN_MS) return;
     user.lastSeenAt = new Date(now).toISOString();
-    writeRecord(usersFile, users);
+    try {
+      writeRecord(usersFile, users);
+    } catch (error) {
+      // Nobody is refused for it. The next write stores it.
+      log("last-seen-not-stored", { message: error.message });
+    }
   };
   const publicUser = (user) => ({ userId: user.userId, name: user.name ?? null, email: user.email ?? null, issuer: user.issuer, subject: user.subject, owner: isConfiguredOwner(user) });
 

@@ -1110,7 +1110,15 @@ export function createAgents({
     conn.sendFrame = sendFrame;
     conn.closeNormally = closeNormally;
 
-    socket.on("message", handleMessage);
+    socket.on("message", (raw, binary) => {
+      try {
+        handleMessage(raw, binary);
+      } catch (error) {
+        // A write failed, as on a full disk. The Agent says it again once it is back.
+        log("agent-message-failed", { agentId: conn.agentId, connectionId, message: error.message });
+        closeNormally(1011, "not_stored");
+      }
+    });
     socket.on("close", () => {
       allSockets.delete(socket);
       stopTimers();
@@ -1275,7 +1283,12 @@ export function createAgents({
       });
       if (!changed) return;
       stored.revision += 1;
-      saveAgents();
+      try {
+        saveAgents();
+      } catch (error) {
+        // The next write stores the revision, and the settings are stored already.
+        log("agents-not-stored", { message: error.message });
+      }
       syncConnectedAgents();
     },
 
