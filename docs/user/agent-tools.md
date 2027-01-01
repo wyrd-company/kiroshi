@@ -6,7 +6,7 @@ order: 13
 
 # Give agents your plugin's tools
 
-A plugin can give tools to the coding agents in the threads of a T3 Code server. A tool works for the thread it is called in: it can read and write that thread's data and the team's, and has no person. An owner adds the plugin, and every agent on the server has the tools. Nobody sets up or approves anything more.
+A plugin can give tools to the coding agents in the threads of a T3 Code server. A tool works for the thread it is called in: it can read and write that thread's data and the team's, and has no person. An owner adds the plugin, and every agent on the server has the tools in each new thread. Nobody sets up or approves anything more.
 
 ## Offer a tool
 
@@ -52,6 +52,6 @@ People see at once what a tool writes, when your frontend [listens for changes](
 
 ## Try it
 
-[Add your plugin](first-plugin.md#4-try-it) and let it run on a server. Then ask an agent in a thread of that server for something that the tool does. An agent reads the list of tools when a turn starts, so send it another message after you change one. If this is the first plugin with tools on the server, start a new thread for Codex: a Codex thread from before does not get them.
+[Add your plugin](first-plugin.md#4-try-it) and let it run on a server. Then ask an agent in a thread of that server for something that the tool does. A running thread keeps the tools it started with, so after you add or change one, start a new thread or [restart its agent](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running).
 
 In T3 Code, **Settings → Tools** has one entry, `kiroshi`, for the tools of all plugins. The server's Agent keeps it. When it is missing, no plugin on this server has tools, or the Agent lacks [local access](manage-agents.md#let-plugins-work-without-a-person).
