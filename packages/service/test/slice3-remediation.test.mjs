@@ -959,7 +959,7 @@ test("Finding 5: bound plugin upgrades report exact target/reach exposure, requi
 // ============================================================================
 // Findings 9, 10, & P3: Controller UI staleness, combined-mode reach.confirm, and visible confirm prompt
 // ============================================================================
-test("Servers distinguishes disconnected reports and only an owner can confirm additional access", async (t) => {
+test("Servers says which server is offline, and only an owner can confirm additional access", async (t) => {
   const scratch = makeTempDir("kiroshi-rem-ui-");
   const provider = await startOidcProvider();
   const fakeServers = createFakeServers();
@@ -997,16 +997,16 @@ test("Servers distinguishes disconnected reports and only an owner can confirm a
       page, configuration: () => ({ user: { owner: true } }), showWaiting() {}, showToast() {},
       api: (path, options) => controller.api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.6" }, session: ownerSession }).then(({ status, body }) => ({ ok: status === 200, body })),
     });
-    const row = () => [...page.all()].find((item) => item.tagName === "li" && item.textContent.includes(agentBId));
+    const row = () => [...page.all()].find((item) => item.tagName === "li" && item.textContent.startsWith("Agent B"));
     await ui.open("/controller/servers");
-    assert.match(row().textContent, /Last confirmed/u);
+    assert.doesNotMatch(row().textContent, /Offline/u);
     const connected = row();
     await ui.refresh();
     assert.equal(row(), connected, "a repeated read leaves the open server controls in place");
     await agentB.stop();
     await waitFor(async () => !(await controller.v1("agents", { session: ownerSession })).body.agents.find((x) => x.agentId === agentBId).connected);
     await ui.refresh();
-    assert.match(row().textContent, /Before disconnecting/u);
+    assert.match(row().textContent, /Offline/u);
     delete globalThis.location;
     globalThis.document = previous;
 
