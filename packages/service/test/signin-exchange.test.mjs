@@ -334,6 +334,8 @@ test("the callback page opens the link by itself with the Controller's own scrip
       assert.deepEqual(clicked, ["open-t3-code"], "the script presses the link once");
     }
     for (const path of ["/oauth/callback", "/oauth/callback.js"]) assert.equal((await get(service.origin, path, { Host: "rebound.example" })).status, 421, `${path} answers its own hosts only`);
+    assert.match(page, /choose <strong>Enter the code from the browser<\/strong> and type this/u, "what the window that waits says");
+    assert.match(page, /<header><svg[^]*<\/svg>Kiroshi<\/header>/u, "it looks like Kiroshi");
     assert.match(page, /id="open-t3-code" href="t3code:\/\/pair\?/u);
 
     const reloaded = await fetch(callback);
