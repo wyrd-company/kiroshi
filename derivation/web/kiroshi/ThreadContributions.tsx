@@ -278,7 +278,7 @@ export function ContributionView<P extends Point>({
             Retry
           </Button>
         }>
-          {contribution.title}. {failureText}
+          {!failure.message && failure.code !== "mount-timeout" ? `${contribution.title} stopped working.` : `${contribution.title}. ${failureText}`}
         </ViewNotice>
       ) : null}
     </>
