@@ -459,7 +459,6 @@ export function createAgents({
       challenge: null,
       agentId: null,
       environmentId: null,
-      reconcileRevision: null,
       sentAssignment: [],
       sentRevision: -1,
       toolRequests: new Map(),
@@ -845,7 +844,8 @@ export function createAgents({
         const activeGrants = pairingsBridge ? pairingsBridge.grantsForAgent(agent.agentId) : [];
         const endPairings = [...pendingEnds];
         const initialAssignment = buildAssignmentForAgent(agent);
-        conn.reconcileRevision = stored.revision;
+        // A retry after reconciliation can acknowledge this assignment until a newer one is sent.
+        conn.sentRevision = stored.revision;
         conn.sentAssignment = initialAssignment;
         conn.expectedEndPairings = new Set(endPairings);
         conn.heldPairings = new Set([...activeGrants.map((grant) => grant.pairingId), ...endPairings]);
@@ -877,8 +877,8 @@ export function createAgents({
           failProtocol("Expected reconciled after reconcile.");
           return;
         }
-        if (message.revision !== conn.reconcileRevision) {
-          failProtocol(`Reconciled revision ${message.revision} does not match ${conn.reconcileRevision}.`);
+        if (message.revision !== conn.sentRevision) {
+          failProtocol(`Reconciled revision ${message.revision} does not match ${conn.sentRevision}.`);
           return;
         }
         const remainingPending = new Set(conn.expectedEndPairings);

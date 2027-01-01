@@ -339,29 +339,39 @@ test("a service whose log is a file on a full disk keeps running", { timeout: 30
   assert.equal(child.exitCode, null);
 });
 
-test("an Agent retries an installation when its disk has room again", async (t) => {
-  const here = await world(t);
-  const controller = await here.start();
-  const owner = await here.session(controller, "owner-1", "Ana");
-  const { agent } = await here.agent(controller, owner, "a", { installationRetryMs: 100 });
-  const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
-  const { renameSync } = fs;
-  let full = true;
-  let attempts = 0;
-  const target = join(agent.packageStore.storeDir, "agent-packages", PLUGIN, "1.0.0");
-  t.mock.method(fs, "renameSync", (from, to) => {
-    if (to === target) attempts += 1;
-    if (full && to === target) throw Object.assign(new Error("No space left"), { code: "ENOSPC" });
-    return renameSync(from, to);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
+for (const reconnect of [false, true]) {
+  test(`an Agent retries an installation when its disk has room again during ${reconnect ? "reconciliation" : "an assignment"}`, async (t) => {
+    const here = await world(t);
+    const controller = await here.start();
+    const owner = await here.session(controller, "owner-1", "Ana");
+    const options = { installationRetryMs: 100, connector: here.servers.connector };
+    const { agent, config } = await here.agent(controller, owner, "a", options);
+    if (reconnect) await here.stop(agent);
+    const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0") });
+    const { renameSync } = fs;
+    let full = true;
+    let attempts = 0;
+    const target = join(agent.packageStore.storeDir, "agent-packages", PLUGIN, "1.0.0");
+    t.mock.method(fs, "renameSync", (from, to) => {
+      if (to === target) attempts += 1;
+      if (full && to === target) throw Object.assign(new Error("No space left"), { code: "ENOSPC" });
+      return renameSync(from, to);
+    });
     syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    const start = controller.events.length;
+    assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
+    const running = reconnect ? await startAgent(config, options) : agent;
+    here.running.add(running);
+    const initial = reconnect ? "agent-reconciled" : "agent-assignment-ack";
+    await waitFor(() => attempts > 0 && controller.events.slice(start).some(({ event, active }) => event === initial && active === 0), { label: "the Agent could not store the package" });
+    full = false;
+    await waitFor(() => controller.events.some(({ event, active }) => event === "agent-assignment-ack" && active === 1), { label: "the Agent retried without restarting" });
+    assert.equal(running.status().activePlugins.length, 1);
+    const server = (await controller.v1("agents", { session: owner })).body.agents[0];
+    assert.deepEqual(server.acknowledged.active, [{ pluginId: PLUGIN, version: "1.0.0" }]);
   });
-  assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
-  await waitFor(() => attempts > 0 && controller.events.some(({ event, active }) => event === "agent-assignment-ack" && active === 0), { label: "the Agent could not store the package" });
-  full = false;
-  await waitFor(() => controller.events.some(({ event, active }) => event === "agent-assignment-ack" && active === 1), { label: "the Agent retried without restarting" });
-  assert.equal(agent.status().activePlugins.length, 1);
-});
+}

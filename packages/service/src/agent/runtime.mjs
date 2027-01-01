@@ -803,6 +803,7 @@ export async function startAgent(
 
     // Retry only a disk-space failure, and only while this connection still owns the assignment.
     function retryIfFull(message, result) {
+      clearTimeout(conn.installationTimer);
       if (!result.rejected.some(({ reason }) => reason === "disk_full")) return;
       conn.installationTimer = setTimeout(() => {
         if (!revoked && conn.phase === "reconciled" && conn.latestAssignmentRevision === message.revision) void install(message);
