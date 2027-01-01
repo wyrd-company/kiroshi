@@ -59,8 +59,8 @@ assets:
 products:
   kiroshi:
     name: Kiroshi
-    version: 0.6.1
-    docs-version: 0.6.0
+    version: 0.7.0
+    docs-version: 0.7.0
     tagline: Give T3 Code plugins that your whole team shares.
     blurb: Kiroshi is an unofficial window for T3 Code Desktop with places for plugins. Plugins show what matters about a thread, keep things for everyone who works in it, and give its coding agents tools. Your T3 Code servers and accounts stay as they are.
     status: preview

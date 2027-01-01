@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Fixes
+
+- Use a supported Node.js version by default.
+
 ## 0.3.0
 
 ### Breaking

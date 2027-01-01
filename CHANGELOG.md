@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.7.0
+
+### Breaking
+
+- Update from 0.6.1 and keep your plugins, their settings and what they saved.
+  
+  **What you notice.** When your team uses an identity provider, you sign in before you see T3 Code. Then each required plugin that needs something from you asks for it. If you are signed in when the Controller updates, you stay signed in. **Use the standard T3 Code** on either screen lets you work without Kiroshi. No screen asks you to allow a plugin. Those that are on for you work, also if you never allowed them, and can now also do what you once refused them. What you hid stays hidden, and the block of plugins below the sidebar's icons is gone.
+  
+  **What owners notice.** The servers follow soon after the Controller, one by one, and people keep using the plugins there. What plugins do without a person, such as for a new thread, does not run on a server until its Agent is updated. Coding agents lose the tools of plugins made for 0.6 until the plugin exports them. Every way back needs a backup from before the update.
+  
+  **What to do.** Everyone signs in, fills in what a required plugin asks for, and turns off optional plugins they do not want. Service owners first remove `KIROSHI_GIT_IDENTITY_ALLOW_CREATE_TRIGGER` from Agents that have it. Then they back up the Controller before anything updates it, also before a rebuild of a Dev Container, update the Controller, update the Agent on every server, and update the plugins last. Kiroshi ignores the settings of the 0.6 Codex adapter and names them in its log, so remove them when it suits you. **Upgrade, roll back, and recover** in the documentation has the commands for each way of running Kiroshi.
+- Each plugin decides when your setup is complete. The Controller checks your changes before saving them, even for plugins that run only on servers. If the plugin stops answering, you keep your last saved settings and anyone who was ready stays ready. Owners choose who uses the plugin. Earlier field lists and reminder choices no longer apply.
+- Adding or updating a plugin accepts what it declares for everyone who uses it. Owners choose Required, On by default or Optional. Personal switches and settings survive the upgrade from 0.6.1. A plugin that is on for everyone now works for you even if you never allowed it. If you refused an optional permission for a plugin that is still on, it can now use that permission. You can turn off any plugin except a required one, or return to the bundled T3 Code frontend.
+  
+  Plugin authors list host capabilities in `kiroshi.uses` with backend contract `1.6`. Older packages keep working with the combined list of required and optional access. The API no longer accepts requests to grant or revoke permissions. Both return HTTP 410.
+- When your team uses an identity provider, sign in and finish setting up required plugins before using Kiroshi. The setup asks only for what a plugin says is missing. This includes plugins that used to show a reminder. If your session ends while you work, turns and terminals keep running and your unsent message waits for you. Choose **Use the standard T3 Code** on either screen to work without Kiroshi.
+- Things in a thread now belong to the thread. What a plugin keeps for a thread is there for everyone who opens it, whoever or whatever added it, and a plugin can keep data for the whole team the same way. Plugin authors name the owner of each value in `state.read` and `state.write`, with `backendContract` `1.6`. Each value has a revision, so that of two who write at the same time, one is told instead of losing the other's change. Data that a plugin kept for a person before stays theirs and stays where it is.
+  
+  A plugin's trigger runs once for a new thread instead of once for each person who uses the server, also when the Controller restarts, and it waits up to ten minutes for an Agent that is away for a moment. A shared job is the team's, so any service owner can change it. Neither needs a person who turned the plugin on. They get the team's settings, and no person's settings or data. Update the Agents soon after the Controller, one by one. On an Agent from before 0.7.0, triggers and shared jobs do not run.
+
+### Features
+
+- A plugin's view can show a change as soon as anybody makes it: another person, another window, a coding agent, a job or a trigger. `host.onDataChange` tells it to read again, and also after the connection was away. It never carries the data. List operations that only read in `kiroshi.backend.sharedReads`, and one run answers everybody who asks the same at the same time.
+  
+  A coding agent that calls a plugin's tool with wrong arguments reads which ones, so it can try again. A tool can end a call with its own words through `fail`.
+  
+  A plugin of contract `1.6` can read a thread without its messages with `thread.read` and `only: "thread"`. A long thread could not be read at all before.
+- Let a plugin ask for the email address that a person signs in with. An owner can then name people in a plugin's settings, and the plugin finds out who is who without believing what somebody types. The plugin learns the address of the person who uses it and of nobody else. It learns none when the sign-in provider says that it did not verify the address, when two people sign in with the same one, while the person is not signed in, such as in a job, and until a person has signed in once with this version. Before they add such a plugin, owners read **See the email address that a person signs in with, when they use the plugin**. For plugin authors, `account.read` is a host operation of `backendContract` `1.6`.
+
+### Fixes
+
+- The log says why a plugin's backend failed. When a backend throws, ends early, does not load or is stopped, the Controller or the Agent that ran it writes one `plugin-failed` line with the operation and the last lines of the backend's error output. The caller still reads none of it. One plugin gets at most five such lines a minute.
+  
+  A call to a plugin on a server now ends with the same code as one on the Controller, in the Controller's own words, also when the backend ran out of time or memory there. Some of those ends read as a reply that breaks the contract.
+- The Controller shows which services learn who uses a plugin and which calls they accept. Open a plugin or expand a server by pressing its row. A server waiting for its first plugin says **Ready for plugins**, and an unchanged People table keeps your text selection.
+- A plugin from a folder or another registry is added on the same page as one from the list. The owner sees what it uses and chooses who has it and where it runs, and the plugin works when it is added. A newer version from there goes through the update page. When its code does not start, the page points at the Controller's log.
+  
+  While you work on a plugin, you can install the same version from its folder again. Kiroshi counts these installs, such as `1.0.0+2`. The new content runs on the Controller and on servers, and open windows take it up.
+- What you hid stays hidden when T3 Code starts while the Controller is away. When Kiroshi has no identity provider, **Settings → Plugins** no longer offers a sign-in that cannot work.
+- When a plugin's backend fails on a T3 Code server, the plugin's window code gets the error `backend_failed`, as it does for a backend on the Controller. It used to get `invalid_reply`.
+- When you add or update a plugin with tools, the Controller tells you how to give open threads the new tools. Agents learn when a tool is gone. If the Controller goes offline, plugin panels say what they are waiting for and recover when it returns.
+  
+  If the Agent runs out of disk space while installing a plugin, it tries again every 30 seconds. Servers only warn about missing local access when a plugin there offers tools. Activity leaves out empty lock lists and repeated warnings, and an update lists the servers that gain the plugin together.
+- When a plugin cannot start or takes too long to answer, Kiroshi still lists your plugins and checks the others. Anyone who finished setup stays ready. Once the plugin recovers, choose **Try again** to finish without restarting the Controller.
+- A full disk no longer ends the Controller. The log says what was not stored, and everything goes on once there is room.
+  
+  **Everywhere it can run** now includes a server that begins to fit later, such as after its update. The plugin runs there without another review. A server that you chose yourself still waits for one.
+  
+  A plugin that an owner turns off loses its button in the message box at once. **Use the standard T3 Code** no longer opens an empty window from a page about plugins. Under **Where it shows**, each switch has a name of its own.
+  
+  On the Controller, **Servers** says which server is still on an older Kiroshi. Updating a plugin and approving a server say once what the code can do. **People** no longer says **Finished** for a plugin that cannot tell Kiroshi who is ready. The page after signing in names what you see in T3 Code.
+- Plugins work in every thread that T3 Code makes. Kiroshi judged the form of T3 Code's IDs, so a plugin could fail in a thread that another agent had started, or in a kind of thread that a later T3 Code adds. It now passes the ID of a server or a thread on as it is, and one server with an unusual name no longer keeps the window from its plugins. Update the Agents soon after the Controller, one by one. An Agent from before 0.7.0 still accepts only the forms it knows.
+
 ## 0.6.1
 
 ### Fixes
