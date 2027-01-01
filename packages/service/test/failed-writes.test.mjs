@@ -2,7 +2,7 @@
 // log says what was not stored, and each goes on by itself when there is room again.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -154,11 +154,14 @@ test("a pairing ends as a whole, and an Agent's word that it deleted the session
   assert.equal((await pair("b")).status, 201);
   // One that the Controller holds itself.
   for (const name of ["pairings.json", "ended-sessions.json"]) {
-    await twice(t, () => unpair("env-b"), async () => assert.deepEqual((await states()).at(-1), ["env-b", "deleted"]), [99, { before: name, once: true }]);
+    await twice(t, () => unpair("env-b"), async () => assert.deepEqual(await states(), [["env-b", "deleted"]]), [99, { before: name, once: true }]);
+    const [{ environmentId, sessionId }] = (await controller.v1("sessions", { session: owner })).body.sessions;
+    assert.equal((await controller.v1("sessions/mark-revoked", { method: "POST", session: owner, body: { environmentId, sessionId } })).status, 200);
+    assert.deepEqual(await states(), [], "marking it once is enough");
     assert.equal((await pair("b")).status, 201);
   }
   await here.stop(agent);
-  await twice(t, () => unpair("env-a"), async () => assert.deepEqual((await states()).at(-1), ["env-a", "deletion_unconfirmed"]), [99, { before: "pairings.json", once: true }]);
+  await twice(t, () => unpair("env-a"), async () => assert.deepEqual(await states(), [["env-a", "deletion_unconfirmed"]]), [99, { before: "pairings.json", once: true }]);
 
   const disk = stopWritesAfter(99, { before: "ended-sessions.json", once: true });
   t.after(disk.restore);
@@ -170,6 +173,34 @@ test("a pairing ends as a whole, and an Agent's word that it deleted the session
   await here.stop(controller);
   controller = await here.again(controller);
   assert.deepEqual(await ofA(), [["env-a", "deleted"]]);
+});
+
+test("a plugin from before 0.7 still waits on a named server that fits later, also after the first write failed", async (t) => {
+  const here = await world(t);
+  let controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent, agentId, config } = await here.agent(controller, owner, "a");
+  const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { engines: { node: ">=26" } }) });
+  assert.equal((await add(controller, owner, requestFor(staged, "add-links", [{ kind: "agent", agentId }]))).status, 201);
+  await here.stop(agent);
+  await here.stop(controller);
+  // The records of an earlier Kiroshi do not say which places an owner confirmed, and the server had an older Node.js.
+  const file = join(controller.state, "controller", "agents.json");
+  const { confirmedPlaces: _none, ...records } = JSON.parse(readFileSync(file, "utf8"));
+  records.agents[0].runtime.node = "22.0.0";
+  writeFileSync(file, JSON.stringify(records));
+  controller = await here.again(controller);
+
+  const disk = stopWritesAfter(99, { before: "agents.json", once: true });
+  t.after(disk.restore);
+  const back = await startAgent(config, { connector: here.servers.connector, ...TRIES });
+  here.running.add(back);
+  const count = (name) => controller.events.filter(({ event }) => event === name).length;
+  await waitFor(() => count("agent-reconciled") === 1, { label: "the server is back" });
+  assert.equal(count("agent-message-failed"), 1);
+  assert.equal((await controller.v1("assignment", { session: owner })).body.targets[1].plugins[0].reason, "exposure_unconfirmed");
+  assert.deepEqual(back.status().activePlugins, []);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).confirmedPlaces, { controller: [], [agentId]: [] });
 });
 
 test("an Agent that could not store its enrolment asks again by itself", async (t) => {

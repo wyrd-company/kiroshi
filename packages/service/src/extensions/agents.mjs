@@ -296,6 +296,8 @@ export function createAgents({
     stored.confirmedPlaces = Object.fromEntries(
       targetsOf(model).map(({ target, agent }) => [targetKey(target), [...assignedPlugins(model, agent).keys()].filter((pluginId) => (agent === undefined ? onController.has(pluginId) : ran(pluginId, agent)))]),
     );
+    // A write that fails must not take this back: without it, a plugin waits nowhere.
+    held.keep();
   };
 
   /** Recomputes which installed plugins are active on the Controller itself and interrupts withdrawn Controller calls. */

@@ -434,8 +434,10 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
     void holder.connection.close().catch(() => {});
   };
 
-  // Ends a held session in the contract's order and records it. Returns the recorded session.
+  // Ends a held session in the contract's order and records it once, however often a failed write has it ended.
+  // Returns the recorded session.
   const end = async (holder, { pairingId, userId, environmentId, sessionId, tokenExpiry }, cause) => {
+    const before = ended.find((entry) => entry.pairingId === pairingId);
     let state;
     try {
       const ack = await endPairing(
@@ -457,14 +459,14 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
         pairingId,
         sessionId,
       );
-      state = recordSession(undefined, { kind: "ack", ack });
+      state = recordSession(before?.state, { kind: "ack", ack });
     } catch (error) {
       log("pairing-end-failed", { pairing: pairingId, message: error.message });
-      state = recordSession(undefined, { kind: "no_ack", cause: "failed" });
+      state = recordSession(before?.state, { kind: "no_ack", cause: "failed" });
     }
     live.delete(pairingId);
     const recorded = { userId, environmentId, sessionId, state, ...(tokenExpiry ? { tokenExpiry } : {}), endedAt: now(), cause };
-    saveEnded([...ended, recorded]);
+    saveEnded([...ended.filter((entry) => entry.pairingId !== pairingId), { pairingId, ...recorded }]);
     log("pairing-ended", { pairing: pairingId, user: userId, environmentId, sessionId, state, cause });
     return recorded;
   };
