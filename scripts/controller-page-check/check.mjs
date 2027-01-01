@@ -216,6 +216,16 @@ async function main(world, ana, ben) {
   record("a plugin from the list runs on the Controller and the server, with nothing typed", (await ana.evaluate(`document.querySelector(".places").innerText.match(/Running/gu)?.length`)) === 2, await ana.evaluate(`document.querySelector(".places").innerText`));
   await go("/controller/plugins/northwind.issue-links", "Who uses it");
   await ana.shoot("plugin-overview");
+  await ana.look("light", "phone");
+  record("the tabs of a plugin stand in one line on a phone", await ana.evaluate('new Set([...document.querySelectorAll(".tabs-line a")].map((tab) => tab.getBoundingClientRect().top)).size') === 1);
+  await ana.look("light", "computer");
+  await go("/controller/plugins/add", "Added");
+  record("what each listed plugin uses starts at the same edge, and the link below stands apart", await ana.evaluate(`(() => {
+    const starts = new Set([...document.querySelectorAll(".item-catalog > :nth-child(3)")].map((uses) => uses.getBoundingClientRect().left));
+    const list = document.querySelector(".list").getBoundingClientRect();
+    return starts.size === 1 && document.getElementById("package-add").getBoundingClientRect().top - list.bottom >= 12;
+  })()`));
+  await go("/controller/plugins/northwind.issue-links", "Who uses it");
   await ana.press("link", "Versions", "Remove it");
   await ana.settled("Built from");
   await ana.shoot("plugin-versions");
@@ -290,10 +300,9 @@ async function main(world, ana, ben) {
   await pause(800);
   await ana.press("button", "Approve build box", "What will run here");
   const preview = await ana.evaluate('document.querySelector("dialog").innerText');
-  record("approval shows the fingerprint and both descriptions of what Issue Links can read",
+  record("approval shows the fingerprint and says once what the code of the plugins can do",
     preview.includes(waiting.fingerprint) && preview.includes("Issue Links") &&
-    preview.includes("everything that the account Kiroshi runs under can read there") &&
-    preview.includes("everything that T3 Code's own window can do"), preview);
+    preview.split("Their code runs with Kiroshi's own rights.").length === 2, preview);
   await pause(2800);
   await ana.press("button", "Approve server", "Not paired yet");
   await pause(1800);
@@ -311,6 +320,10 @@ async function main(world, ana, ben) {
   record("activity entries without confirmed access show no stray zero",
     await ana.evaluate('!document.querySelector("#management-view").innerText.split("\\n").some((line) => line.trim() === "0")'));
   await ana.shoot("activity");
+  record("every arrow in Activity stands at the same edge, at the end of its row", await ana.evaluate(`(() => {
+    const ends = [...document.querySelectorAll(".activity-row")].flatMap((row) => [...row.querySelectorAll("summary > .icon")].map((icon) => Math.round(row.getBoundingClientRect().right - icon.getBoundingClientRect().right)));
+    return ends.length > 1 && new Set(ends).size === 1 && ends[0] < 24;
+  })()`));
   const changed = '.activity-row details';
   record("Activity keeps confirmed access collapsed until requested", await ana.evaluate(`(() => {
     const details = [...document.querySelectorAll(${JSON.stringify(changed)})].find((row) => row.querySelector("summary").textContent.includes("Approved build box"));
@@ -614,7 +627,7 @@ async function people(world, ana) {
     record("adding as Required starts with setup first and no individual fields", initial?.settings.length === 0 && initial.first === true, initial);
 
     await ana.ab("scrollintoview", '.tabs-line a[href$="/people"]');
-    await press('.tabs-line a[href$="/people"]', "Finished");
+    await press('.tabs-line a[href$="/people"]', "Using it");
     await pause(1500);
   });
 
@@ -664,7 +677,7 @@ async function checks(world, ana) {
   await world.install("northwind.commit-identity");
 
   await go(page, "One step left");
-  record("a server without the program has one step left, and the Controller nothing", /Nothing is left to do here[^]*studio[^]*Install the Git helper[^]*One step left/u.test(await places()), await places());
+  record("a server without the program has one step left, and the Controller nothing", /The service itself[^]*Running[^]*studio[^]*Install the Git helper[^]*One step left/u.test(await places()), await places());
   await ana.shoot("step-left");
   await go("/controller", "On studio");
   await ana.shoot("start-step-left");
