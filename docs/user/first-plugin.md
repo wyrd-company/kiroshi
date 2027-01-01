@@ -209,9 +209,9 @@ A thread without decisions has no row at all, because an empty one would tell no
 3. Under **Who uses it**, choose **On by default**. Keep **Everywhere it can run**, and choose **Add Decisions**.
 4. The page of **Decisions** opens. Under **Where it runs**, the Controller and your server say **Running**.
 5. In T3 Code, open a thread, open the right panel and choose **Decisions**. Write a decision and choose **Add**. It appears above the field, and as a row in the thread details.
-6. Send the agent in that thread: "Record that we ship on Friday." It uses the tool `decisions_add`, and the list changes while you watch. Everyone else who has the thread open sees it too.
+6. If the thread was already running, [restart its agent](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running) first. Then send it: "Record that we ship on Friday." It uses the tool `decisions_add`, and the list changes while you watch. Everyone else who has the thread open sees it too.
 
-When something fails, [Kiroshi's log says why](author-plugins.md#find-out-why-it-fails). When the agent does not find the tool, start a new thread or [restart its agent](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running). When that does not help, the server's Agent lacks [local access](manage-agents.md#let-plugins-work-without-a-person).
+When something fails, [Kiroshi's log says why](author-plugins.md#find-out-why-it-fails). When the agent does not find the tool even then, the server's Agent lacks [local access](manage-agents.md#let-plugins-work-without-a-person).
 
 ## 5. Change it
 
