@@ -85,6 +85,7 @@ test("Activity says plugins and choices in words", async (t) => {
   const here = await world(t);
   const controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
+  await here.agent(controller, owner, "a");
   const staged = await stage(controller, owner, { kind: "local", directory: writePlugin(here.scratch, "1.0.0", { manifest: { configuration } }) });
   assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
   const { layer, revision } = (await controller.api("configuration", { session: owner })).body.base.latest;
@@ -106,6 +107,7 @@ test("Activity says plugins and choices in words", async (t) => {
   assert.match(page.text(), /Link Titles, When to lookNot set → On thread open/u);
   assert.match(page.text(), /Link Titles, Required/u);
   assert.doesNotMatch(page.text(), /Same for everyone/u);
+  assert.doesNotMatch(page.text(), /can read everything/u);
   assert.doesNotMatch(page.text(), /example\.links|on-thread-open/u);
 });
 

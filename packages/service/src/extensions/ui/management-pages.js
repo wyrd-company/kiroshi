@@ -1,8 +1,8 @@
 // The Controller's Servers, People and Activity pages.
 import { applyChange, menu } from "./placement.js";
 import { historyDetails } from "./team-settings.js";
-import { ask, box, h, heading, icon, readable, tone } from "./dom.js";
-import { ago, codeCanRead, counted, listed, nameOf, placeName, placeState } from "./words.js";
+import { ask, box, h, heading, icon, tone } from "./dom.js";
+import { ago, counted, listed, nameOf, placeName, placeState } from "./words.js";
 
 const personName = (user) => user.name || user.email || user.subject;
 const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -72,14 +72,6 @@ export function createManagementPages({ page, api, configuration, showToast, sho
     const answer = await request("v1/agents", { headers: { "Kiroshi-Api-Version": "1.6" } });
     if (read === agentsRead) showWaiting(answer.ok && isOwner() ? answer.body.agents.filter(({ state }) => state === "pending").length : 0);
     return answer;
-  }
-
-  function describeExposure(entry, plugins, target, location = "") {
-    const plugin = plugins.get(entry.pluginId);
-    return h("li", {}, h("strong", {}, plugin ? nameOf(plugin) : entry.pluginId, " ", entry.version),
-      location && h("p", {}, location),
-      readable(codeCanRead({ hasFrontend: plugin?.version === entry.version && plugin.hasFrontend }, [{ target, reach: entry.reach }]),
-        "Its code can read only what the plugin declares."));
   }
 
   async function review(agent) {
@@ -300,8 +292,10 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         change?.agentId ? (agents.get(change.agentId) ?? change.agentId) : target ? targetName(target) : "";
       const label = kind === "person.sign-out" ? `Signed ${subject} out everywhere` :
         kind === "plugin.place" ? `Changed where ${subject} runs` : [actionLabels[kind] ?? "Made a change", subject].filter(Boolean).join(" ");
-      const body = exposure?.length > 0 && h("ul", { class: "plain exposure-list" }, exposure.map((item) =>
-        describeExposure(item, plugins, { ...item.target, label: targetName(item.target) }, targetName(item.target))));
+      const body = exposure?.length > 0 && h("ul", { class: "plain exposure-list" }, exposure.map((item) => {
+        const plugin = plugins.get(item.pluginId);
+        return h("li", {}, h("strong", {}, plugin ? nameOf(plugin) : item.pluginId, " ", item.version), h("p", {}, targetName(item.target)));
+      }));
       const stores = kind === "reach.confirm" && change.stores.map((store) => store === "agent" ? "T3 Code sign-ins kept on the server" : "Sign-ins, settings and plugin data kept by the Controller");
       const line = h("span", { class: "activity-line" },
         h("span", {}, h("strong", {}, label), owner && h("span", { class: "activity-owner" }, personName(owner))),
