@@ -67,3 +67,5 @@ docker run -d --name kiroshi \
 ```
 
 Then [take the Agent back to 0.6.1](manage-agents.md#take-an-agent-back-to-061) on every server where you updated it. Until then, plugins may not work there.
+
+If a plugin provided tools, open **Settings → Tools** in T3 Code on each affected server. Beside `kiroshi`, choose **Remove** and confirm **Remove**. This clears the old entry that can say **Failed to start in Claude**.

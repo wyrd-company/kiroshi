@@ -106,6 +106,8 @@ An Agent of 0.7.0 is not made for a Controller of 0.6.1. After you [go back](upg
 
 Follow the way above that fits, with `0.6.1` wherever it says `0.7.0`. Leave the Agent's state as it is, and the server is connected again at once. In a Dev Container, also set the Feature's `version` option to `0.6.1`, so that a rebuild does not update it.
 
+If a plugin provided tools, open **Settings → Tools** in T3 Code on each affected server. Beside `kiroshi`, choose **Remove** and confirm **Remove**. This clears the old entry that can say **Failed to start in Claude**.
+
 An Agent that you approved after the backup is unknown to the restored Controller, and its log says `unknown_key`. Give it an empty state and [approve it](#2-approve-the-agent-on-the-controller) once more:
 
 - **With npm:** stop it, move its state directory away and start it again.
