@@ -1,6 +1,6 @@
 // `everywhere` bindings on a running Controller: a caller of an earlier API version never meets one,
-// and an Agent that begins to meet a plugin's requirements by itself runs it only once an owner
-// confirms the place, which outlasts a restart.
+// and an Agent that begins to meet a plugin's requirements runs it by itself. Where an owner named the
+// Agent, it runs only once an owner confirms the place, which outlasts a restart.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ import { applyOwnerChange, enrollAndApproveAgent, installLocalPlugin, startContr
 const SERVER = "http://127.0.0.1:42101";
 const everywhere = { kind: "binding.create", policy: "tools", selector: { kind: "everywhere" } };
 
-test("an everywhere binding keeps to its caller's API version and starts nothing on a place no owner confirmed", async (t) => {
+test("an everywhere binding keeps to its caller's API version and runs on a server once it fits, and a named server waits for an owner", async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), "kiroshi-everywhere-"));
   const provider = await startOidcProvider();
   const servers = createFakeServers();
@@ -70,11 +70,24 @@ test("an everywhere binding keeps to its caller's API version and starts nothing
   assert.equal(await placement(), undefined);
 
   // The Agent comes back on the Node.js that runs this test, which meets it.
-  const agent = await startAgent(enrolled.config, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+  let agent = await startAgent(enrolled.config, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
   open.push(agent);
   await waitFor(() => agent.status().reconciled, { label: "the Agent is back" });
-  assert.deepEqual([(await placement()).reason, (await placement()).bindings], ["exposure_unconfirmed", ["tools:everywhere"]]);
+  await waitFor(() => agent.status().activePlugins.length === 1, { label: "the plugin reaches the Agent by itself" });
+  assert.deepEqual((await placement()).bindings, ["tools:everywhere"]);
   assert.deepEqual((await placement(earlier)).bindings, [`tools:agent:${enrolled.agentId}`]);
+
+  // The same with the Agent named, from the start.
+  await open.splice(open.indexOf(agent), 1)[0].stop();
+  await applyOwnerChange(controller, session, { kind: "binding.remove", id: "tools:everywhere" });
+  await open.splice(open.indexOf(controller), 1)[0].stop();
+  writeFileSync(agentsFile, JSON.stringify({ ...JSON.parse(readFileSync(agentsFile, "utf8")), agents: records.agents }));
+  controller = await start(again);
+  assert.equal((await applyOwnerChange(controller, session, { kind: "binding.create", policy: "tools", selector: { kind: "agent", agentId: enrolled.agentId } })).body.outcome, "applied");
+  agent = await startAgent(enrolled.config, { connector: servers.connector, heartbeatMs: 5_000, retryBaseMs: 50, retryMaxMs: 250 });
+  open.push(agent);
+  await waitFor(() => agent.status().reconciled, { label: "the Agent is back again" });
+  assert.equal((await placement()).reason, "exposure_unconfirmed");
   assert.deepEqual(agent.status().activePlugins, [], "the Agent never received the plugin");
 
   const target = { kind: "agent", agentId: enrolled.agentId, environmentId: "env-a" };

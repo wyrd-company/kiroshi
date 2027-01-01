@@ -576,7 +576,7 @@ export interface AgentList {
   readonly agents: readonly AgentRecord[];
 }
 
-/** Why an assigned plugin is inactive on a target. `exposure_unconfirmed` waits for an owner: with `reach.confirm` when the target's account can read more than was confirmed for it, otherwise with `placement.confirm`, because the target began to meet the plugin's requirements by itself. */
+/** Why an assigned plugin is inactive on a target. `exposure_unconfirmed` waits for an owner: with `reach.confirm` when the target's account can read more than was confirmed for it, otherwise with `placement.confirm`, because an owner named the target before it met the plugin's requirements. A plugin that runs everywhere waits for no `placement.confirm`. */
 export const PLACEMENT_REASONS = ["incompatible", "exposure_unconfirmed", "agent_pending", "agent_disconnected", "server_unavailable", "server_unconfirmed", "server_changed", "reconciling"] as const;
 export type PlacementReason = (typeof PLACEMENT_REASONS)[number];
 

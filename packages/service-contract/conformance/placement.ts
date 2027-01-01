@@ -23,8 +23,11 @@ export const boundEverywhere = change(grouped, everywhere);
 
 /** `example.probe` at 2.0.0, which only macOS runs, bound everywhere: `agent-a` runs Linux and `agent-b` macOS. */
 const macOnly = change({ ...grouped, plugins: grouped.plugins.map((plugin) => (plugin.pluginId === "example.probe" ? { ...plugin, version: "2.0.0" } : plugin)) }, everywhere);
-/** `agent-a` came back on a runtime that meets the requirement, and no owner has confirmed it there. */
-const met = settle(withAgent(macOnly, "agent-a", { runtime: runtime("darwin", "x64") }));
+const onMac = (state: ControllerModel): ControllerModel => settle(withAgent(state, "agent-a", { runtime: runtime("darwin", "x64") }));
+/** An owner named `agent-a`, which came back on a runtime that meets the requirement, and has not confirmed it there. */
+const met = onMac(change({ ...installed, plugins: macOnly.plugins }, { kind: "policy.put", policy: "mac", plugins: ["example.probe"] }, { kind: "binding.create", policy: "mac", selector: { kind: "agent", agentId: "agent-a" } }));
+/** The same for an owner who runs the plugin everywhere it can. */
+const fitted = onMac(change({ ...installed, plugins: macOnly.plugins }, place("example.probe", "everywhere")));
 const confirmA: AssignmentChange = { kind: "placement.confirm", pluginId: "example.probe", version: "2.0.0", target: { kind: "agent", agentId: "agent-a", environmentId: "env-a" }, reach: { kind: "host-operations" } };
 
 /** A server that asks to join. */
@@ -67,7 +70,7 @@ export const placementCases: readonly ChangeCase[] = [
   }),
   of("approving a server lists what everywhere bindings bring to it", waiting, { kind: "agent.approve", agentId: "agent-c" }, asked(waiting, [probeOn("agent-c", "env-c")])),
   of("a place that began to meet the requirements by itself is confirmed as it was shown", met, confirmA, applied(met), {
-    after: { controller: { "example.notes": "active (all:everywhere)" }, "agent-a": { "example.probe": "active (all:everywhere)" }, "agent-b": { "example.probe": "active (all:everywhere)" } },
+    after: { controller: {}, "agent-a": { "example.probe": "active (mac:agent:agent-a)" }, "agent-b": {} },
   }),
   of("confirming a version that is no longer the pinned one is refused with the current list", met, { ...confirmA, version: "1.0.0" } as AssignmentChange, refused("exposure_unconfirmed", ["example.probe"], { exposure: [probeOn("agent-a", "env-a", "2.0.0")], revision: met.revision })),
   of("confirming a place the plugin no longer has is refused with an empty list", macOnly, confirmA, refused("exposure_unconfirmed", ["example.probe"], { exposure: [], revision: macOnly.revision })),
@@ -78,6 +81,9 @@ export const placementCases: readonly ChangeCase[] = [
   of("running a plugin everywhere lists where its code will run", installed, place("example.probe", "everywhere"), asked(installed, [probeOn("agent-a", "env-a"), probeOn("agent-b", "env-b")])),
   of("choosing places replaces everywhere and withdraws the plugin from the others", managed, place("example.probe", [{ kind: "agent", agentId: "agent-b" }]), applied(managed), {
     after: { controller: {}, "agent-a": {}, "agent-b": { "example.probe": "active (managed-1:agent:agent-b)" } },
+  }),
+  of("a place that a plugin came to by running everywhere stays when an owner then chooses it", fitted, place("example.probe", [{ kind: "agent", agentId: "agent-a" }]), applied(fitted), {
+    after: { controller: {}, "agent-a": { "example.probe": "active (managed-1:agent:agent-a)" }, "agent-b": {} },
   }),
   of("the places a plugin already has change nothing", managed, place("example.probe", "everywhere"), { result: { outcome: "unchanged", revision: managed.revision } }),
   of("an empty list of places withdraws the plugin", managed, place("example.probe", []), applied(managed), { after: { controller: {}, "agent-a": {}, "agent-b": {} } }),
@@ -138,9 +144,9 @@ export interface PlacementStep {
 /** What a target's own runtime does to an everywhere binding, with no change by an owner. */
 export const everywhereSteps: readonly PlacementStep[] = [
   {
-    name: "a target that begins to meet the requirements waits for an owner",
-    state: met,
-    expect: { controller: { "example.notes": "active (all:everywhere)" }, "agent-a": { "example.probe": "inactive exposure_unconfirmed (all:everywhere)" }, "agent-b": { "example.probe": "active (all:everywhere)" } },
+    name: "a target that begins to meet the requirements runs a plugin that runs everywhere",
+    state: fitted,
+    expect: { controller: {}, "agent-a": { "example.probe": "active (managed-1:everywhere)" }, "agent-b": { "example.probe": "active (managed-1:everywhere)" } },
   },
   {
     name: "a confirmed target that stops meeting them keeps the plugin, inactive with the reason",
@@ -148,8 +154,8 @@ export const everywhereSteps: readonly PlacementStep[] = [
     expect: { controller: { "example.notes": "active (all:everywhere)" }, "agent-a": {}, "agent-b": { "example.probe": "inactive incompatible (all:everywhere)" } },
   },
   {
-    name: "an Agent an owner bound directly before it met the requirements waits too",
-    state: settle(withAgent(change({ ...installed, plugins: macOnly.plugins }, { kind: "policy.put", policy: "mac", plugins: ["example.probe"] }, { kind: "binding.create", policy: "mac", selector: { kind: "agent", agentId: "agent-a" } }), "agent-a", { runtime: runtime("darwin", "x64") })),
+    name: "an Agent an owner bound directly before it met the requirements waits for an owner",
+    state: met,
     expect: { controller: {}, "agent-a": { "example.probe": "inactive exposure_unconfirmed (mac:agent:agent-a)" }, "agent-b": {} },
   },
   {

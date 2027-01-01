@@ -159,12 +159,19 @@ export function reachConfirmed(state: ControllerModel, target: ResolvedTarget, r
   return reach.every((store) => store === own || confirmed.includes(store));
 }
 
+/** Whether an owner runs a plugin everywhere it can, which brings it to a target. */
+export function runsEverywhere(state: ControllerModel, agent: AgentModel | undefined, pluginId: string): boolean {
+  return assignedPlugins(state, agent).get(pluginId)?.some(isEverywhereBinding) ?? false;
+}
+
 /**
- * Whether a plugin that a target can run waits for an owner's `placement.confirm`, because the
- * target began to meet its requirements by itself. A plugin without a backend runs no code to confirm.
+ * Whether a plugin that a target can run waits for an owner's `placement.confirm`, because an owner
+ * named the target before it met the plugin's requirements. Whoever runs a plugin everywhere it can
+ * has agreed to each target that meets them later. A plugin without a backend runs no code to confirm.
  */
 export function awaitsPlacement(state: ControllerModel, release: PluginRelease, target: ResolvedTarget, pluginId: string): boolean {
-  return release.runtime !== null && state.confirmedPlaces !== undefined && !placeConfirmed(state, targetKey(target), pluginId);
+  if (release.runtime === null || state.confirmedPlaces === undefined || placeConfirmed(state, targetKey(target), pluginId)) return false;
+  return !runsEverywhere(state, target.kind === "controller" ? undefined : state.agents.find(({ agentId }) => agentId === target.agentId), pluginId);
 }
 
 /** Why an Agent is not ready, or undefined when it is. */

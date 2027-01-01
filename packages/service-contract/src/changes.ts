@@ -4,7 +4,7 @@
 // where it does not run at the current revision commits only once the owner confirms the exposure
 // the Controller lists for it, and a change that would leave a working target broken or an
 // explanation dangling is refused with the names involved.
-import { assignedPlugins, awaitsPlacement, bindingId, computeAssignment, failedRequirement, isEverywhereBinding, labeledAgentTarget, meetsRequirements, pinnedRelease, reachConfirmed, targetKey, targetsOf } from "./assignment.ts";
+import { assignedPlugins, awaitsPlacement, bindingId, computeAssignment, failedRequirement, isEverywhereBinding, labeledAgentTarget, meetsRequirements, pinnedRelease, reachConfirmed, runsEverywhere, targetKey, targetsOf } from "./assignment.ts";
 import { comparePackageVersions } from "./ranges.ts";
 import { acceptsVersion, API_VERSION } from "./versions.ts";
 import type { AgentModel, ControllerModel, InstalledPlugin, PluginRelease } from "./model.ts";
@@ -64,7 +64,8 @@ export const sameExposure = (a: readonly ExposureItem[], b: readonly ExposureIte
 
 /**
  * The records after an applied change, with what an owner has confirmed. Places are those
- * confirmed before that still hold their plugin, and those the owner was shown with this change.
+ * confirmed before that still hold their plugin, those the owner was shown with this change, and
+ * those of a plugin that runs everywhere, so that it stays there when an owner then chooses places.
  * What was shown also confirms a target's reach, when it names every JavaScript plugin confirmed
  * there: a plugin that a change of roles holds stays held, and keeps the shown ones with it.
  */
@@ -76,7 +77,7 @@ export function withConfirmed(before: ControllerModel, after: ControllerModel, s
   for (const { target, agent } of targetsOf(after)) {
     const key = targetKey(target);
     const here = new Map(shown.filter((item) => targetKey(item.target) === key).map(({ pluginId, reach }) => [pluginId, reach]));
-    const confirmed = [...assignedPlugins(after, agent).keys()].filter((pluginId) => (kept[key] ?? []).includes(pluginId) || here.has(pluginId));
+    const confirmed = [...assignedPlugins(after, agent).keys()].filter((pluginId) => (kept[key] ?? []).includes(pluginId) || here.has(pluginId) || [before, after].some((state) => runsEverywhere(state, agentOf(state, key), pluginId)));
     confirmedPlaces[key] = confirmed;
     for (const reach of here.values()) {
       if (reach.kind === "account" && !reachConfirmed(after, target, reach.stores) && confirmed.every((pluginId) => here.has(pluginId) || !runsJavaScript(pluginId))) confirmedReach[key] = reach.stores;
