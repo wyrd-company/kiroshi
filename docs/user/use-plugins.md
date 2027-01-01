@@ -71,7 +71,7 @@ A list or a tool opens beside the conversation. Open the right panel and choose 
 
 ### What agents can do with them
 
-When a plugin gives agents tools, every coding agent in a thread of that server has them, with nothing to set up. Ask in your own words, such as "Bookmark this page for the thread". What an agent does with such a tool belongs to the thread, and everyone in it sees it. When you turn the plugin off for yourself, agents keep the tool.
+When a plugin gives agents tools, every coding agent in a thread of that server has them, with nothing to set up. Only a Codex thread that was started before the first plugin with tools was added does not: start a new thread to use them. Ask in your own words, such as "Bookmark this page for the thread". What an agent does with such a tool belongs to the thread, and everyone in it sees it. When you turn the plugin off for yourself, agents keep the tool.
 
 ### In the sidebar
 

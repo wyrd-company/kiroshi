@@ -24,7 +24,7 @@ The steps are the same from 0.6.0. Read what changes, then follow [what each per
 - **Adding or updating a plugin accepts what it uses for everyone.** Your choices of who uses it, your team's settings and what is locked stay. Which settings you required no longer counts, because each plugin now says when a person is ready. A plugin made for 0.6 cannot say so. It asks nobody, and **People** shows only who uses it.
 - **Servers keep working while you update them one by one.** On a server that still has an Agent of 0.6, people can use every plugin that runs there. What plugins do there without a person does not run until the Agent is updated: what they start for a new thread, and shared jobs on that server. Kiroshi does not make up the runs it missed.
 - **Servers that wait for approval still wait, and rejected ones stay out** until you [let them ask again](manage-agents.md#let-a-rejected-server-ask-again).
-- **Tools of 0.6 plugins are gone for coding agents.** Agents get tools again from a plugin version that [exports them](agent-tools.md). The rest of such a plugin works as before.
+- **Tools of 0.6 plugins are gone for coding agents.** Agents get tools again from a plugin version that [exports them](agent-tools.md). A Codex thread that was started before you added the first plugin with tools does not get them: start a new thread to use them. The rest of such a plugin works as before.
 
 ### What each person has to do
 

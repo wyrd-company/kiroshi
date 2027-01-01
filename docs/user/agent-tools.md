@@ -52,6 +52,6 @@ People see at once what a tool writes, when your frontend [listens for changes](
 
 ## Try it
 
-[Add your plugin](first-plugin.md#4-try-it) and let it run on a server. Then ask an agent in a thread of that server for something that the tool does. An agent reads the list of tools when a turn starts, so send it another message after you change one.
+[Add your plugin](first-plugin.md#4-try-it) and let it run on a server. Then ask an agent in a thread of that server for something that the tool does. An agent reads the list of tools when a turn starts, so send it another message after you change one. If this is the first plugin with tools on the server, start a new thread for Codex: a Codex thread from before does not get them.
 
 In T3 Code, **Settings → Tools** has one entry, `kiroshi`, for the tools of all plugins. The server's Agent keeps it. When it is missing, no plugin on this server has tools, or the Agent lacks [local access](manage-agents.md#let-plugins-work-without-a-person).
