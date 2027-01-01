@@ -37,7 +37,12 @@ function comparison(previous, next, plugins) {
     add(`${titleOf(id)}, Required`, Object.hasOwn(before.required, id), Object.hasOwn(after.required, id));
   }
   for (const [key, label] of [["schemas", "Rules"], ["locked", "Same for everyone"], ["owner", "Only for owners"]]) {
-    for (const id of keys(before[key], after[key])) add(`${titleOf(id)}, ${label}`, before[key][id], after[key][id]);
+    for (const id of keys(before[key], after[key])) {
+      const a = before[key][id];
+      const b = after[key][id];
+      if (key === "locked" && !a?.length && !b?.length) continue;
+      add(`${titleOf(id)}, ${label}`, a, b);
+    }
   }
   return lines;
 }

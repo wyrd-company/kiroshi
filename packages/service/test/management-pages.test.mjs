@@ -89,7 +89,7 @@ test("Activity says plugins and choices in words", async (t) => {
   assert.equal((await add(controller, owner, requestFor(staged, "add-links"))).status, 201);
   const { layer, revision } = (await controller.api("configuration", { session: owner })).body.base.latest;
   const changed = { ...layer, plugins: { ...layer.plugins, [PLUGIN]: { enabled: true, settings: { when: "on-thread-open" } } } };
-  const saved = await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: revision, summary: `Changed the settings of ${PLUGIN}`, layer: changed, required: { [PLUGIN]: { settings: [], first: true } } } });
+  const saved = await controller.api("configuration/base", { method: "POST", session: owner, body: { expectedRevision: revision, summary: `Changed the settings of ${PLUGIN}`, layer: changed, locked: { [PLUGIN]: [] }, required: { [PLUGIN]: { settings: [], first: true } } } });
   assert.equal(saved.status, 201, JSON.stringify(saved.body));
 
   // A short ID is not the end of another word.
@@ -105,6 +105,7 @@ test("Activity says plugins and choices in words", async (t) => {
   assert.match(page.text(), /Changed the settings of Link Titles/u);
   assert.match(page.text(), /Link Titles, When to lookNot set → On thread open/u);
   assert.match(page.text(), /Link Titles, Required/u);
+  assert.doesNotMatch(page.text(), /Same for everyone/u);
   assert.doesNotMatch(page.text(), /example\.links|on-thread-open/u);
 });
 
