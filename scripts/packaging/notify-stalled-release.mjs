@@ -10,10 +10,24 @@ import { fileURLToPath } from "node:url";
 const MARKER_BASE = "<!-- kiroshi-stalled-release -->";
 const IN_FLIGHT_BRANCH = "intentional-release/in-flight";
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "stale"]);
+const ALLOWED_WORKFLOW_EVENTS = {
+  "release.yml": new Set(["workflow_dispatch"]),
+  "version.yml": new Set(["workflow_dispatch", "workflow_run"]),
+  "abandon.yml": new Set(["workflow_dispatch"]),
+};
 export const TRUSTED_ALERT_AUTHOR = "github-actions[bot]";
 
 export function isTrustedAlertAuthor(login) {
   return String(login ?? "").toLowerCase() === TRUSTED_ALERT_AUTHOR;
+}
+
+export function isTrustedWorkflowRun(run, workflowFile, repository) {
+  if (!run || typeof run !== "object") return false;
+  const allowedEvents = ALLOWED_WORKFLOW_EVENTS[workflowFile];
+  if (!allowedEvents || !allowedEvents.has(run.event)) return false;
+  if (!repository) return false;
+  const headRepo = String(run.head_repository?.full_name ?? "").toLowerCase();
+  return headRepo === repository.toLowerCase();
 }
 
 export function stalledKeyMarker(key) {
@@ -90,15 +104,25 @@ export function createGitHubClient({ token, repository, apiBase = "https://api.g
 
   async function listWorkflowRuns(workflowFile) {
     const runs = [];
+    const statusQuery = workflowFile === "release.yml" ? "" : "status=completed&";
     for (let page = 1; page <= 10; page += 1) {
       const data = await request(
         "GET",
-        `/repos/${repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?status=completed&per_page=100&page=${page}`,
+        `/repos/${repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?${statusQuery}per_page=100&page=${page}`,
         { allow404: true },
       );
       const batch = data?.workflow_runs ?? [];
-      runs.push(...batch);
-      const nonSkippedCount = runs.filter((run) => run?.conclusion && run.conclusion !== "skipped").length;
+      for (const run of batch) {
+        if (isTrustedWorkflowRun(run, workflowFile, repository)) {
+          runs.push(run);
+        }
+      }
+      const nonSkippedCount = runs.filter(
+        (run) =>
+          (!run.status || run.status === "completed") &&
+          run?.conclusion &&
+          run.conclusion !== "skipped",
+      ).length;
       if (batch.length < 100 || nonSkippedCount >= 2) break;
     }
     return runs;
@@ -206,6 +230,7 @@ export function createGitHubClient({ token, repository, apiBase = "https://api.g
   }
 
   return {
+    repository,
     getInFlightSha,
     listWorkflowRuns,
     listRunJobs,
@@ -234,6 +259,7 @@ function sortRunsNewestFirst(runs) {
 
 function latestNonSkippedRun(runs, predicate = () => true) {
   for (const run of sortRunsNewestFirst(runs)) {
+    if (run?.status && run.status !== "completed") continue;
     if (!run?.conclusion || run.conclusion === "skipped") continue;
     if (predicate(run)) return run;
   }
@@ -371,10 +397,11 @@ async function resolveMaintainers({ client, configuredMaintainers, approvalEnvir
 
 export async function reconcileStalledReleases({
   client,
+  repository = client.repository ?? "",
   configuredMaintainers = "",
   approvalEnvironment = "production",
 }) {
-  const [inFlightSha, releaseRuns, versionRuns, abandonRuns, rawOpenIssues, rawClosedIssues] = await Promise.all([
+  const [inFlightSha, rawReleaseRuns, rawVersionRuns, rawAbandonRuns, rawOpenIssues, rawClosedIssues] = await Promise.all([
     client.getInFlightSha(),
     client.listWorkflowRuns("release.yml"),
     client.listWorkflowRuns("version.yml"),
@@ -383,6 +410,9 @@ export async function reconcileStalledReleases({
     typeof client.listClosedStalledIssues === "function" ? client.listClosedStalledIssues() : Promise.resolve([]),
   ]);
 
+  const releaseRuns = (rawReleaseRuns ?? []).filter((run) => isTrustedWorkflowRun(run, "release.yml", repository));
+  const versionRuns = (rawVersionRuns ?? []).filter((run) => isTrustedWorkflowRun(run, "version.yml", repository));
+  const abandonRuns = (rawAbandonRuns ?? []).filter((run) => isTrustedWorkflowRun(run, "abandon.yml", repository));
   const openIssues = (rawOpenIssues ?? []).filter(isTrustedAlertIssue);
   const closedIssues = (rawClosedIssues ?? []).filter(isTrustedAlertIssue);
 
@@ -390,7 +420,11 @@ export async function reconcileStalledReleases({
   const latestAbandon = latestNonSkippedRun(abandonRuns);
   const inFlightHasReleaseRun = Boolean(
     inFlightSha &&
-      (releaseRuns ?? []).some((run) => run?.conclusion && run.conclusion !== "skipped" && run.head_sha === inFlightSha),
+      releaseRuns.some(
+        (run) =>
+          run.head_sha === inFlightSha &&
+          (run.status !== "completed" || (run.conclusion && run.conclusion !== "skipped")),
+      ),
   );
   const lastResolutionMs = Math.max(
     runTimestampMs(latestNonSkippedRun(releaseRuns, (run) => run.conclusion === "success")),

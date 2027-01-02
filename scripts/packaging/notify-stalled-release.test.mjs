@@ -12,8 +12,19 @@ import {
 } from "./notify-stalled-release.mjs";
 
 const BOT_USER = { login: TRUSTED_ALERT_AUTHOR };
+const TEST_REPO = "wyrd-company/kiroshi";
+
+function withRunDefaults(runs, defaultEvent) {
+  return (runs ?? []).map((run) => ({
+    status: "completed",
+    event: defaultEvent,
+    head_repository: { full_name: TEST_REPO },
+    ...run,
+  }));
+}
 
 function makeFakeClient({
+  repository = TEST_REPO,
   inFlightSha = null,
   releaseRuns = [],
   versionRuns = [],
@@ -27,14 +38,18 @@ function makeFakeClient({
   const created = [];
   const commented = [];
   const closed = [];
+  const normalizedReleaseRuns = withRunDefaults(releaseRuns, "workflow_dispatch");
+  const normalizedVersionRuns = withRunDefaults(versionRuns, "workflow_run");
+  const normalizedAbandonRuns = withRunDefaults(abandonRuns, "workflow_dispatch");
   const client = {
+    repository,
     async getInFlightSha() {
       return inFlightSha;
     },
     async listWorkflowRuns(workflowFile) {
-      if (workflowFile === "release.yml") return releaseRuns;
-      if (workflowFile === "version.yml") return versionRuns;
-      if (workflowFile === "abandon.yml") return abandonRuns;
+      if (workflowFile === "release.yml") return normalizedReleaseRuns;
+      if (workflowFile === "version.yml") return normalizedVersionRuns;
+      if (workflowFile === "abandon.yml") return normalizedAbandonRuns;
       return [];
     },
     async listRunJobs(runId) {
@@ -449,6 +464,9 @@ test("listWorkflowRuns pages past more than 20 skipped runs to find a failed Ver
   const skippedPage1 = Array.from({ length: 100 }, (_, index) => ({
     id: 9000 - index,
     name: "Version",
+    status: "completed",
+    event: "workflow_run",
+    head_repository: { full_name: TEST_REPO },
     conclusion: "skipped",
     created_at: "2026-12-31T21:00:00Z",
   }));
@@ -456,6 +474,9 @@ test("listWorkflowRuns pages past more than 20 skipped runs to find a failed Ver
     {
       id: 8000,
       name: "Version",
+      status: "completed",
+      event: "workflow_run",
+      head_repository: { full_name: TEST_REPO },
       conclusion: "failure",
       run_attempt: 1,
       head_branch: "main",
@@ -642,4 +663,163 @@ test("duplicate Release dispatch succeeding while in-flight mark stays set does 
   assert.equal(result.created.length, 1);
   assert.equal(result.created[0].run, "801:1");
   assert.match(created[0].body, /actions\/runs\/801/u);
+});
+
+test("in-progress or waiting Release run counts as active for the marked commit and resolves earlier Version failure", async () => {
+  const markedSha = "1212121212121212121212121212121212121212";
+  const versionRuns = [
+    {
+      id: 902,
+      name: "Version",
+      conclusion: "success",
+      run_attempt: 1,
+      head_branch: "main",
+      head_sha: markedSha,
+      created_at: "2026-12-31T23:10:00Z",
+      updated_at: "2026-12-31T23:11:00Z",
+      html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/902",
+    },
+    {
+      id: 901,
+      name: "Version",
+      conclusion: "failure",
+      run_attempt: 1,
+      head_branch: "main",
+      head_sha: markedSha,
+      created_at: "2026-12-31T23:00:00Z",
+      updated_at: "2026-12-31T23:01:00Z",
+      html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/901",
+    },
+  ];
+  const waitingReleaseRuns = [
+    {
+      id: 903,
+      name: "Release",
+      status: "waiting",
+      conclusion: null,
+      run_attempt: 1,
+      head_branch: "0.8.0",
+      head_sha: markedSha,
+      created_at: "2026-12-31T23:12:00Z",
+      updated_at: "2026-12-31T23:15:00Z",
+      html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/903",
+    },
+  ];
+
+  // Case 1: no alert open yet -> does not open a false alert for the old Version failure.
+  const noOpenAlert = makeFakeClient({
+    inFlightSha: markedSha,
+    releaseRuns: waitingReleaseRuns,
+    versionRuns,
+  });
+  const firstResult = await reconcileStalledReleases({ client: noOpenAlert.client });
+  assert.deepEqual(firstResult, { created: [], commented: [], closed: [] });
+
+  // Case 2: an open Version alert already exists -> closes once the healthy Release run exists.
+  const withOpenAlert = makeFakeClient({
+    inFlightSha: markedSha,
+    releaseRuns: waitingReleaseRuns,
+    versionRuns,
+    openIssues: [
+      {
+        number: 91,
+        user: BOT_USER,
+        title: "Release workflow failed: Version (failure)",
+        body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker("workflow:version.yml")}\n${stalledRunMarker("901:1")}`,
+      },
+    ],
+  });
+  const secondResult = await reconcileStalledReleases({ client: withOpenAlert.client });
+  assert.deepEqual(secondResult.closed, [{ issueNumber: 91, key: "workflow:version.yml" }]);
+  assert.deepEqual(withOpenAlert.closed, [91]);
+  assert.match(withOpenAlert.commented[0].body, /actions\/runs\/902/u);
+});
+
+test("open Version alert stays open when in-flight mark has no Release run and only a successful Version run is listed", async () => {
+  const markedSha = "3434343434343434343434343434343434343434";
+  const { client, closed } = makeFakeClient({
+    inFlightSha: markedSha,
+    releaseRuns: [],
+    versionRuns: [
+      {
+        id: 950,
+        name: "Version",
+        conclusion: "success",
+        run_attempt: 1,
+        head_branch: "main",
+        head_sha: markedSha,
+        created_at: "2026-12-31T23:30:00Z",
+        updated_at: "2026-12-31T23:31:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/950",
+      },
+    ],
+    openIssues: [
+      {
+        number: 92,
+        user: BOT_USER,
+        title: "Release workflow failed: Version (failure)",
+        body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker("workflow:version.yml")}\n${stalledRunMarker("940:1")}`,
+      },
+    ],
+  });
+
+  const result = await reconcileStalledReleases({ client });
+  assert.deepEqual(result, { created: [], commented: [], closed: [] });
+  assert.deepEqual(closed, []);
+});
+
+test("workflow runs from fork pull requests are ignored for both alerting and closing", async () => {
+  const forkActionRequired = {
+    id: 9901,
+    name: "Version",
+    status: "completed",
+    event: "pull_request",
+    head_repository: { full_name: "outsider/kiroshi" },
+    conclusion: "action_required",
+    run_attempt: 1,
+    head_branch: "spoof",
+    head_sha: "5656565656565656565656565656565656565656",
+    created_at: "2026-12-31T23:40:00Z",
+    updated_at: "2026-12-31T23:41:00Z",
+    html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/9901",
+  };
+  const forkSuccess = {
+    ...forkActionRequired,
+    id: 9902,
+    conclusion: "success",
+    created_at: "2026-12-31T23:45:00Z",
+    updated_at: "2026-12-31T23:46:00Z",
+    html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/9902",
+  };
+
+  // A fork PR action_required run must not open an alert.
+  const noAlert = makeFakeClient({
+    inFlightSha: null,
+    versionRuns: [forkActionRequired],
+  });
+  assert.deepEqual(await reconcileStalledReleases({ client: noAlert.client }), {
+    created: [],
+    commented: [],
+    closed: [],
+  });
+
+  // A fork PR success run must not close a real open Version alert.
+  const keepOpen = makeFakeClient({
+    inFlightSha: null,
+    versionRuns: [forkSuccess],
+    openIssues: [
+      {
+        number: 93,
+        user: BOT_USER,
+        title: "Release workflow failed: Version (failure)",
+        body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker("workflow:version.yml")}\n${stalledRunMarker("9800:1")}`,
+      },
+    ],
+  });
+  assert.deepEqual(await reconcileStalledReleases({ client: keepOpen.client }), {
+    created: [],
+    commented: [],
+    closed: [],
+  });
+  assert.deepEqual(keepOpen.closed, []);
 });
