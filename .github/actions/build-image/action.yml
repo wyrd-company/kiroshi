@@ -68,9 +68,7 @@ runs:
         node scripts/packaging/build-image.mjs \
           --tag "${IMAGE}:${TAG}" \
           --npm-artifact "$tmp_dir/npm-artifact.json"
-        docker push "${IMAGE}:${TAG}"
-        manifest="$tmp_dir/manifest.json"
-        docker buildx imagetools inspect --raw "${IMAGE}:${TAG}" >"$manifest"
-        digest="sha256:$(sha256sum "$manifest" | awk '{print $1}')"
-        printf '%s\n' "$digest" >"$DIGEST_FILE"
-        echo "Pushed candidate image ${IMAGE}:${TAG} -> ${digest}"
+        node scripts/packaging/push-candidate-image.mjs \
+          --image "$IMAGE" \
+          --tag "$TAG" \
+          --digest-file "$DIGEST_FILE"
