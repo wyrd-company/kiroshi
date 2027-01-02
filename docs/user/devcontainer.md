@@ -73,19 +73,28 @@ To change single settings and keep the rest, use `~/.config/kiroshi/config.yml` 
 
 **To update a Controller from 0.6.1, follow [Update a Controller in a Dev Container](update-devcontainer.md) instead,** because it makes the backup that you need to go back.
 
+**An Agent that belongs to a shared Controller** is updated by a service owner, [from the Controller's page](manage-agents.md#from-the-controller).
+
 Otherwise run the update command as the development user:
 
 ```sh
 kiroshi-update
 ```
 
-The command installs the latest release beside the running one, restarts the service on it, and checks that it stays running. A service that you stopped stays stopped until you [start it](#stop-and-restart-the-service). The Agent reconnects with the same identity, so nobody approves it again. Work that is running on it is interrupted by the restart.
+The command installs the latest release beside the running one and has the service run it. T3 Code and its threads keep running. A service that you stopped stays stopped until you [start it](#stop-and-restart-the-service).
 
-- Install a specific release: `kiroshi-update 0.7.0`. Use this to go back too, for a Controller of 0.7.0 only together with [the backup from before](update-devcontainer.md#go-back-to-061). The last version that worked stays installed, and a failed update names it. Going back to an installed version needs no network.
-- Install now and restart later: `kiroshi-update --no-restart`.
-- See the selected, running, and installed versions: `kiroshi-update --status`.
+- Install a specific release: `kiroshi-update 0.7.0`. Use this to go back too, for a Controller of 0.7.0 only together with [the backup from before](update-devcontainer.md#go-back-to-061). The last version that worked stays installed, and going back to an installed version needs no network.
+- Install now and change later: `kiroshi-update --no-restart`. The next start of the service uses the version.
+- See which versions are selected, running, queued and installed, and how the last update went: `kiroshi-update --status`.
+
+What happens next depends on the role:
+
+- **With `role: "agent"`,** the Agent restarts only when no plugin works on it. When one does, the command says so and changes nothing. A release that does not start is taken back by itself, also without a network. The Agent reconnects with the same identity, so nobody approves it again, and the command waits until it is ready.
+- **With `role: "combined"` or `"controller"`,** the service restarts at once, which interrupts work that runs on it. When the release does not stay running, the command names the version to go back to.
 
 A rebuild installs the Feature's `version` option again, which is `latest` by default. To keep one version across rebuilds, set `version` to it.
+
+A container that was built before Kiroshi 0.8.0 keeps the update command of its Feature, which restarts an Agent at once and takes nothing back. Rebuild the container once to get the newer one.
 
 ## Stop and restart the service
 
@@ -102,7 +111,7 @@ Kiroshi writes its log to the container's log, which `docker logs` shows.
 
 ## State across rebuilds
 
-The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var/lib/kiroshi`. It keeps the signing key, the Agent's key, pairings, settings, installed plugin pins, and cached packages when you rebuild the container. Kiroshi itself is installed in `~/.local/share/kiroshi`. If you mount a volume over that directory or your whole home, it hides the version that a rebuild installs; run `kiroshi-update` to install one there. A `configFile` or `KIROSHI_CONFIG` file must [keep its state there](#agent-only-mode-connected-to-a-shared-controller).
+The Feature declares a named volume, `kiroshi-state-${devcontainerId}`, at `/var/lib/kiroshi`. It keeps the signing key, the Agent's key, pairings, settings, installed plugin pins, and cached packages when you rebuild the container. An Agent is installed in `/opt/kiroshi`, so a mount over your home does not hide it. With `role: "combined"` or `"controller"`, Kiroshi is installed in `~/.local/share/kiroshi`. If you mount a volume over that directory or your whole home, it hides the version that a rebuild installs; run `kiroshi-update` to install one there. A `configFile` or `KIROSHI_CONFIG` file must [keep its state there](#agent-only-mode-connected-to-a-shared-controller).
 
 ## Verify the setup
 

@@ -1,6 +1,6 @@
 # Kiroshi
 
-Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay](https://github.com/just-containers/s6-overlay) service: a standalone installation (`combined`), a Controller, or an Agent for a shared Controller. `kiroshi-update` changes the version in the running container, without a rebuild. The Feature requires a Debian/Ubuntu image with s6-overlay 3 as PID 1, such as `ghcr.io/wyrd-company/devcontainers/base`, and supports `amd64` and `arm64`.
+Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay](https://github.com/just-containers/s6-overlay) service: a standalone installation (`combined`), a Controller, or an Agent for a shared Controller. `kiroshi-update` changes the version in the running container, without a rebuild. An Agent does it only while no plugin works on it, goes back by itself when the new version does not start, and can be updated from the Controller. The Feature requires a Debian/Ubuntu image with s6-overlay 3 as PID 1, such as `ghcr.io/wyrd-company/devcontainers/base`, and supports `amd64` and `arm64`.
 
 ```json
 {
@@ -47,7 +47,8 @@ Installs [Kiroshi](https://wyrd.foo/docs/kiroshi) and runs it as an [s6-overlay]
 | `/etc/kiroshi/config.yml` | The options, as Kiroshi's lowest configuration layer |
 | `~/.config/kiroshi/config.yml` | Your own settings, which override the options, except the listening address and the origin when `dnsName` is set |
 | `/var/lib/kiroshi` | State, on the declared volume |
-| `~/.local/share/kiroshi` | Installed versions; a mount over it hides the version that the image installed |
+| `/opt/kiroshi` | Installed versions, with the `agent` role |
+| `~/.local/share/kiroshi` | Installed versions, with any other role; a mount over it hides the version that the image installed |
 | `/run/service/kiroshi` | The running s6 service |
 
 ## Environment variables

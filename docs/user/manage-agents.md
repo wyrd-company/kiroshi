@@ -61,7 +61,33 @@ When a plugin on the server has tools for coding agents, the Agent keeps one ent
 
 ## Update an Agent
 
-Update the Controller first, then the Agent on every server, one by one. An Agent keeps its approval and connections and needs no backup. **Servers** on the Controller says which ones are left, such as **Still on Kiroshi 0.6.1**. A combined installation updates its own Agent together with the Controller.
+Update the Controller first, then the Agents. An Agent keeps its approval and connections and needs no backup. **Servers** on the Controller says which ones are left, such as **Still on Kiroshi 0.8.0**. A combined installation updates its own Agent together with the Controller.
+
+### From the Controller
+
+Agents of Kiroshi 0.8.0 or later in Dev Containers update from the Controller. As a service owner, open **Servers** and choose **Update servers**, whose label says how many can. T3 Code and its threads keep running.
+
+![The Servers page counts the servers that are on the Controller's release, above the list](assets/controller-server-updates.png)
+
+1. **One server goes first.** It downloads the Controller's release while the one it has keeps working, and waits up to two minutes until no plugin works on it. Then its Agent restarts. Plugins on that server are away for a few seconds.
+2. **The others follow, up to four at a time,** once the first one runs the new release and is connected again. If the first one fails, no other server is touched.
+
+![One server goes first, and the others follow](assets/controller-server-updates.gif)
+
+To update a single server, choose **Update to** with the version in the menu beside it. **Stop** spares every server that has not begun to restart. Press it a second time to stop waiting for those that do.
+
+**When an update does not work,** the server keeps the release it had, and its row says why:
+
+| The row says | What to do |
+| --- | --- |
+| **Went back to** the release before | The new release did not start there, and the server went back by itself. The container's log says why. |
+| **Too busy to update** | A plugin worked for the whole two minutes. Update again when it is quieter. |
+| **Update failed** | The release could not be downloaded or checked. Correct what the row names and update again. |
+| **Update took too long** or **Update cut off** | The server was slow or lost its connection. The row shows the new release as soon as the server has it. Otherwise update again. |
+
+A server that says **Update it once on the server itself** cannot be updated from here: it runs Kiroshi 0.7.0 or earlier, or runs its Agent in another way than the Dev Container Feature, or its container was built with an older Feature. Use one of the ways below. Rebuild a Dev Container once to get the Feature that can. An offline server is left out, and can be updated when it is back.
+
+A rebuilt container starts the version of its image, which can be older. **Servers** then offers the update again.
 
 ### With npm
 
@@ -92,11 +118,13 @@ docker run -d --name kiroshi-agent \
 
 ### In a Dev Container
 
-As the development user. The command restarts the running Agent on the new version:
+As the development user:
 
 ```sh
 kiroshi-update 0.7.0
 ```
+
+The command waits for no plugin: when one works on the server, it says so and changes nothing, and you run it again later. When the new version does not start, the one before runs again by itself. [Update Kiroshi](devcontainer.md#update-kiroshi) says what else it can do. In a container that was built before Kiroshi 0.8.0, the command restarts the Agent at once, and going back is up to you.
 
 A rebuild installs what the Feature's `version` option says, which is the newest version by default. If you stopped the service before, start it with `sudo /command/s6-svc -u /run/service/kiroshi`.
 
@@ -141,6 +169,18 @@ When plugins run everywhere, the answer is `confirmation_required` and lists wha
 | Accept a T3 Code server with a new environment ID | `{"kind":"agent.identity","agentId":"<agent-id>","environmentId":"<new-environment-id>"}` |
 | Remove the Agent | `{"kind":"agent.revoke","agentId":"<agent-id>"}` |
 | Mark sessions that you ended yourself | `POST /api/v1/sessions/mark-revoked` |
+
+### Update servers from a program
+
+With `Kiroshi-Api-Version: 1.7`, a service owner sends `{}` to `POST /api/controller/update-servers`, or to `POST /api/controller/agents/<agent-id>/update` for one server. Both answer the update that began, and `GET /api/v1/agents` says how it goes: `rollout` for all of it, and the `updateState` of each Agent. `POST /api/controller/update-servers/cancel` stops it, and with `{"force":true}` waits for no server.
+
+A program without an owner's session updates each server on the server itself. Read the Controller's version from `GET /healthz`, which needs no session, and run `kiroshi-update` with it, so that no Agent is ever newer than its Controller:
+
+```sh
+kiroshi-update "$(curl -fsS https://kiroshi.lan:8443/healthz | jq -r .version)"
+```
+
+The command exits with `0` once the Agent is connected and ready on that version, with `75` when it was busy and should be asked again later, with `3` when the version runs and its Agent is not ready yet, and with `1` when the version does not run.
 
 ### Pair a server from a program
 
