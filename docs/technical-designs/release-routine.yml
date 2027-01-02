@@ -5,6 +5,7 @@ relationships:
     - plugin-settings
     - service-distribution
     - frontend-transitions
+    - kiroshi-brand-theme
   assumes:
     - client-supports-conversation-ui
     - retained-assets-survive-service-loss
@@ -21,7 +22,24 @@ proposed-design:
   release-input: >-
     A release input names an upstream tag, the commit it must resolve to and the Desktop and server version it matches. The routine fetches the tag from `https://github.com/pingdotgg/t3code.git`, stops when the tag resolves to a different commit and checks out that commit into an empty directory. It records the commit's tree hash, the Node.js version from the root `engines` field, the package manager from `packageManager` and the digest of `pnpm-lock.yaml`. The active release input is `v0.1.18` at `54edf6af83e72fefa86c2977afdd762b9075101c` (with `v0.1.16` at `64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff` as the first supported release).
   change-set: >-
-    The Kiroshi repository holds every change applied to upstream source, separate from that source: identity assets and strings, the notices the upstream license and trademark policy require, the extension runtime and one integration edit per extension point. Each integration edit names its extension point, the upstream file and an anchor that matches exactly once in that file. The routine applies the change set in a fixed order, so the same input and the same Kiroshi revision always produce the same source difference.
+    The Kiroshi repository holds every change applied to upstream source, separate from that source: identity assets and strings, built-in themes, the notices the upstream license and trademark policy require, the extension runtime and one integration edit per extension point. Each integration edit names its extension point, the upstream file and an anchor that matches exactly once in that file. The routine applies the change set in a fixed order, so the same input and the same Kiroshi revision always produce the same source difference.
+  built-in-themes: |-
+    Per the [Kiroshi brand theme decision](../decisions/kiroshi-brand-theme.yml), the derivation change set renames T3 Code's inherited default theme (`id: "default"`) from `Kiroshi` to `Stock` in `apps/web/src/components/settings/ThemePreviewCircles.tsx` while keeping its identifier and stock neutral colors as the default, and adds `Kiroshi` (`id: "kiroshi"`) as the first built-in preset in `packages/shared/src/themePalettes.ts` (`BUILT_IN_THEME_IDS` and `RESERVED_THEME_IDS`) with both `dark` and `light` variants.
+
+    The `Kiroshi` theme derives its neutral and accent roles from [DESIGN.md](../../DESIGN.md) while keeping semantic error, warning and update colors strictly distinct from Kiroshi pink and meeting WCAG 2.2 AA contrast on every text and control pair:
+
+    | Role group | Kiroshi Dark | Kiroshi Light |
+    | --- | --- | --- |
+    | `sidebar` / `canvas` / `surface` / `surfaceOverlay` | `#010108` / `#070710` / `#0c0c14` / `#10101b` | `#f3eee9` / `#faf8f6` / `#ffffff` / `#ffffff` |
+    | `border` / `input` / `sidebarRowHover` / `sidebarRowActive` | `#262632` / `#323244` / `#141422` / `#1c1424` | `#e6dfd8` / `#cfc6bd` / `#ebe4dd` / `#ffffff` |
+    | `text` / `textMuted` | `#f7f3ef` / `#a8a3ac` | `#121324` / `#625c69` |
+    | `accent`, `focus`, `messageAction` / `accentForeground`, `messageActionForeground` | `#fc036a` / `#010108` (5.3:1 contrast) | `#d1004f` / `#ffffff` (5.7:1 contrast) |
+    | `accentSurface` / `accentSurfaceForeground` | `#2a1020` / `#ffd6e7` | `#fce8f0` / `#7a002e` |
+    | `error` / `errorForeground` / `errorSurface` | `#ef4444` / `#fca5a5` / `#2d1215` | `#dc2626` / `#991b1b` / `#fef2f2` |
+    | `warning` / `warningForeground` / `warningSurface` | `#f59e0b` / `#fbbf24` / `#2d1e08` | `#d97706` / `#92400e` / `#fffbeb` |
+    | `update` / `updateForeground` / `updateSurface` | `#38bdf8` / `#7dd3fc` / `#0f2238` | `#1d4ed8` / `#1d4ed8` / `#e0e7ff` |
+
+    Every plugin inside T3 Code inherits T3 Code's active theme tokens and follows `Stock`, `Kiroshi` and every other preset automatically in both dark and light modes.
   integration-checks: >-
     Each integration edit declares the extension point it mounts and the version of the frontend extension contract it implements. The extension contract in the Kiroshi repository declares the contract versions the extension runtime supports. Before building, the routine checks every anchor. An anchor that is missing or matches more than once, or a declared contract version the extension runtime does not support, stops the routine with the extension point, the upstream file and the reason. The [return of a sign-in](sign-in.yml) also depends on Desktop code that Kiroshi does not build. For each release the routine checks in the pinned source that Desktop accepts a `t3code://pair` link whose `pairingUrl` is any text and hands it to the frontend without loading the window, and stops with the changed file when it does not.
   extension-point-checks: >-
