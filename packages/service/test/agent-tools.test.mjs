@@ -290,6 +290,8 @@ test("discoverTools holds each candidate's package directory during validation a
   const worker = {
     async validateBackend({ pluginId }) {
       const key = `${pluginId}@1.0.0`;
+      // Yield across an async boundary so releasing before awaiting validateBackend fails this check.
+      await new Promise((resolve) => setImmediate(resolve));
       seenHeldDuringValidate.push([key, holds.get(key) ?? 0]);
       // Non-tool candidate must already have released its hold before validation runs.
       assert.equal(holds.get("example.notools@1.0.0") ?? 0, 0);

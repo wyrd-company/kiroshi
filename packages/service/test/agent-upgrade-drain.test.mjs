@@ -60,6 +60,7 @@ function writeBundledPlugin(scratch, version, bundledText) {
     {
       "bundled.txt": bundledText,
       "backend.mjs": `import { readFileSync } from "node:fs";
+const waitSab = new Int32Array(new SharedArrayBuffer(4));
 export function invoke(msg) {
   if (msg.input.pause) {
     return [1, { operation: "connection.call", input: { connection: "gate", action: "wait", payload: { tag: msg.input.tag ?? "" } } }];
@@ -68,7 +69,11 @@ export function invoke(msg) {
   return [0, { version: ${JSON.stringify(version)}, bundled, gate: "immediate" }];
 }
 export function resume(outcome) {
-  if (outcome.error) return [0, { version: ${JSON.stringify(version)}, bundled: "error", gate: outcome.error.code }];
+  if (outcome.error) {
+    // Stay alive until the host terminates the worker so withdrawal tests control exit timing.
+    Atomics.wait(waitSab, 0, 0, 10_000);
+    return [0, { version: ${JSON.stringify(version)}, bundled: "error", gate: outcome.error.code }];
+  }
   const bundled = readFileSync(new URL("./bundled.txt", import.meta.url), "utf8");
   return [0, { version: ${JSON.stringify(version)}, bundled, gate: String(outcome.result?.gate ?? "resumed") }];
 }
@@ -293,7 +298,7 @@ test("upgrading a plugin while an Agent check is running keeps the old package u
       {
         "bundled.txt": bundledText,
         "backend.mjs": waitForRelease
-          ? `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+          ? `import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 const sab = new Int32Array(new SharedArrayBuffer(4));
 export function invoke() {
   writeFileSync(${JSON.stringify(checkStarted)}, "started");
@@ -302,7 +307,9 @@ export function invoke() {
     Atomics.wait(sab, 0, 0, 10);
   }
   const bundled = readFileSync(new URL("./bundled.txt", import.meta.url), "utf8");
-  writeFileSync(${JSON.stringify(checkBundled)}, bundled);
+  const tmp = ${JSON.stringify(`${checkBundled}.tmp`)};
+  writeFileSync(tmp, bundled);
+  renameSync(tmp, ${JSON.stringify(checkBundled)});
   return [0, { state: "ready" }];
 }
 export function resume(outcome) { return [0, outcome]; }
@@ -343,8 +350,7 @@ export function resume(outcome) { return [0, outcome]; }
 
   // Release the paused 1.0.0 check worker so it reads 1.0.0's bundled file and exits.
   writeFileSync(checkRelease, "go");
-  await waitFor(() => existsSync(checkBundled), { label: "1.0.0 check worker read bundled.txt" });
-  assert.equal(readFileSync(checkBundled, "utf8"), "check-from-1.0.0");
+  await waitFor(() => existsSync(checkBundled) && readFileSync(checkBundled, "utf8") === "check-from-1.0.0", { label: "1.0.0 check worker read bundled.txt" });
   await waitFor(() => readdirSync(pluginCacheDir).length === 1, { label: "1.0.0 package directory removed after check worker exits" });
   assert.deepEqual(readdirSync(pluginCacheDir), ["2.0.0"]);
 });
