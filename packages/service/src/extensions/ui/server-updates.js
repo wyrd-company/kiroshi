@@ -35,8 +35,9 @@ export function attemptWords(phase, reason) {
 /** What an owner did, for Activity. */
 export function updateTitle({ targetVersion, agents }) {
   const done = agents.filter(({ phase }) => phase === "succeeded").length;
-  if (agents.length === 1) return done ? `Updated ${agents[0].name} to ${targetVersion}` : `Tried to update ${agents[0].name} to ${targetVersion}`;
-  return `Updated ${done} of ${counted(agents.length, "server", "servers")} to ${targetVersion}`;
+  const all = agents.length === 1 ? agents[0].name : counted(agents.length, "server", "servers");
+  if (done === 0) return `Tried to update ${all} to ${targetVersion}`;
+  return `Updated ${done < agents.length ? `${done} of ` : ""}${all} to ${targetVersion}`;
 }
 
 /**
