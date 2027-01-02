@@ -11,8 +11,10 @@
 //   - cli: the user guide's combined-mode setup, built, started and rebuilt by the Dev Container CLI.
 //   - combined: OIDC sign-in, local Agent, paired stateful plugin (`example.memo@1.0.0`), crash
 //     recovery, intentional stop, an update in the running container, and a rebuild.
-//   - agent: an Agent-only container on a shared Controller, automatic enrollment request, an update in the
-//     running container, and a rebuild, with the same Agent identity and plugin state throughout.
+//   - agent: an Agent-only container on a shared Controller, automatic enrollment request, a release that
+//     does not start and is taken back, also without a network, an update from the Controller, updates by
+//     hand of a running and a stopped service, a changed user ID, and a rebuild, with the same Agent
+//     identity and plugin state throughout.
 //
 // Cleans up EVERY container, image, volume, network, and temp directory it creates.
 import assert from "node:assert/strict";
@@ -108,10 +110,10 @@ function makeSyntheticDist(dir, marker) {
 }
 
 const CLIENT_HELPERS = `
-async function apiCall(origin, path, { method = "GET", session = null, body = null, v1 = false } = {}) {
+async function apiCall(origin, path, { method = "GET", session = null, body = null, v1 = false, version = v1 ? "1.0" : null } = {}) {
   const headers = { Origin: "t3code://app" };
   if (session) headers.Authorization = "Bearer " + session;
-  if (v1) headers["Kiroshi-Api-Version"] = "1.0";
+  if (version) headers["Kiroshi-Api-Version"] = version;
   if (body !== null) headers["Content-Type"] = "application/json";
   const res = await fetch(origin + "/api/" + path.replace(/^\\//, ""), {
     method,
@@ -147,7 +149,7 @@ const DEVCONTAINER_CLI = "0.93.0";
 const USER = "vscode";
 const SERVICE = "/run/service/kiroshi";
 // The base image has no Node.js, so the checks use the one the Feature provides.
-const NODE = `/home/${USER}/.local/share/kiroshi/current/node`;
+const NODE = part === "agent" ? "/opt/kiroshi/current/node" : `/home/${USER}/.local/share/kiroshi/current/node`;
 let registryProcess = null;
 let registryUrl = null;
 
@@ -181,7 +183,7 @@ const execUser = (name, ...args) => docker("exec", "-u", USER, name, ...args);
 const sudoS6 = (name, ...args) => execUser(name, "sudo", "-n", `/command/${args[0]}`, ...args.slice(1), SERVICE);
 /** PID and version of the Kiroshi process that s6 runs, or null. */
 function serviceProcess(name) {
-  const res = asUser(name, "pgrep", "-af", "/share/kiroshi/versions/[^/ ]+/node [^ ]+ run( |$)");
+  const res = asUser(name, "pgrep", "-af", "^/[^ ]*/kiroshi/versions/[^/ ]+/node [^ ]+ run( |$)");
   const lines = res.stdout.trim().split("\n").filter((line) => line && !line.includes("pgrep"));
   assert.ok(lines.length <= 1, `expected one Kiroshi service, got:\n${res.stdout}`);
   const match = /^(\d+) .*\/versions\/([^/]+)\/node /u.exec(lines[0] ?? "");
@@ -575,7 +577,7 @@ try {
   const pack = (v) => packKiroshiNpm({ version: v, frontendDist: dist, releaseInputFile: RELEASE_INPUT, outDir: join(packOut, v) });
   const artifact = pack(version);
   const artifacts = [artifact];
-  if (part === "install") {
+  if (part === "install" || part === "agent") {
     const broken = pack(brokenVersion);
     const dir = join(scratch, "broken");
     mkdirSync(dir);
@@ -983,7 +985,8 @@ try {
   // =========================================================================
   const ctrlImage = `kiroshi-feat-ctrl:${runId}`;
   createdImages.push(ctrlImage);
-  buildKiroshiImage({ tag: ctrlImage, npmArtifactFile: join(packOut, version, "npm-artifact.json") });
+  // The Controller is updated first, so it runs the newer release.
+  buildKiroshiImage({ tag: ctrlImage, npmArtifactFile: join(packOut, nextVersion, "npm-artifact.json") });
   await checkSudo(ctrlImage);
 
   const sharedOrigin = "https://kiroshi.lan:8443";
@@ -1093,7 +1096,7 @@ try {
   });
 
   const queryAgents = () =>
-    runOnNetJson(`return (await apiCall(${JSON.stringify(sharedOrigin)}, "v1/agents", { session: ${JSON.stringify(ownerSession)}, v1: true })).body;`);
+    runOnNetJson(`return (await apiCall(${JSON.stringify(sharedOrigin)}, "v1/agents", { session: ${JSON.stringify(ownerSession)}, version: "1.7" })).body;`);
   const thisAgent = () => queryAgents().agents?.find((a) => a.server?.environmentId === "env-devc-agent-1");
 
   // Once the local T3 Code server is reachable, the Agent requests enrollment automatically.
@@ -1195,18 +1198,91 @@ try {
     return r.body;
   `);
 
-  // Update the Agent in the running container: it reconnects as the same Agent on the new version.
-  const pidBefore = serviceProcess(agentDevc1).pid;
-  const update = asUser(agentDevc1, "kiroshi-update");
-  assert.equal(update.status, 0, update.stdout + update.stderr);
-  assert.notEqual(serviceProcess(agentDevc1).pid, pidBefore);
+  const t3Pid = () => execUser(agentDevc1, "pgrep", "-f", "synthetic-t3-server.mjs");
+  const t3Before = t3Pid();
+  const reconnected = (wanted) =>
+    waitUntil(() => {
+      const a = thisAgent();
+      return a?.connected && a.runtime.kiroshi === wanted && a.acknowledged?.active?.some((p) => p.pluginId === "example.memo") ? a : null;
+    }, `the Agent on ${wanted}`, 60_000);
+  const sameAgent = (callId) => {
+    assert.equal(execUser(agentDevc1, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi"), fpBefore);
+    assert.equal(readAgentMemo(callId).result.value, "retained-devc-agent-v1");
+    assert.equal(t3Pid(), t3Before, "the T3 Code server keeps running");
+  };
+  assert.equal((await reconnected(version)).updateSupport, "devcontainer-feature");
+  assert.equal(docker("exec", agentDevc1, "stat", "-c", "%U %a", "/opt/kiroshi", "/opt/kiroshi/agent.sock"), `${USER} 755\n${USER} 600`);
+
+  // A release that does not start: the one before runs again by itself.
+  const broken = asUser(agentDevc1, "kiroshi-update", brokenVersion);
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+  assert.match(broken.stderr, new RegExp(`${brokenVersion} exited with code 3 while it started\\..*Kiroshi ${version} runs again`, "u"));
+  assert.equal(serviceProcess(agentDevc1).version, version);
+  await reconnected(version);
+  sameAgent("devc-agent-read-rolled-back");
+  const shown = execUser(agentDevc1, "kiroshi-update", "--status");
+  for (const line of [`image version: ${version}`, `selected version: ${version}`, `running version: ${version}`, "queued version: none", "agent: ready", `last update: ${brokenVersion} rolled back`]) assert.ok(shown.includes(line), `${line} in\n${shown}`);
+
+  // The same while the container reaches nothing: neither the registry nor the Controller is needed.
+  assert.equal(asUser(agentDevc1, "kiroshi-update", "--no-restart", brokenVersion).status, 0);
+  assert.equal(serviceProcess(agentDevc1).version, version, "a queued release does not run yet");
+  docker("network", "disconnect", netName, agentDevc1);
+  const offlineBefore = serviceProcess(agentDevc1).pid;
+  sudoS6(agentDevc1, "s6-svc", "-r");
   await waitUntil(() => {
-    const a = queryAgents().agents?.find((x) => x.agentId === agentId);
-    return a?.connected && a.runtime.kiroshi === nextVersion && a.acknowledged?.active?.some((p) => p.pluginId === "example.memo") ? a : null;
-  }, "the updated Agent to reconnect");
-  assert.equal(execUser(agentDevc1, "kiroshi", "fingerprint", "--state", "/var/lib/kiroshi"), fpBefore);
-  assert.equal(readAgentMemo("devc-agent-read-updated").result.value, "retained-devc-agent-v1");
-  console.log("PASS agent: kiroshi-update replaced the running Agent without a rebuild; same identity, approval, and plugin state");
+    const now = serviceProcess(agentDevc1);
+    return now?.version === version && now.pid !== offlineBefore && execUser(agentDevc1, "kiroshi-update", "--status").includes("queued version: none");
+  }, "the release before, without a network", 60_000);
+  docker("network", "connect", netName, agentDevc1);
+  await reconnected(version);
+  console.log("PASS agent: a release that does not start was taken back, also without a network");
+
+  // An owner presses the button on the Controller.
+  const ownerPost = (path) => runOnNetJson(`return apiCall(${JSON.stringify(sharedOrigin)}, ${JSON.stringify(path)}, { method: "POST", session: ${JSON.stringify(ownerSession)}, version: "1.7", body: {} });`);
+  const started = ownerPost("controller/update-servers");
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.targetVersion, nextVersion);
+  const finished = await waitUntil(() => {
+    const { rollout } = queryAgents();
+    return ["running", "cancelling"].includes(rollout.phase) ? null : rollout;
+  }, "the update from the Controller", 180_000);
+  assert.equal(finished.phase, "completed", JSON.stringify(finished));
+  assert.equal(serviceProcess(agentDevc1).version, nextVersion);
+  await reconnected(nextVersion);
+  sameAgent("devc-agent-read-updated");
+  assert.equal(ownerPost("controller/update-servers").body.error.reason, "no_servers_to_update");
+  console.log("PASS agent: the Controller updated the running Agent; same identity, approval, plugin state and T3 Code server");
+
+  // A stopped service stays stopped, and tries the release when it next starts. No registry is needed to go back.
+  sudoS6(agentDevc1, "s6-svc", "-wD", "-d");
+  const queued = asUser(agentDevc1, "kiroshi-update", version);
+  assert.equal(queued.status, 0, queued.stderr);
+  assert.match(queued.stdout, /The service is stopped/u);
+  await sleep(2_500);
+  assert.equal(serviceProcess(agentDevc1), null, "an update must not start a stopped service");
+  sudoS6(agentDevc1, "s6-svc", "-u");
+  await waitUntil(() => execUser(agentDevc1, "readlink", "/opt/kiroshi/current") === `versions/${version}`, "the queued release to be selected", 60_000);
+  await reconnected(version);
+  const byHand = asUser(agentDevc1, "kiroshi-update");
+  assert.equal(byHand.status, 0, byHand.stdout + byHand.stderr);
+  assert.match(byHand.stdout, new RegExp(`runs Kiroshi ${nextVersion}, and its Agent is ready`, "u"));
+  await reconnected(nextVersion);
+  sameAgent("devc-agent-read-by-hand");
+  console.log("PASS agent: a stopped service stayed stopped, and kiroshi-update waited until the Agent was ready");
+
+  // The Dev Container CLI changes the user's ID and hands over the home alone.
+  const remappedTag = `kiroshi-devc-agent-remapped:${runId}`;
+  const remapDir = mkdtempSync(join(scratch, "remap-"));
+  writeFileSync(join(remapDir, "Dockerfile"), `FROM ${agentDevcTag}\nRUN usermod --uid 1500 ${USER}\n`);
+  createdImages.push(remappedTag);
+  await execFileAsync("docker", ["build", "-q", "-t", remappedTag, remapDir]);
+  const remappedAgent = `kiroshi-devc-agent-remapped-${runId}`;
+  createdContainers.push(remappedAgent);
+  docker("run", "-d", "--name", remappedAgent, remappedTag);
+  await waitUntil(() => serviceProcess(remappedAgent)?.version === version, "an Agent under a changed user ID", 60_000);
+  assert.equal(docker("exec", remappedAgent, "find", "/opt/kiroshi", "!", "-uid", "1500"), "", "the whole installation follows the user ID");
+  assert.equal(docker("exec", remappedAgent, "stat", "-c", "%a", "/opt/kiroshi"), "755");
+  console.log("PASS agent: the installation follows a changed user ID");
 
   // Rebuild Agent-only Dev Container (destroy #1, launch fresh #2 with SAME scoped volume, NO enroll code, NO plugin reinstall!).
   docker("rm", "-f", agentDevc1);
@@ -1230,6 +1306,9 @@ try {
       ? a
       : null;
   }, "Agent-only Dev Container #2 reconnected and reconciled example.memo@1.0.0");
+
+  const moved = spawnSync("docker", ["logs", agentDevc2], { encoding: "utf8" });
+  assert.match(moved.stdout + moved.stderr, new RegExp(`"agent-version-changed","from":"${nextVersion}","to":"${version}"`, "u"), "the log says that the image brought another release");
 
   const agentRead = readAgentMemo("devc-agent-read-2");
   assert.equal(agentRead.result.exists, true);
