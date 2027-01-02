@@ -399,13 +399,20 @@ test("a newer version that needs a newer Kiroshi is not offered as an ordinary u
   await window.says("2.0.0 needs a newer Kiroshi", "You have 1.0.0, which keeps working. Update Kiroshi before updating this plugin.");
   assert.doesNotMatch(window.text(), /damaged|has no update/u);
 
-  // Installing an incompatible version from a folder explains that it needs a newer Kiroshi instead of calling it damaged.
+  // Installing an incompatible version from a folder explains that it needs a newer Kiroshi and names the first manifest issue so authors can spot typos.
   await window.go(`/controller/plugins/${PLUGIN}/versions`);
   window.press("Install from a folder or registry");
   window.byId("package-folder").value = futureDir;
   window.press("Review package");
-  await window.says("This version needs a newer Kiroshi", "Update Kiroshi before installing this version. 1.0.0 keeps working. Nothing was changed.");
+  await window.says("This version needs a newer Kiroshi", "futureField", "Update Kiroshi before installing this version. 1.0.0 keeps working. Nothing was changed.");
   assert.doesNotMatch(window.text(), /damaged/u);
+
+  const typoDir = writePlugin(here.scratch, "2.0.1", { manifest: { configuration, dependancies: {} } });
+  await window.go(`/controller/plugins/${PLUGIN}/versions`);
+  window.press("Install from a folder or registry");
+  window.byId("package-folder").value = typoDir;
+  window.press("Review package");
+  await window.says("This version needs a newer Kiroshi", "dependancies", "Update Kiroshi before installing this version. 1.0.0 keeps working. Nothing was changed.");
 
   // A genuinely malformed package from a folder still reports that it cannot be installed.
   const brokenDir = writePlugin(here.scratch, "2.1.0", { manifest: { configuration, places: ["nowhere"] } });
@@ -415,13 +422,13 @@ test("a newer version that needs a newer Kiroshi is not offered as an ordinary u
   window.press("Review package");
   await window.says("This version cannot be installed", "places", "1.0.0 keeps working. Nothing was changed.");
 
-  // Adding an incompatible plugin from a folder also says it needs a newer Kiroshi.
+  // Adding an incompatible plugin from a folder also says it needs a newer Kiroshi and names the unknown field.
   const otherFutureDir = writePlugin(here.scratch, "1.0.0", {
     name: "@example/future-tool",
     pluginId: "example.future",
     manifest: { futureFeature: true },
   });
   await window.go("/controller/plugins/add/package", { from: { kind: "local", directory: otherFutureDir } });
-  await window.says("This plugin needs a newer Kiroshi", "Update Kiroshi before adding this plugin. Nothing was added.");
+  await window.says("This plugin needs a newer Kiroshi", "futureFeature", "Update Kiroshi before adding this plugin. Nothing was added.");
   assert.doesNotMatch(window.text(), /damaged/u);
 });

@@ -11,6 +11,7 @@ import { createSettings } from "./plugin-settings.js";
 import { createSources } from "./plugin-sources.js";
 import { createUpdatePage, RAISE } from "./update-page.js";
 import {
+  closed,
   codeCanRead,
   codeRuns,
   countedInstall,
@@ -405,8 +406,8 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       unknown_source: () => box("warning", `${organization} is not in your list`, "Nothing was added. Add the organization first.", h("a", { class: "btn", href: ADD }, "Add a plugin")),
       unknown_version: () => box("warning", `This version is no longer on ${site}`, "Nothing was added. A newer one may be there.", retry()),
       invalid_package: () => box("error", "This plugin cannot be added", "Its package is damaged, or its code does not start. Nothing was added."),
-      incompatible_upgrade: ({ names = [] }) => {
-        if (staged === null) return box("error", "This plugin needs a newer Kiroshi", "Update Kiroshi before adding this plugin. Nothing was added.", from && retry());
+      incompatible_upgrade: ({ names = [], message }) => {
+        if (staged === null) return box("error", "This plugin needs a newer Kiroshi", `${from && message ? `${closed(message)} ` : ""}Update Kiroshi before adding this plugin. Nothing was added.`, from && retry());
         const others = names.filter((name) => name !== plugin.pluginId);
         return box("error", "This plugin does not fit here", others.length > 0 ? `It needs ${listed(others)} in a version that suits it. Add that first.` : "It needs a newer version of Kiroshi, or your team settings do not suit it. Nothing was added.");
       },

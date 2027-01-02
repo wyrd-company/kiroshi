@@ -44,6 +44,7 @@ function makeJsPluginFiles({
   access = { required: ["state.read"], optional: ["state.write"] },
   canaryFile,
   backendCode,
+  extraManifest,
   extraFiles = [],
 } = {}) {
   const pkg = {
@@ -64,6 +65,7 @@ function makeJsPluginFiles({
       pluginId,
       hostApi,
       ...(dependencies ? { dependencies } : {}),
+      ...(extraManifest ?? {}),
       access,
       backend: {
         runtime: "javascript",
@@ -226,6 +228,32 @@ test("a package that calls itself something else than it was asked for is refuse
       assert.match(error.message, /`@ex\/links` calls itself `@ex\/other`/u);
       return true;
     });
+  }
+
+  // The same identity checks hold when the package also carries an unknown manifest field.
+  const futureOther = packTarball(makeJsPluginFiles({ name: "@ex/other", version, pluginId: "ex.links", extraManifest: { futureField: true } }));
+  open.publish(asked, "1.1.0", futureOther);
+  await assert.rejects(manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: open.registryUrl, packageName: asked, version: "1.1.0" }), (error) => {
+    assert.deepEqual([error.code, error.details.reason, error.details.names], ["refused", "invalid_package", [asked]], error.message);
+    assert.match(error.message, /`@ex\/links` calls itself `@ex\/other`/u);
+    return true;
+  });
+
+  // A listed release whose tarball disagrees on version or pluginId is refused as invalid_package even with an unknown manifest field.
+  const wrongListed = [
+    packTarball(makeJsPluginFiles({ name: asked, version: "1.0.1", pluginId: "ex.links", extraManifest: { futureField: true } })),
+    packTarball(makeJsPluginFiles({ name: asked, version, pluginId: "ex.other", extraManifest: { futureField: true } })),
+  ];
+  for (const tarball of wrongListed) {
+    const mockFetch = t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(tarball)));
+    try {
+      await assert.rejects(
+        manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: "https://registry.npmjs.org", packageName: asked, version }, { metadata: { name: asked, version, kiroshi: { pluginId: "ex.links" }, dist: { tarball: "https://registry.npmjs.org/links.tgz", integrity: sha512Integrity(tarball) } } }),
+        (error) => error instanceof PackageSourceError && error.code === "invalid_package",
+      );
+    } finally {
+      mockFetch.mock.restore();
+    }
   }
   assert.deepEqual(readdirSync(join(dir, "controller-plugins", "staging")), [], "nothing of it stays");
 });

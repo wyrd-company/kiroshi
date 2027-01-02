@@ -47,7 +47,7 @@ export function sourceName(source) {
 }
 
 /** What the Controller said, closed so that a sentence can follow. */
-const closed = (message) => (!message ? "Kiroshi refused it." : /[.!?]$/u.test(message) ? message : `${message}.`);
+export const closed = (message) => (!message ? "Kiroshi refused it." : /[.!?]$/u.test(message) ? message : `${message}.`);
 
 /** Why a package from a folder or a registry was not read, for the owner who chose it: a title when it is another than `title`, and what to do. `then` says what stays. */
 export const whyUnread = ({ code, message }, from, title, then) => code === "not_found" && from.kind === "local"

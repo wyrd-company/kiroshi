@@ -566,10 +566,13 @@ export function createPluginManager({
             if (metadata && (pkgJson.version !== metadata.version || (metadata.kiroshi?.pluginId && validated.pluginId !== metadata.kiroshi.pluginId))) {
               throw new PackageSourceError("invalid_package", "The package does not hold the listed plugin release.");
             }
+            const detail = validated.issues[0]?.message;
             throw new PluginLifecycleError(
               409,
               "refused",
-              `Plugin \`${validated.pluginId}\` requires a newer version of Kiroshi.`,
+              detail
+                ? `Plugin \`${validated.pluginId}\` requires a newer version of Kiroshi: ${detail}`
+                : `Plugin \`${validated.pluginId}\` requires a newer version of Kiroshi.`,
               { reason: "incompatible_upgrade", names: [validated.pluginId] },
             );
           }

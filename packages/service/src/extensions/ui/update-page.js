@@ -4,7 +4,7 @@ import { createCorrections } from "./corrections.js";
 import { box, h, heading, icon } from "./dom.js";
 import { notes } from "./notes.js";
 import { ADD, back, byStaged, HOME, mark, newId, pluginAddress } from "./pieces.js";
-import { codeRuns, countedInstall, useLines, lacks, listed, nameOf, organizationOf, originOf, placeName, publisherOf, remedy, siteOf, sourceOf, targetKey, whyNot, whyUnread } from "./words.js";
+import { closed, codeRuns, countedInstall, useLines, lacks, listed, nameOf, organizationOf, originOf, placeName, publisherOf, remedy, siteOf, sourceOf, targetKey, whyNot, whyUnread } from "./words.js";
 
 /** What an author does with a package that holds the version that is installed. */
 export const RAISE = "To install a change, give it a higher version.";
@@ -49,7 +49,7 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
       invalid_package: () => box("error", "This version cannot be installed", `${staged ? "Its code does not start. The Controller's log says why." : "Its package is damaged, or its code does not start."} ${works}`, staged && from && retry()),
       incompatible_upgrade: () => staged && others.length > 0
         ? box("error", "This version does not fit here", `It does not suit ${listed(others)}, which it needs or which needs it. ${works}`)
-        : box("error", "This version needs a newer Kiroshi", `Update Kiroshi before installing this version. ${works}`, from && retry()),
+        : box("error", "This version needs a newer Kiroshi", `${from && !staged && message ? `${closed(message)} ` : ""}Update Kiroshi before installing this version. ${works}`, from && retry()),
     };
     // Only the person who chose a folder or a registry can put right what is wrong there, so they read what it is.
     if (from && !staged && reason !== "unreachable" && !(reason === "incompatible_upgrade" && !isVersionConflict)) return box("error", ...whyUnread({ code, message }, from, "This version cannot be installed", works), retry());
