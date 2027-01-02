@@ -259,11 +259,16 @@ test("Finding 1: createLibraryConnector readThread and threadCommand use support
     assert.deepEqual(receivedRequests[0].payload, { threadId: "thread-real-1" });
 
     // 2. threadCommand calls orchestration.dispatchCommand with valid OrchestrationV2Command,
-    //    overriding any spoofed threadId/type in args with the verified threadId and command.
+    //    overriding a spoofed type in args with the command and pinning the verified threadId.
+    const scope = { environmentId: "env-real-1", threadId: "thread-real-1" };
+    await assert.rejects(
+      () => handle.threadCommand(scope, "thread.pin", { threadId: "spoofed-other-thread", orderKey: "a1" }, AbortSignal.timeout(3_000)),
+      (err) => err.code === "invalid_input" && err.details.reason === "target_conflict",
+    );
     const cmdRes = await handle.threadCommand(
-      "thread-real-1",
+      scope,
       "thread.pin",
-      { threadId: "spoofed-other-thread", type: "thread.delete", orderKey: "a1" },
+      { type: "thread.delete", orderKey: "a1" },
       AbortSignal.timeout(3_000),
     );
     assert.deepEqual(cmdRes, { sequence: 11 });
@@ -274,9 +279,14 @@ test("Finding 1: createLibraryConnector readThread and threadCommand use support
     assert.equal(typeof receivedRequests[1].payload.commandId, "string");
     assert.ok(receivedRequests[1].payload.commandId.length > 0);
 
-    // 3. Invalid command payload is rejected by pinned @wyrd-company/t3code-lib schema validation.
+    // 3. An unknown command is refused before sending, and an invalid payload by the pinned
+    //    @wyrd-company/t3code-lib schema validation.
     await assert.rejects(
-      () => handle.threadCommand("thread-real-1", "not.a.real.command", {}, AbortSignal.timeout(3_000)),
+      () => handle.threadCommand(scope, "not.a.real.command", {}, AbortSignal.timeout(3_000)),
+      (err) => err.code === "invalid_input" && err.details.reason === "malformed_request",
+    );
+    await assert.rejects(
+      () => handle.threadCommand(scope, "thread.pin", { orderKey: 5 }, AbortSignal.timeout(3_000)),
       (err) => err.name === "T3PreconditionError",
     );
 
@@ -526,6 +536,28 @@ test("Findings 2, 3, 6, 7, 8: session sign-out/expiry interruption, Controller->
     assert.equal(ctrlThreadCmd.status, 200);
     assert.equal(ctrlThreadCmd.body.result.nested.command.threadId, "th-agent-a");
     assert.equal(ctrlThreadCmd.body.result.nested.command.command, "thread.pin");
+
+    // The Controller refuses a command outside the verified thread before routing it to Agent A.
+    const sentToA = fakeServers.commands(serverA).length;
+    for (const [callId, command, args, message] of [
+      ["f3-cmd-nested", "message.dispatch", { text: "Hi", context: { version: 1, records: [{ kind: "thread", environmentId: "env-a", threadId: "th-other" }] } }, "`message.dispatch` names another thread at `context.records[0].threadId`, and a plugin can only command the thread it runs in."],
+      ["f3-cmd-create", "thread.create", { title: "New" }, "`thread.create` creates another thread, and a plugin can only command the thread it runs in."],
+    ]) {
+      const refused = await controller.v1("calls", {
+        method: "POST",
+        session: aliceSession1,
+        body: {
+          thread: { environmentId: "env-a", threadId: "th-agent-a" },
+          callId,
+          operation: "rem.alpha/v1/thread-op",
+          target: { kind: "thread-server" },
+          input: { mode: "invoke", operation: "rem.beta/v1/thread-op", target: { kind: "controller" }, input: { mode: "thread-cmd", command, args } },
+        },
+      });
+      assert.equal(refused.status, 200);
+      assert.deepEqual(refused.body.result.nested.hostError, { code: "invalid_input", reason: "target_conflict", message }, callId);
+    }
+    assert.equal(fakeServers.commands(serverA).length, sentToA, "no refused command reached Agent A's server");
 
     // Verify Agent A's Controller transcript passes strict checkTranscript with 0 violations!
     const agentATraces = controller.extensions.agents.transcripts().filter((t) => t.agentId === agentAId && t.frames.some((f) => f.message.type === "thread_perform"));

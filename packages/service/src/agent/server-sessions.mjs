@@ -13,7 +13,7 @@ import { endPairing, observeServer, shownId } from "@wyrd-company/kiroshi-servic
 import { fileCredentialStore, generateDpopKey, memoryCredentialStore } from "@wyrd-company/t3code-lib";
 
 import { createPairingPolicy } from "../extensions/pairing-policy.mjs";
-import { classify, CLIENT_LABEL, createLibraryConnector, serverRefusal } from "../extensions/pairings.mjs";
+import { classify, CLIENT_LABEL, createLibraryConnector, PairingError, serverRefusal } from "../extensions/pairings.mjs";
 import { deleteRecord, logFailure } from "../extensions/store.mjs";
 
 const DEFAULT_PROBE_MS = 5_000;
@@ -710,7 +710,7 @@ export function createAgentServerSessions({
             if (typeof entry.connection.threadCommand !== "function") {
               throw Object.assign(new Error("unsupported"), { kiroshiCode: "backend_failed" });
             }
-            return entry.connection.threadCommand(threadId, command, args, combined);
+            return entry.connection.threadCommand({ environmentId: approved, threadId }, command, args, combined);
           }
           throw Object.assign(new Error("unsupported"), { kiroshiCode: "invalid_input" });
         });
@@ -718,6 +718,10 @@ export function createAgentServerSessions({
       } catch (error) {
         if (signal?.aborted) {
           return { error: { code: "cancelled", message: "The thread host operation was cancelled." } };
+        }
+        // A command Kiroshi refused before sending it, such as one outside the verified thread.
+        if (error instanceof PairingError && error.code === "invalid_input") {
+          return { error: { code: "invalid_input", reason: error.details.reason, message: error.message } };
         }
         if (error?.name === "T3PreconditionError") {
           return {

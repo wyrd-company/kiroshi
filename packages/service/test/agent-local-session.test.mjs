@@ -22,7 +22,7 @@ test("only an authenticated session of the approved server can do thread work or
           await once(signal, "abort");
         },
         readThread: async (id) => ({ id, purpose }),
-        threadCommand: async (id, command, args) => ({ id, command, args, purpose }),
+        threadCommand: async ({ threadId: id }, command, args) => ({ id, command, args, purpose }),
         toolEntry: async () => entry,
         async setToolEntry(value) { assert.equal(purpose, "tools"); entry = value; },
         async close() { closed.push(purpose); },

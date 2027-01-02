@@ -16,6 +16,7 @@
 //   shared remaining deadline, and nesting depth limits with zero privilege escalation.
 import { acceptsVersion, configReadResult } from "@wyrd-company/kiroshi-service-contract";
 
+import { scopeThreadCommand } from "../extensions/thread-command-scope.mjs";
 import { createSafeFetch } from "../extensions/transport.mjs";
 import { interruptedError } from "../runtime/errors.mjs";
 import { signedRequest } from "../signed-calls.mjs";
@@ -145,9 +146,9 @@ export function createHostOperations({
 
   /**
    * Validates thread-context constraints for `thread.read` and `thread.command` so a plugin can
-   * never substitute another server or thread ID.
+   * never substitute another server or thread ID, and a command acts only in the verified thread.
    */
-  function validateThreadHostContext(thread, input) {
+  function validateThreadHostContext(thread, input, operation) {
     if (!thread) {
       return { ok: false, outcome: sanitizeError("denied", "This host operation requires a verified thread context.", { reason: "thread_context_required" }) };
     }
@@ -165,6 +166,11 @@ export function createHostOperations({
         return { ok: false, outcome: sanitizeError("invalid_input", "The requested thread differs from the verified thread context.", { reason: "target_conflict" }) };
       }
     }
+    if (operation === "thread.command") {
+      // Refuse a command that cannot be confined to the thread here, before it reaches any holder of the pairing.
+      const scoped = scopeThreadCommand(thread, input.command, input.args);
+      if (!scoped.ok) return { ok: false, outcome: sanitizeError("invalid_input", scoped.message, { reason: scoped.reason }) };
+    }
     return { ok: true, thread };
   }
 
@@ -177,7 +183,7 @@ export function createHostOperations({
      */
     async authorizeForAgent({ operation, input, userId, pluginId, target, thread, begun, backendContract }) {
       if (operation === "thread.read" || operation === "thread.command") {
-        const ctx = validateThreadHostContext(thread, input);
+        const ctx = validateThreadHostContext(thread, input, operation);
         if (!ctx.ok) return { perform: false, outcome: ctx.outcome };
         if (target.kind !== "agent" || target.environmentId !== ctx.thread.environmentId) {
           return {
@@ -313,7 +319,7 @@ export function createHostOperations({
         },
 
         async "thread.command"({ userId, thread, input, signal }) {
-          const ctx = validateThreadHostContext(thread, input);
+          const ctx = validateThreadHostContext(thread, input, "thread.command");
           if (!ctx.ok) return ctx.outcome;
           try {
             const data = await pairings.performThreadOp(userId === undefined ? null : { userId }, ctx.thread.environmentId, {
