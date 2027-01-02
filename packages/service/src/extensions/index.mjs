@@ -98,9 +98,10 @@ export function createExtensions({
     limits: workerLimits,
     log,
   });
+  const controllerRuntime = localRuntime();
   plugins = createPluginManager({
     storeDir: join(dir, "plugins"),
-    controllerRuntime: localRuntime(),
+    controllerRuntime,
     workerHost: controllerWorkerHost,
     reach: combined ? ["controller", "agent"] : ["controller"],
     configurationConflicts: (manifest) => configuration.pinConflicts(manifest),
@@ -187,7 +188,7 @@ export function createExtensions({
     events.notifyConfigurationChanged();
     events.notifyAvailabilityChanged();
   });
-  const sources = createPluginSources({ dir, npm: createNpmCatalog({ clock }), secrets, clock, log });
+  const sources = createPluginSources({ dir, npm: createNpmCatalog({ clock, controllerRuntime }), secrets, controllerRuntime, clock, log });
   const updates = createPluginUpdates({ plugins, catalogOf: sources.catalogOf, changed: (pluginId) => events.notifyPluginChanged(pluginId, "update_changed"), clock, log });
   const checks = createPluginChecks({ plugins, agents, workerHost: controllerWorkerHost, changed: (pluginId) => events.notifyPluginChanged(pluginId, "check_changed"), log });
   const unsubPlugins = plugins.onPluginChanged((pluginId, change) => {

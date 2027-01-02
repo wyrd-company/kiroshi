@@ -14,7 +14,7 @@ const isFailure = (error) => error instanceof PackageSourceError || error instan
 const stateOf = ({ code }) => (code === "source_refused" || code === "refused" ? "refused" : "unreachable");
 
 /** - `npm` lists npm, as createNpmCatalog makes it. - `secrets` keeps the tokens, as createStoredSecrets makes it. */
-export function createPluginSources({ dir, npm, secrets, clock = Date.now, log = () => {} }) {
+export function createPluginSources({ dir, npm, secrets, controllerRuntime = null, clock = Date.now, log = () => {} }) {
   const file = join(dir, SOURCES_FILE);
   /** How the token of each organization is kept, by the organization's name in lowercase. */
   let tokens = new Map(Object.entries(readRecord(file, {}).tokens ?? {}));
@@ -31,7 +31,7 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
 
   const kept = (organization) => () => secrets.read("github", organization, tokens.get(organization) ?? {});
   // Without a secret, a record only says what Kiroshi may have left in OpenBao before it stopped.
-  for (const [organization, token] of tokens) if (secrets.describe(token) !== null) catalogs.set(`github:${organization}`, createGithubCatalog({ organization, token: kept(organization), clock }));
+  for (const [organization, token] of tokens) if (secrets.describe(token) !== null) catalogs.set(`github:${organization}`, createGithubCatalog({ organization, token: kept(organization), controllerRuntime, clock }));
 
   let turn = Promise.resolve();
   /** One change at a time, because each reads what OpenBao holds before it writes there. */
@@ -50,7 +50,7 @@ export function createPluginSources({ dir, npm, secrets, clock = Date.now, log =
   async function use(organization, entry) {
     const value = await secrets.entered("github", organization, entry);
     let token = async () => value;
-    const catalog = createGithubCatalog({ organization, token: () => token(), clock });
+    const catalog = createGithubCatalog({ organization, token: () => token(), controllerRuntime, clock });
     await catalog.list("");
     const held = tokens.get(organization);
     save(organization, await secrets.keep("github", organization, entry, held, (record) => save(organization, record)));

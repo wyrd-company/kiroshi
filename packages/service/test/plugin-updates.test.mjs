@@ -460,3 +460,55 @@ test("on Versions, a version that would leave a server is refused with that serv
   assert.equal((await add(controller, owner, requestFor(await stage(controller, owner, { kind: "local", directory: onController("1.2.0") }), "add-1"))).status, 201);
   assert.deepEqual((await records(controller, owner)).pins, [[PLUGIN, "1.2.0", ["config.read"]]]);
 });
+
+test("a newer version that needs a newer Kiroshi is not offered as an ordinary update, stages as incompatible_upgrade, and leaves the installed version working", async (t) => {
+  const { here, npm, controller, owner, later } = await withPlugin(t);
+  const member = await here.session(controller, "member-1", "Ben");
+  const installedView = async (session = owner) => (await installed(controller, session))[0];
+
+  const cases = [
+    ["2.0.0", { manifest: { commands: [{ name: "open" }] } }],
+    ["2.1.0", { backend: { backendContract: "1.7" } }],
+    ["2.2.0", { manifest: { access: undefined, uses: ["config.read"] }, backend: { backendContract: "2.0" } }],
+    ["2.3.0", { manifest: { frontend: { module: "ui.mjs", frontendContract: "1.5" } }, files: { "ui.mjs": "export default {};\n" } }],
+    ["2.4.0", { manifest: { hostApi: "^2.0.0" } }],
+  ];
+  for (const [version, options] of cases) {
+    const dir = writePlugin(here.scratch, version, options);
+    for (const [file, content] of Object.entries(options.files ?? {})) writeFileSync(join(dir, file), content);
+    npm.publish(dir, { daysAgo: 1 });
+    later(HOUR);
+    await waitFor(async () => (await installedView()).incompatibleUpdate?.version === version, { label: `incompatibleUpdate ${version}` });
+    const ownerEntry = await installedView(owner);
+    assert.equal(ownerEntry.update, null, `${version} must not be offered as an ordinary update`);
+    assert.ok(isApiValue("PluginUpdate", ownerEntry.incompatibleUpdate), JSON.stringify(ownerEntry.incompatibleUpdate));
+    assert.equal("incompatibleUpdate" in (await installedView(member)), false, "non-owners do not receive update metadata");
+
+    // Both update staging and listed staging classify it as incompatible_upgrade, not invalid_package.
+    assert.deepEqual(refusalOf(await stageUpdate(controller, owner, version)), [409, "incompatible_upgrade", [PLUGIN]], `stageUpdate ${version}`);
+    assert.deepEqual(
+      refusalOf(await controller.api("plugins/stage", { method: "POST", session: owner, headers: CONTRACT_HEADERS, body: { source: "npm", packageName: NAME, version } })),
+      [409, "incompatible_upgrade", [PLUGIN]],
+      `stage listed ${version}`,
+    );
+    // Staging the same directory locally also reports incompatible_upgrade rather than invalid_input.
+    assert.deepEqual(
+      refusalOf(await controller.api("plugins/stage", { method: "POST", session: owner, headers: CONTRACT_HEADERS, body: { kind: "local", directory: dir } })),
+      [409, "incompatible_upgrade", [PLUGIN]],
+      `stage local ${version}`,
+    );
+  }
+
+  // A genuinely malformed package is still refused as invalid_package (and invalid_input locally), never as requiring a newer Kiroshi.
+  const malformedDir = writePlugin(here.scratch, "2.5.0", { manifest: { frontend: { module: "../escape.mjs", frontendContract: "1.5" } } });
+  npm.publish(malformedDir, { daysAgo: 1 });
+  later(HOUR);
+  await waitFor(async () => (await installedView()).incompatibleUpdate === null, { label: "malformed package clears incompatibleUpdate" });
+  assert.deepEqual(refusalOf(await stageUpdate(controller, owner, "2.5.0")), [409, "invalid_package", [NAME]]);
+  const localMalformed = await controller.api("plugins/stage", { method: "POST", session: owner, headers: CONTRACT_HEADERS, body: { kind: "local", directory: malformedDir } });
+  assert.deepEqual([localMalformed.status, localMalformed.body.error.code], [422, "invalid_input"]);
+
+  // Installed 1.0.0 continues working throughout.
+  const call = await controller.v1("calls", { method: "POST", session: owner, body: { callId: "still-works", operation: OPERATION, target: { kind: "controller" }, input: {} } });
+  assert.deepEqual(call.body.result, { version: "1.0.0" });
+});

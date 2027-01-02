@@ -1,6 +1,8 @@
 // The plugins among the npm packages of one GitHub organization. GitHub's metadata leaves out the `kiroshi`
 // manifest, so it is read from the package itself, once its bytes match the hash that the metadata gives.
-import { createCache, hasKeyword, publishedPlugin, releaseIn } from "./listing.mjs";
+import { comparePackageVersions, isSameRelease } from "@wyrd-company/kiroshi-service-contract";
+
+import { createCache, hasKeyword, inspectPublishedRelease, latestCompatibility, publishedPlugin, releaseIn } from "./listing.mjs";
 import { downloadListed, GITHUB, GITHUB_API, GITHUB_REGISTRY, isNpmPackageName, PackageSourceError, readSiteJson } from "./sources.mjs";
 import { readTarballEntries } from "./tarball.mjs";
 
@@ -18,7 +20,7 @@ function packageJson(bytes) {
 }
 
 /** `token` resolves to the token to use now. Nothing here keeps it. */
-export function createGithubCatalog({ organization, token, clock = Date.now }) {
+export function createGithubCatalog({ organization, token, clock = Date.now, controllerRuntime = null }) {
   const source = `github:${organization}`;
   const listings = new Map();
   const latest = new Map();
@@ -36,10 +38,14 @@ export function createGithubCatalog({ organization, token, clock = Date.now }) {
     return record;
   }
 
-  async function publishedRelease(name, record, secret) {
+  async function readManifestMetadata(record, secret) {
     const { dist } = record.metadata;
     const said = await cached(contents, dist?.integrity, 512, async () => packageJson((await downloadListed(GITHUB, dist?.tarball, dist?.integrity, { token: secret })).bytes), Infinity);
-    const metadata = { ...said, dist };
+    return { ...said, dist };
+  }
+
+  async function publishedRelease(name, record, secret) {
+    const metadata = await readManifestMetadata(record, secret);
     const plugin = publishedPlugin(source, name, { ...record, metadata });
     return plugin && { metadata, plugin };
   }
@@ -89,9 +95,20 @@ export function createGithubCatalog({ organization, token, clock = Date.now }) {
     token,
 
     /** The version that a package's `latest` tag names and when it was published, or undefined when there is no such package. */
-    async latest(name) {
-      const record = await cached(latest, name, 512, async () => readVersion(name, await token()));
-      return record && { version: record.version, publishedAt: record.publishedAt };
+    async latest(name, { currentVersion } = {}) {
+      const secret = await token();
+      const record = await cached(latest, name, 512, () => readVersion(name, secret));
+      if (!record) return undefined;
+      if (controllerRuntime && currentVersion !== undefined && comparePackageVersions(record.version, currentVersion) > 0 && !isSameRelease(record.version, currentVersion)) {
+        try {
+          const metadata = await readManifestMetadata(record, secret);
+          return latestCompatibility(name, { ...record, metadata }, controllerRuntime);
+        } catch (error) {
+          if (error instanceof PackageSourceError && error.code === "invalid_package") return { version: record.version, publishedAt: record.publishedAt };
+          throw error;
+        }
+      }
+      return { version: record.version, publishedAt: record.publishedAt };
     },
 
     /** The organization's plugins that match the words, or the package that has exactly this name. */
@@ -109,9 +126,13 @@ export function createGithubCatalog({ organization, token, clock = Date.now }) {
       const secret = await token();
       const record = await readVersion(name, secret, version);
       if (!record) throw new PackageSourceError("unknown_version", "That version is no longer available from GitHub.");
-      const release = await publishedRelease(name, record, secret);
-      if (!release) throw new PackageSourceError("invalid_package", "That version does not publish a valid Kiroshi plugin.");
-      return release;
+      const metadata = await readManifestMetadata(record, secret);
+      const inspected = inspectPublishedRelease(source, name, { ...record, metadata }, controllerRuntime);
+      if (inspected.status === "ok") return { metadata, plugin: inspected.plugin };
+      if (inspected.status === "requires_newer_kiroshi") {
+        throw new PackageSourceError("incompatible_upgrade", inspected.message, 409, { pluginId: inspected.pluginId });
+      }
+      throw new PackageSourceError("invalid_package", "That version does not publish a valid Kiroshi plugin.");
     },
   };
 }

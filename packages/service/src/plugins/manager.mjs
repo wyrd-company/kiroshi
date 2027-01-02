@@ -558,6 +558,21 @@ export function createPluginManager({
         const pkgJson = readJsonFile(pkgJsonPath);
         const validated = validatePluginManifest(pkgJson, lockedMeta);
         if (!validated.ok) {
+          if (validated.requiresNewerKiroshi && validated.pluginId) {
+            const { name: asked } = fetched.primary;
+            if (asked !== null && pkgJson.name !== asked) {
+              throw new PluginLifecycleError(409, "refused", `The package that came for \`${asked}\` calls itself \`${pkgJson.name}\`, so it is not the one that was asked for.`, { reason: "invalid_package", names: [asked] });
+            }
+            if (metadata && (pkgJson.version !== metadata.version || (metadata.kiroshi?.pluginId && validated.pluginId !== metadata.kiroshi.pluginId))) {
+              throw new PackageSourceError("invalid_package", "The package does not hold the listed plugin release.");
+            }
+            throw new PluginLifecycleError(
+              409,
+              "refused",
+              `Plugin \`${validated.pluginId}\` requires a newer version of Kiroshi.`,
+              { reason: "incompatible_upgrade", names: [validated.pluginId] },
+            );
+          }
           throw new PluginLifecycleError(422, "invalid_input", validated.issues[0]?.message ?? "Invalid kiroshi package manifest.", {
             reason: "malformed_request",
             issues: validated.issues,

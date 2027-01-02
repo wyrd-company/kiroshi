@@ -27,18 +27,32 @@ export function createPluginUpdates({ plugins, catalogOf, changed, clock = Date.
     return catalog && { source, catalog, packageName: descriptor.packageName, key: `${source} ${descriptor.packageName}` };
   }
 
-  /** The newer version of an installed plugin, or null when none is known. */
+  /** The newer version of an installed plugin that this Kiroshi can install, or null when none is known. */
   function updateOf(plugin) {
     const latest = looked.get(originOf(plugin)?.key)?.latest;
-    return latest && comparePackageVersions(latest.version, plugin.version) > 0 && !isSameRelease(latest.version, plugin.version) ? latest : null;
+    if (!latest || latest.requiresNewerKiroshi) return null;
+    return comparePackageVersions(latest.version, plugin.version) > 0 && !isSameRelease(latest.version, plugin.version)
+      ? { version: latest.version, publishedAt: latest.publishedAt }
+      : null;
+  }
+
+  /** A newer version of an installed plugin that requires a newer Kiroshi, or null when none is known. */
+  function incompatibleUpdateOf(plugin) {
+    const latest = looked.get(originOf(plugin)?.key)?.latest;
+    if (!latest?.requiresNewerKiroshi) return null;
+    if (latest.pluginId && latest.pluginId !== plugin.pluginId) return null;
+    return comparePackageVersions(latest.version, plugin.version) > 0 && !isSameRelease(latest.version, plugin.version)
+      ? { version: latest.version, publishedAt: latest.publishedAt }
+      : null;
   }
 
   async function lookAt(pluginId, { source, catalog, packageName, key }, began) {
     const known = looked.get(key)?.latest;
     looked.set(key, { at: clock(), latest: known });
+    const currentVersion = plugins.getInstalledPlugin(pluginId)?.version;
     let latest;
     try {
-      latest = await catalog.latest(packageName);
+      latest = await catalog.latest(packageName, { currentVersion });
     } catch (error) {
       // What was known stays when the source does not answer, or its token cannot be read.
       if (!(error instanceof PackageSourceError || error instanceof StoredSecretError)) throw error;
@@ -48,9 +62,14 @@ export function createPluginUpdates({ plugins, catalogOf, changed, clock = Date.
       return;
     }
     const before = plugins.getInstalledPlugin(pluginId);
-    const was = before && updateOf(before);
-    looked.set(key, { at: clock(), latest: isApiValue("PluginUpdate", latest) ? latest : undefined });
-    if (before && was?.version !== updateOf(before)?.version) changed(pluginId);
+    const wasUpdate = before && updateOf(before);
+    const wasIncompatible = before && incompatibleUpdateOf(before);
+    const base = latest && { version: latest.version, publishedAt: latest.publishedAt };
+    const next = base && isApiValue("PluginUpdate", base)
+      ? { ...base, ...(latest.requiresNewerKiroshi && { requiresNewerKiroshi: true, ...(latest.pluginId && { pluginId: latest.pluginId }) }) }
+      : undefined;
+    looked.set(key, { at: clock(), latest: next });
+    if (before && (wasUpdate?.version !== updateOf(before)?.version || wasIncompatible?.version !== incompatibleUpdateOf(before)?.version)) changed(pluginId);
   }
 
   /** Looks for a newer version of each plugin that was not looked at within `recentMs`, one after another, because npm refuses a burst. Once a source refuses, its other plugins wait until it takes requests again. */
@@ -70,6 +89,7 @@ export function createPluginUpdates({ plugins, catalogOf, changed, clock = Date.
 
   return {
     updateOf,
+    incompatibleUpdateOf,
     /** Looks now, and from now on every six hours. */
     start() {
       timer = setInterval(look, LOOK_EVERY_MS).unref();

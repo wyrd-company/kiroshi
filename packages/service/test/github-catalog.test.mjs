@@ -235,3 +235,32 @@ test("a token that GitHub refuses, an unknown organization, an outage and too ma
   await assert.rejects(fresh().list(""), failsWith("source_unreachable"));
   assert.ok(since().length <= 6);
 });
+
+test("GitHub catalog classifies newer-Kiroshi packages separately from damaged ones in latest and get", async (t) => {
+  const here = await start(t);
+  const { publish, since } = here;
+  const runtime = { hostApi: "1.0.0", backendContracts: ["1.6"] };
+  const catalog = createGithubCatalog({ organization: "acme-robotics", token: async () => GITHUB_TOKEN, controllerRuntime: runtime });
+
+  publish({ version: "1.0.0" });
+  assert.equal((await catalog.latest(PLUGIN.name, { currentVersion: "1.0.0" })).requiresNewerKiroshi, undefined);
+  assert.equal(since().filter(({ address }) => address.includes("/download/")).length, 0, "an up-to-date release does not download its tarball");
+
+  publish({ version: "2.0.0", manifest: { commands: [{ name: "open" }] } });
+  const newer = await createGithubCatalog({ organization: "acme-robotics", token: async () => GITHUB_TOKEN, controllerRuntime: runtime }).latest(PLUGIN.name, { currentVersion: "1.0.0" });
+  assert.equal(newer.version, "2.0.0");
+  assert.equal(newer.requiresNewerKiroshi, true);
+  assert.equal(newer.pluginId, "example.links");
+  await assert.rejects(
+    createGithubCatalog({ organization: "acme-robotics", token: async () => GITHUB_TOKEN, controllerRuntime: runtime }).get(PLUGIN.name, "2.0.0"),
+    failsWith("incompatible_upgrade"),
+  );
+
+  publish({ version: "2.1.0", manifest: { pluginId: "INVALID ID", commands: [{ name: "open" }] } });
+  const broken = await createGithubCatalog({ organization: "acme-robotics", token: async () => GITHUB_TOKEN, controllerRuntime: runtime }).latest(PLUGIN.name, { currentVersion: "1.0.0" });
+  assert.equal(broken.requiresNewerKiroshi, undefined);
+  await assert.rejects(
+    createGithubCatalog({ organization: "acme-robotics", token: async () => GITHUB_TOKEN, controllerRuntime: runtime }).get(PLUGIN.name, "2.1.0"),
+    failsWith("invalid_package"),
+  );
+});

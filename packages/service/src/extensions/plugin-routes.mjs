@@ -235,6 +235,7 @@ export function createPluginRoutes({
                     checks: assignedTargets.filter(({ status }) => status === "active").map(({ target }) => ({ target, result: checks.resultFor(target, entry.pluginId, entry.version) })),
                   }),
                   update: updates.updateOf(entry),
+                  incompatibleUpdate: updates.incompatibleUpdateOf(entry),
                   newerVersions: entry.retainedVersions.filter((version) => comparePackageVersions(version, entry.version) > 0),
                   // An older plugin cannot tell Kiroshi who is ready.
                   tellsSetup: supportsSetup(manifest.backend),
