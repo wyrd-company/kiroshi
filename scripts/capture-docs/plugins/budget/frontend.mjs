@@ -4,7 +4,7 @@ const icon = lines('<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 16h8"/><path
 
 export default {
   pluginId: "northwind.budget",
-  contractVersion: "1.4",
+  contractVersion: "1.5",
   contributions: [
     {
       point: "thread-details-widget",
@@ -14,6 +14,14 @@ export default {
         const details = element.ownerDocument.createElement("p");
         details.textContent = "Resets on Friday at noon";
         element.append(host.parts.row({ icon, label: "Storefront", value: "18 of 30%", details }));
+      },
+    },
+    {
+      point: "thread-hover-widget",
+      id: "hover",
+      title: "Budget in the popup of a thread",
+      mount({ element, host }) {
+        element.append(host.parts.hoverRow({ icon, label: "Storefront", value: "18 of 30%" }));
       },
     },
     {
