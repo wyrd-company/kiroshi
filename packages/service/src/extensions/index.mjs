@@ -241,7 +241,7 @@ export function createExtensions({
     frontendActivation,
     log,
   });
-  const controllerUi = createControllerUi({ origin, log });
+  const controllerUi = createControllerUi({ origin, version: agentOptions.version, log });
   let initPromise = null;
 
   return {

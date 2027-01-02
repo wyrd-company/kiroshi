@@ -228,7 +228,7 @@ export function createManagementPages({ page, api, configuration, showToast, sho
         h("details", { class: "server-details", open: openServers.has(`server-${agent.agentId}`) }, h("summary", { id: `server-${agent.agentId}` }, h("strong", {}, agent.name)),
           h("code", {}, agent.fingerprint),
           agent.runtime && muted(`${agent.runtime.platform}/${agent.runtime.arch} · Kiroshi ${agent.runtime.kiroshi} · Node ${agent.runtime.node}`)),
-        description && h("p", {}, description), update.notes.map(muted), detail && muted(detail),
+        description && h("p", {}, description), update.notes.map(muted), detail && !(agent.reason === "agent_disconnected" && update.notes.length) && muted(detail),
         agent.ownSession === false && assigned.some(({ uses }) => uses.includes("agent.tools")) && muted(["No tools for coding agents here. Run the Kiroshi Agent where T3 Code runs, under the same account. ",
           h("a", { href: "https://wyrd.foo/docs/kiroshi/agent-tools#on-the-server", target: "_blank", rel: "noopener noreferrer" }, "How to enable tools")])),
         h("div", { class: "actions" }, agent.tags.length > 0 && h("span", { class: "muted" }, listed(agent.tags)), idle && !update.label ? h("span", { class: "muted" }, state.label) : tone(shown.tone, shown.label), actions), icon("next"));

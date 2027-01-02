@@ -64,16 +64,15 @@ export function serverUpdates({ controllerVersion: version, rollout, agents }, {
       return running === version && agent.connected ? { tone: "neutral", label: "Checking", notes: [`Back on Kiroshi ${version}. It stays once it has shown that it works.`] } : { tone: "neutral", label: `Restarting on ${version}`, notes: ["T3 Code and its threads keep running"] };
     }
     if (!behind(agent)) return { notes: [] };
-    const notes = [];
-    if (!agent.connected) notes.push(`Kiroshi ${running} when it was last here`);
-    else notes.push(`Still on Kiroshi ${running}`);
+    const notes = [agent.connected ? `Still on Kiroshi ${running}` : `Kiroshi ${running} when it was last here`];
     // The last attempt counts until the server is on that release or the Controller has moved on from it.
     if (isOwner && state?.targetVersion === version && !["succeeded", "cancelled"].includes(state.phase)) {
       const label = { rolled_back: `Went back to ${running}`, failed: "Update failed", deferred: "Too busy to update", timed_out: "Update took too long", disconnected: "Update cut off" }[state.phase];
       const serious = state.phase === "rolled_back" || state.phase === "failed";
-      return { tone: serious ? "error" : "warning", label: agent.connected ? label : undefined, notes: [...notes, why(state)].filter(Boolean) };
+      return { tone: serious ? "error" : "warning", label: agent.connected ? label : undefined, notes: [...(state.phase === "rolled_back" ? [] : notes), why(state)].filter(Boolean) };
     }
     if (isOwner && !canUpdate(agent)) notes.push(["Update it once on the server itself. ", h("a", { href: LOCAL, target: "_blank", rel: "noopener noreferrer" }, "How to update a server")]);
+    else if (isOwner && !agent.connected) notes[0] += ". Update it once it is back.";
     return { notes };
   }
 
@@ -90,7 +89,7 @@ export function serverUpdates({ controllerVersion: version, rollout, agents }, {
     const failed = agents.filter((agent) => agent.state === "approved" && behind(agent) && rollout.agents.some(({ agentId, updateState: { phase } }) => agentId === agent.agentId && !["succeeded", "cancelled"].includes(phase)));
     if (failed.length === 0) return null;
     if (rollout.phase === "halted") {
-      const back = first.phase === "rolled_back" ? `${first.name} went back to ${failed[0].runtime.kiroshi} by itself and keeps working.` : `${first.name} keeps running the release it had.`;
+      const back = first.phase === "rolled_back" ? `${first.name} went back to ${agents.find(({ agentId }) => agentId === rollout.canaryAgentId)?.runtime.kiroshi} by itself and keeps working.` : `${first.name} keeps running the release it had.`;
       return box("error", `${first.name} could not be updated to ${version}`, [back, rest > 0 && `Kiroshi did not touch the ${others}.`].filter(Boolean).join(" "));
     }
     if (rollout.phase === "interrupted") return box("warning", "The Controller restarted during the update", "Servers that had not begun keep their release. Update them again when you are ready.");
