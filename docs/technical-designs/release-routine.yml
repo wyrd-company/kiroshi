@@ -24,20 +24,21 @@ proposed-design:
   change-set: >-
     The Kiroshi repository holds every change applied to upstream source, separate from that source: identity assets and strings, built-in themes, the notices the upstream license and trademark policy require, the extension runtime and one integration edit per extension point. Each integration edit names its extension point, the upstream file and an anchor that matches exactly once in that file. The routine applies the change set in a fixed order, so the same input and the same Kiroshi revision always produce the same source difference.
   built-in-themes: |-
-    Per the [Kiroshi brand theme decision](../decisions/kiroshi-brand-theme.yml), the derivation change set renames T3 Code's inherited default theme (`id: "default"`) from `Kiroshi` to `Stock` in `apps/web/src/components/settings/ThemePreviewCircles.tsx` while keeping its identifier and stock neutral colors as the default, and adds `Kiroshi` (`id: "kiroshi"`) as the first built-in preset in `packages/shared/src/themePalettes.ts` (`BUILT_IN_THEME_IDS` and `RESERVED_THEME_IDS`) with both `dark` and `light` variants.
+    Per the [Kiroshi brand theme decision](../decisions/kiroshi-brand-theme.yml), the derivation change set renames T3 Code's inherited default theme (`id: "default"`) from `Kiroshi` to `Stock` in `apps/web/src/components/settings/ThemePreviewCircles.tsx` while keeping its identifier and stock neutral colors as the default, adds `Kiroshi` (`id: "kiroshi"`) as the first built-in preset in `packages/shared/src/themePalettes.ts` (`BUILT_IN_THEME_IDS` and `RESERVED_THEME_IDS`) with both `dark` and `light` variants, and adds `kiroshi` to the boot-time `BUILT_IN_THEME_PALETTES` and `RESERVED_THEME_IDS` tables in `apps/web/index.html` (`background`, `foreground`, `accent`, and `chrome` for both modes) so a saved Kiroshi theme paints without a wrong-color flash before React mounts.
 
-    The `Kiroshi` theme derives its neutral and accent roles from [DESIGN.md](../../DESIGN.md) while keeping semantic error, warning and update colors strictly distinct from Kiroshi pink and meeting WCAG 2.2 AA contrast on every text and control pair:
+    The `Kiroshi` theme starts from `T3_CODE_DARK_THEME_COLORS` (dark) and `T3_CODE_LIGHT_THEME_COLORS` (light) for all 61 `THEME_COLOR_ROLES`, mapping the remaining roles (`chrome`, `toolbar*`, `secondary*`, `muted*`, `placeholder`, `secondaryLabel`, `iconMuted`, `message*`, `code*`, `sidebar*`, and `terminal*`) onto Kiroshi's surface, text, muted, border, input, and accent tokens while retaining T3 Code's high-contrast `searchMatch*` highlight tokens. Every text/background pair meets WCAG 2.2 AA (>= 4.5:1 across all surfaces, including hovered and active rows) and interactive control boundaries (`input`) meet >= 3.0:1, while decorative structural hairlines (`border`) remain subtle non-control separators and semantic error, warning, and update colors stay strictly apart from Kiroshi pink (enforced across all 61 roles by automated contrast tests):
 
     | Role group | Kiroshi Dark | Kiroshi Light |
     | --- | --- | --- |
-    | `sidebar` / `canvas` / `surface` / `surfaceOverlay` | `#010108` / `#070710` / `#0c0c14` / `#10101b` | `#f3eee9` / `#faf8f6` / `#ffffff` / `#ffffff` |
-    | `border` / `input` / `sidebarRowHover` / `sidebarRowActive` | `#262632` / `#323244` / `#141422` / `#1c1424` | `#e6dfd8` / `#cfc6bd` / `#ebe4dd` / `#ffffff` |
-    | `text` / `textMuted` | `#f7f3ef` / `#a8a3ac` | `#121324` / `#625c69` |
-    | `accent`, `focus`, `messageAction` / `accentForeground`, `messageActionForeground` | `#fc036a` / `#010108` (5.3:1 contrast) | `#d1004f` / `#ffffff` (5.7:1 contrast) |
-    | `accentSurface` / `accentSurfaceForeground` | `#2a1020` / `#ffd6e7` | `#fce8f0` / `#7a002e` |
-    | `error` / `errorForeground` / `errorSurface` | `#ef4444` / `#fca5a5` / `#2d1215` | `#dc2626` / `#991b1b` / `#fef2f2` |
-    | `warning` / `warningForeground` / `warningSurface` | `#f59e0b` / `#fbbf24` / `#2d1e08` | `#d97706` / `#92400e` / `#fffbeb` |
-    | `update` / `updateForeground` / `updateSurface` | `#38bdf8` / `#7dd3fc` / `#0f2238` | `#1d4ed8` / `#1d4ed8` / `#e0e7ff` |
+    | `sidebar` / `canvas` / `surface` / `surfaceRaised` / `surfaceOverlay` | `#010108` / `#070710` / `#0c0c14` / `#13131f` / `#10101b` | `#f3eee9` / `#faf8f6` / `#ffffff` / `#f7f3ef` / `#ffffff` |
+    | `border` (decorative hairline) / `input` (control boundary >= 3:1) | `#262632` / `#68687a` (3.38:1–3.81:1) | `#e6dfd8` / `#7a727a` (4.03:1–4.65:1) |
+    | `sidebarRowHover` / `sidebarRowActive` | `#141422` / `#1c1424` | `#ebe4dd` / `#ffffff` |
+    | `text` / `textMuted` | `#f7f3ef` (16.19:1+) / `#a8a3ac` (7.23:1+) | `#121324` (14.57:1+) / `#625c69` (5.12:1+) |
+    | `accent`, `focus`, `messageAction` / `accentForeground`, `messageActionForeground` | `#fc036a` (4.56:1+ as text) / `#010108` (5.31:1 on accent) | `#c00048` (5.00:1+ as text) / `#ffffff` (6.30:1 on accent) |
+    | `messageActionHover` / `accentSurface` / `accentSurfaceForeground` | `#ff3385` / `#2a1020` / `#ffd6e7` (13.43:1) | `#a6003e` / `#fce8f0` / `#7a002e` (9.61:1) |
+    | `error` / `errorForeground` / `errorSurface` | `#f87171` (6.46:1+) / `#fca5a5` (9.15:1) / `#2d1215` | `#b91c1c` (5.14:1+) / `#991b1b` (7.60:1) / `#fef2f2` |
+    | `warning` / `warningForeground` / `warningSurface` | `#fbbf24` (10.71:1+) / `#fde68a` (12.96:1) / `#2d1e08` | `#9a4a00` (4.97:1+) / `#7c3a00` (8.22:1) / `#fffbeb` |
+    | `update` / `updateForeground` / `updateSurface` | `#38bdf8` (8.34:1+) / `#7dd3fc` (9.64:1) / `#0f2238` | `#1d4ed8` (5.32:1+) / `#1e40af` (7.08:1) / `#e0e7ff` |
 
     Every plugin inside T3 Code inherits T3 Code's active theme tokens and follows `Stock`, `Kiroshi` and every other preset automatically in both dark and light modes.
   integration-checks: >-
