@@ -29,7 +29,7 @@ async function watching(t, controller, session) {
   const heard = () => window.messages.filter(({ type }) => type === "event").map(({ seq, event }) => [seq, event.pluginId, event.change]);
   return { ...window, heard };
 }
-const installed = async (controller, session) => (await controller.api("plugins", { session })).body.plugins;
+const installed = async (controller, session) => (await controller.api("plugins", { session, headers: CONTRACT_HEADERS })).body.plugins;
 
 /** The Controller again, with a plugin at an older version that it still keeps, as an earlier Kiroshi let an owner go back. */
 async function wentBack(here, controller, version) {

@@ -140,7 +140,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
   /** A request, with an answer also when the Controller cannot be reached. */
   async function request(path, options = {}) {
     try {
-      return await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.6" } });
+      return await api(path, { ...options, headers: { "Kiroshi-Api-Version": "1.7" } });
     } catch {
       return { ok: false, body: null };
     }

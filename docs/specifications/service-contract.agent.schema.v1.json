@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.6",
+  "title": "Kiroshi Agent protocol 1.7",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [{ "$ref": "#/$defs/AgentMessage" }, { "$ref": "#/$defs/ControllerMessage" }],
   "$defs": {
@@ -344,6 +344,52 @@
       "required": ["type", "reason"],
       "additionalProperties": false
     },
+    "AgentUpdateOutcome": {
+      "description": "Protocol 1.7. How an update ended after the Agent restarted. `rolled_back` when the new release did not start and the one before runs again.",
+      "type": "object",
+      "properties": {
+        "attemptId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId" },
+        "targetVersion": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion" },
+        "result": { "enum": ["succeeded", "rolled_back", "failed"] },
+        "reason": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Message", "description": "Why it did not succeed." },
+        "runningVersion": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion" }
+      },
+      "required": ["attemptId", "targetVersion", "result", "runningVersion"],
+      "additionalProperties": false
+    },
+    "AgentUpdate": {
+      "description": "Protocol 1.7. Controller: update to this version of Kiroshi. Sent only to a reconciled Agent whose `updateSupport` is `devcontainer-feature`. An Agent works on one attempt at a time, answers a repeated `attemptId` with its current status, and another one with `failed` and the reason `update_in_progress`.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "agent_update" },
+        "attemptId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId" },
+        "targetVersion": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion" },
+        "deadlineAt": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp", "description": "The Agent does not begin to restart for this attempt after it." }
+      },
+      "required": ["type", "attemptId", "targetVersion", "deadlineAt"],
+      "additionalProperties": false
+    },
+    "AgentUpdateCancel": {
+      "description": "Protocol 1.7. Controller: give this attempt up. It has no effect once the Agent restarts for it.",
+      "type": "object",
+      "properties": { "type": { "const": "agent_update_cancel" }, "attemptId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId" } },
+      "required": ["type", "attemptId"],
+      "additionalProperties": false
+    },
+    "AgentUpdateStatus": {
+      "description": "Protocol 1.7. Agent: where an attempt is. `succeeded` comes from the new release, once it is kept and reconciled.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "agent_update_status" },
+        "attemptId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId" },
+        "phase": { "enum": ["staging", "waiting_idle", "restarting", "deferred", "cancelled", "failed", "succeeded"] },
+        "reason": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Message", "description": "Why it did not go on: a code such as `busy`, or what went wrong." },
+        "activeAttemptId": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId", "description": "With the reason `update_in_progress`, the attempt the Agent works on." },
+        "runningVersion": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion" }
+      },
+      "required": ["type", "attemptId", "phase"],
+      "additionalProperties": false
+    },
     "Report": {
       "description": "Agent, first after authentication: its runtime, its current reach, its server, what it has installed, the journal reports and termination reports it has not delivered, and the deletion acknowledgements it owes.",
       "type": "object",
@@ -355,7 +401,9 @@
         "installed": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PluginVersion" } },
         "journal": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/JournalReport" } },
         "terminated": { "type": "array", "items": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/TerminationReport" } },
-        "deletions": { "type": "array", "items": { "$ref": "#/$defs/DeletionAck" } }
+        "deletions": { "type": "array", "items": { "$ref": "#/$defs/DeletionAck" } },
+        "updateSupport": { "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/AgentUpdateSupport", "description": "Protocol 1.7. Without it the Controller cannot update the Agent, as with `none`." },
+        "lastUpdateOutcome": { "$ref": "#/$defs/AgentUpdateOutcome", "description": "Protocol 1.7. How the last update ended, sent with each report so that a lost connection never loses it." }
       },
       "required": ["type", "runtime", "reach", "server", "installed", "journal", "terminated", "deletions"],
       "additionalProperties": false
@@ -759,6 +807,7 @@
         { "$ref": "#/$defs/Result" },
         { "$ref": "#/$defs/Terminated" },
         { "$ref": "#/$defs/CheckResult" },
+        { "$ref": "#/$defs/AgentUpdateStatus" },
         { "$ref": "#/$defs/ThreadEventMessage" },
         { "$ref": "#/$defs/Paired" },
         { "$ref": "#/$defs/PairingFailed" },
@@ -788,6 +837,8 @@
         { "$ref": "#/$defs/Resume" },
         { "$ref": "#/$defs/Cancel" },
         { "$ref": "#/$defs/Check" },
+        { "$ref": "#/$defs/AgentUpdate" },
+        { "$ref": "#/$defs/AgentUpdateCancel" },
         { "$ref": "#/$defs/Pair" },
         { "$ref": "#/$defs/EndPairing" },
         { "$ref": "#/$defs/Revoke" },

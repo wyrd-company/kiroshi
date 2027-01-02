@@ -53,6 +53,11 @@ export function protocolDefinesOwnSession(protocol: string): boolean {
   return acceptsVersion(protocol, "1.6");
 }
 
+/** Whether the Agent protocol version a connection settled on lets the Controller update the Agent. */
+export function protocolDefinesAgentUpdate(protocol: string): boolean {
+  return acceptsVersion(protocol, "1.7");
+}
+
 export interface Violation {
   readonly index: number;
   readonly rule: string;
@@ -86,6 +91,7 @@ export const TRANSCRIPT_RULES = [
   "host-sequence",
   "cancel-terminated",
   "check-answer",
+  "agent-update",
   "withdrawal",
   "server-loss",
   "event-pairing",
@@ -150,6 +156,8 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
   const checks = new Map<string, "requested" | "answered">();
   const tools = new Map<string, "requested" | "answered">();
   const threadOps = new Map<string, "requested" | "answered">();
+  let updatable = false;
+  const updates = new Map<string, "requested" | "over">();
   const heartbeats = { agent: 0, controller: 0 };
   let hello = "";
   let protocol = "";
@@ -266,6 +274,7 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
       if (frame.from === "agent" && message.type === "report") {
         phase = "reported";
         server = message.server;
+        updatable = message.updateSupport === "devcontainer-feature";
         reported = {
           journal: new Set(message.journal.map((report) => report.entryId)),
           terminated: new Set(message.terminated.map((report) => report.invocationId)),
@@ -425,6 +434,28 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         gate(index, message);
         checks.set(message.invocationId, "requested");
         return;
+      case "agent_update":
+        if (!protocolDefinesAgentUpdate(protocol)) violate(index, "version-defines", `agent_update, which protocol ${protocol} does not define`);
+        else if (revoked) violate(index, "revoked", "agent_update after revoke");
+        else if (!updatable) violate(index, "agent-update", "agent_update to an Agent that did not report that it can be updated");
+        if (!updates.has(message.attemptId)) updates.set(message.attemptId, "requested");
+        return;
+      case "agent_update_cancel":
+        if (!updates.has(message.attemptId)) violate(index, "agent-update", `agent_update_cancel for ${message.attemptId}, which was not requested`);
+        return;
+      case "agent_update_status": {
+        // The new release says on its own connection that it stays. Every other phase answers a request on this one.
+        if (message.phase === "succeeded") {
+          if (!protocolDefinesAgentUpdate(protocol)) violate(index, "version-defines", `agent_update_status, which protocol ${protocol} does not define`);
+          return;
+        }
+        const attempt = updates.get(message.attemptId);
+        const isOver = message.phase === "deferred" || message.phase === "cancelled" || message.phase === "failed";
+        if (attempt === undefined) violate(index, "agent-update", `agent_update_status for ${message.attemptId}, which was not requested`);
+        else if (attempt === "over" && !isOver) violate(index, "agent-update", `${message.attemptId} is ${message.phase} after it ended`);
+        else if (isOver) updates.set(message.attemptId, "over");
+        return;
+      }
       case "check_result":
         if (checks.get(message.invocationId) !== "requested") violate(index, "check-answer", `check_result for ${message.invocationId}, which awaits no answer`);
         checks.set(message.invocationId, "answered");

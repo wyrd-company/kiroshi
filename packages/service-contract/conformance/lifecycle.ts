@@ -17,6 +17,7 @@ import type {
   SubscribeAvailability,
   SubscribeConfiguration,
   SubscribePlugins,
+  SubscribeServers,
   SubscribeThread,
   ThreadEvent,
   ThreadSubscription,
@@ -216,7 +217,7 @@ export interface SubscriptionCase {
   readonly name: string;
   readonly state: ControllerModel;
   readonly caller: CallerModel;
-  readonly request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins;
+  readonly request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeServers;
   /** The API version the connection declared. Defaults to the current one. */
   readonly apiVersion?: string;
   readonly expect: { readonly outcome: "subscribed" } | { readonly outcome: "error"; readonly error: Readonly<Record<string, unknown>> };
@@ -226,6 +227,7 @@ const subscribe = (environmentId: string): SubscribeThread => ({ type: "subscrib
 
 const subscribeConfiguration: SubscribeConfiguration = { type: "subscribe", subscriptionId: "sub-c", topic: "configuration" };
 const subscribePlugins: SubscribePlugins = { type: "subscribe", subscriptionId: "sub-p", topic: "plugins" };
+const subscribeServers: SubscribeServers = { type: "subscribe", subscriptionId: "sub-s", topic: "servers" };
 
 export const subscriptionCases: readonly SubscriptionCase[] = [
   { name: "a user subscribes to a server they paired", state: bound, caller: ben, request: subscribe("env-b"), expect: { outcome: "subscribed" } },
@@ -235,6 +237,9 @@ export const subscriptionCases: readonly SubscriptionCase[] = [
   { name: "an API 1.0 connection cannot subscribe to configuration changes", state: bound, caller: ana, request: subscribeConfiguration, apiVersion: "1.0", expect: { outcome: "error", error: { code: "invalid_input", reason: "malformed_request" } } },
   { name: "a user subscribes to changes of the installed plugins", state: bound, caller: ben, request: subscribePlugins, expect: { outcome: "subscribed" } },
   { name: "an API 1.2 connection cannot subscribe to changes of the installed plugins", state: bound, caller: ana, request: subscribePlugins, apiVersion: "1.2", expect: { outcome: "error", error: { code: "invalid_input", reason: "malformed_request" } } },
+  { name: "a service owner subscribes to updates of servers", state: bound, caller: ana, request: subscribeServers, expect: { outcome: "subscribed" } },
+  { name: "another user cannot subscribe to updates of servers", state: bound, caller: ben, request: subscribeServers, expect: { outcome: "error", error: { code: "denied", reason: "not_owner" } } },
+  { name: "an API 1.6 connection cannot subscribe to updates of servers", state: bound, caller: ana, request: subscribeServers, apiVersion: "1.6", expect: { outcome: "error", error: { code: "invalid_input", reason: "malformed_request" } } },
   { name: "an unauthenticated caller cannot subscribe", state: bound, caller: { ...ana, authentication: "missing" }, request: { type: "subscribe", subscriptionId: "sub-2", topic: "availability" }, expect: { outcome: "error", error: { code: "unauthenticated", reason: "missing" } } },
 ];
 

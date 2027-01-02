@@ -75,6 +75,11 @@ test("plugins for host API ^1.0.0 and ^1.1.0 run, and one above it needs a newer
   later(HOUR);
   await waitFor(async () => (await view()).incompatibleUpdate?.version === "1.2.0", { label: "1.2.0 needs a newer Kiroshi" });
   assert.equal((await view()).update, null);
+  // The member came with API 1.7, so nobody who declares an earlier version, or none, reads it.
+  for (const version of [undefined, "1.3", "1.6"]) {
+    const [entry] = (await controller.api("plugins", { session: owner, ...(version && { headers: { "Kiroshi-Api-Version": version } }) })).body.plugins;
+    assert.deepEqual([entry.update, "incompatibleUpdate" in entry], [null, false], `API ${version}`);
+  }
   assert.deepEqual(refusalOf(await stageUpdate(controller, owner, "1.2.0")), [409, "incompatible_upgrade", [PLUGIN]]);
   assert.deepEqual(await answer(controller, owner, "call-3", { kind: "controller" }), { version: "1.1.0" });
 });

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { discoverTools } from "../src/agent/tool-server.mjs";
 import { openEvents } from "./support/extensions.mjs";
-import { checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { add, OPERATION, PLUGIN, SERVERS, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, waitFor } from "./support/policy-helpers.mjs";
 
@@ -134,7 +134,7 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   assert.deepEqual(await session.list(), []);
   assert.equal((await session.call("links_save", { url: "stale" })).isError, true);
   const { frames } = agent.transcripts().at(-1);
-  assert.deepEqual(checkTranscript(frames, { controllerVersions: ["1.6"], complete: true }), []);
+  assert.deepEqual(checkTranscript(frames, { controllerVersions: [AGENT_PROTOCOL_VERSION], complete: true }), []);
 
   assert.equal((await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: "everywhere" })).status, 200);
   await waitFor(() => entry, { label: "entry restored" });
@@ -242,7 +242,7 @@ test("one trigger runs on an unpaired server and the Agent still reports just on
   await controller.extensions.triggers.whenIdle();
   assert.deepEqual(runs(), ["first", second.threadId]);
   assert.deepEqual(frames().filter((m) => m.type === "event").map((m) => [m.pairingId, m.event.threadId]), [[undefined, "first"], [undefined, second.threadId]]);
-  assert.deepEqual(checkTranscript(agent.transcripts().at(-1).frames, { controllerVersions: ["1.6"] }), []);
+  assert.deepEqual(checkTranscript(agent.transcripts().at(-1).frames, { controllerVersions: [AGENT_PROTOCOL_VERSION] }), []);
 });
 
 test("a shared short name expands to each full plugin ID, and an overlong name is omitted", async () => {

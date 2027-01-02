@@ -55,6 +55,25 @@ test("a caller of API 1.2 goes on as before, and only service owners read owner 
   }
 });
 
+test("only an owner's connection of API 1.7 listens for updates of servers", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const member = await here.session(controller, "member-1", "Ben");
+  const listen = async (apiVersion, session) => {
+    const { socket, send, next } = await openEvents(controller);
+    t.after(() => socket.close());
+    send({ type: "hello", apiVersion, session });
+    await next(({ type }) => type === "welcome");
+    send({ type: "subscribe", subscriptionId: "servers", topic: "servers" });
+    const { type, error } = await next((message) => message.type !== "welcome");
+    return [type, error?.reason];
+  };
+  assert.deepEqual(await listen("1.7", owner), ["subscribed", undefined]);
+  assert.deepEqual(await listen("1.7", member), ["subscription_ended", "not_owner"]);
+  assert.deepEqual(await listen("1.6", owner), ["error", "malformed_request"]);
+});
+
 test("a caller of API 1.2 that adds a newer version leaves what the team requires, and one of API 1.3 says what it wants", async (t) => {
   const here = await world(t);
   const controller = await here.start();

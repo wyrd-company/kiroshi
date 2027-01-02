@@ -73,6 +73,18 @@ const patterns = new Map<string, RegExp>();
 /** Definitions of IDs that T3 Code gives, which are any text from 1.6. */
 const T3_CODE_IDS = new Set(["ThreadId", "EnvironmentId", "AuthSessionId", "JobTargetKey"]);
 
+/** Definitions that arrived with 1.7. An earlier version has no such value. */
+const SINCE_17 = new Set(["SubscribeServers", "ServersEvent", "ServerRollout", "ServerRolloutCancel", "PluginUpdateSource", "PluginUpdateStatus", "PluginUpdateCheckResult", "AgentUpdate", "AgentUpdateCancel", "AgentUpdateStatus"]);
+
+/** Members that a later version than 1.0 added to a definition, and that version. An earlier one refuses them. */
+const MEMBER_VERSIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  ThreadPerform: { only: "1.6" },
+  ServerObservation: { ownSession: "1.6" },
+  AgentRecord: { ownSession: "1.6", updateSupport: "1.7", updateState: "1.7" },
+  AgentList: { controllerVersion: "1.7", rollout: "1.7" },
+  Report: { updateSupport: "1.7", lastUpdateOutcome: "1.7" },
+};
+
 function resolve(ref: string, base: string, version: string): { readonly schema: Schema; readonly base: string } {
   const [id, pointer] = ref.split("#");
   const document = id === "" || id === undefined ? base : id;
@@ -88,19 +100,16 @@ function resolve(ref: string, base: string, version: string): { readonly schema:
     if (name === "AssignedPlugin") name = "EarlierAssignedPlugin";
     if (name === "ToolCancel" || name === "ToolCall" || name === "ToolDispatch" || name === "ToolResult" || name === "ToolSettings") return { schema: { enum: [] }, base: document };
   }
+  if (SINCE_17.has(name ?? "") && !acceptsVersion(version, "1.7")) return { schema: { enum: [] }, base: document };
   const definitions = root?.$defs as Record<string, Schema> | undefined;
   const schema = name === undefined || definitions === undefined || !own(definitions, name) ? undefined : definitions[name];
   if (schema === undefined) throw new Error(`unresolvable $ref ${ref}`);
   if (name === "ThreadEventMessage" && !acceptsVersion(version, "1.6")) {
     return { schema: { ...schema, required: ["type", "pairingId", "event"] }, base: document };
   }
-  if (name === "ThreadPerform" && !acceptsVersion(version, "1.6")) {
-    return { schema: { ...schema, properties: { ...(schema.properties as object), only: false } }, base: document };
-  }
-  if ((name === "ServerObservation" || name === "AgentRecord") && !acceptsVersion(version, "1.6")) {
-    return { schema: { ...schema, properties: { ...(schema.properties as object), ownSession: false } }, base: document };
-  }
-  return { schema, base: document };
+  const later = Object.entries(MEMBER_VERSIONS[name as string] ?? {}).filter(([, since]) => !acceptsVersion(version, since));
+  if (later.length === 0) return { schema, base: document };
+  return { schema: { ...schema, properties: { ...(schema.properties as object), ...Object.fromEntries(later.map(([member]) => [member, false])) } }, base: document };
 }
 
 function equal(a: unknown, b: unknown): boolean {

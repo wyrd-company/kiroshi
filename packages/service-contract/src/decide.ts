@@ -31,6 +31,7 @@ import type {
   SubscribeConfiguration,
   SubscribeData,
   SubscribePlugins,
+  SubscribeServers,
   SubscribeThread,
   Target,
   ThreadRef,
@@ -200,13 +201,16 @@ export type SubscriptionDecision = { readonly outcome: "subscribed" } | { readon
 export function decideSubscription(
   state: ControllerModel,
   caller: CallerModel,
-  request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeData,
+  request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeData | SubscribeServers,
   options: { readonly apiVersion: string } = { apiVersion: API_VERSION },
 ): SubscriptionDecision {
   if (caller.authentication !== "ok") return { outcome: "error", error: { code: "unauthenticated", message: "Sign in to Kiroshi.", reason: caller.authentication } };
-  const since = request.topic === "configuration" ? "1.1" : request.topic === "plugins" ? "1.3" : request.topic === "data" ? "1.6" : "1.0";
+  const since = request.topic === "configuration" ? "1.1" : request.topic === "plugins" ? "1.3" : request.topic === "data" ? "1.6" : request.topic === "servers" ? "1.7" : "1.0";
   if (!acceptsVersion(options.apiVersion, since)) {
     return { outcome: "error", error: { code: "invalid_input", message: `The \`${request.topic}\` topic needs API ${since}.`, reason: "malformed_request" } };
+  }
+  if (request.topic === "servers" && (caller.userId === undefined || !state.owners.includes(caller.userId))) {
+    return { outcome: "error", error: { code: "denied", message: "Only a service owner hears of updates of servers.", reason: "not_owner" } };
   }
   if (request.topic !== "thread") return { outcome: "subscribed" };
   const pairing = caller.pairings.find((candidate) => candidate.environmentId === request.environmentId);

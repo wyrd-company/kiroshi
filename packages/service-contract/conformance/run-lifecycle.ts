@@ -32,6 +32,7 @@ import type {
   SubscribeAvailability,
   SubscribeConfiguration,
   SubscribePlugins,
+  SubscribeServers,
   PluginsEvent,
   PluginsSubscription,
   SubscribeThread,
@@ -68,7 +69,7 @@ import { pairings } from "./world.ts";
 
 /** The protocol and lifecycle rules an implementation provides. */
 export interface LifecycleRules {
-  decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins, options?: { readonly apiVersion: string }): SubscriptionDecision;
+  decideSubscription(state: ControllerModel, caller: CallerModel, request: SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeServers, options?: { readonly apiVersion: string }): SubscriptionDecision;
   classifyServerFailure(failure: ServerFailure): ServerFailureEffect;
   observeServer(approved: string, sessions: readonly HeldSession[]): ServerObservation;
   recordSession(current: SessionState | undefined, event: SessionEvent): SessionState;
