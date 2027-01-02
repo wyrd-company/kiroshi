@@ -50,7 +50,7 @@ import {
   type RightPanelSurface,
 } from "../../rightPanelStore";
 
-type Point = InlinePoint | "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button" | "message-check";
+type Point = InlinePoint | "thread-hover-widget" | "thread-details-widget" | "right-panel-tab" | "settings-section" | "composer-button" | "message-check";
 
 const UNAVAILABLE_TEXT: Readonly<Record<UnavailableReason, string>> = {
   "not-installed": "is no longer installed.",

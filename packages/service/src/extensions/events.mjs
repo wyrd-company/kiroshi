@@ -211,7 +211,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
     function onMessage(message) {
       if (message.type === "unsubscribe") return endSubscription(message.subscriptionId);
       if (subscriptions.has(message.subscriptionId)) return fail(socket, { code: "invalid_input", message: "That subscription ID is in use.", reason: "malformed_request" });
-      if (message.topic === "configuration" || message.topic === "plugins" || message.topic === "data") {
+      if (message.topic === "configuration" || message.topic === "plugins" || message.topic === "data" || message.topic === "servers") {
         const model = agents?.getControllerModel?.(entry.user.userId) ?? {
           revision: 0,
           owners: [],
@@ -311,6 +311,8 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         dataSubs.add(sub.dataSub);
         return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       }
+      // Nothing updates servers from the Controller yet, so an owner who listens hears of nothing.
+      if (message.topic === "servers") return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       void subscribeThread(message);
     }
 

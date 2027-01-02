@@ -5,8 +5,8 @@
 export const API_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1",
-  "title": "Kiroshi service API 1.6",
-  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins with their sources, adding one and updating it, the connections of a plugin, the signed calls that outside services receive and the key they check them with, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
+  "title": "Kiroshi service API 1.7",
+  "description": "Every value that crosses the Kiroshi service API between a caller and the Kiroshi Controller: sign-in, people, published plugins with their sources, adding one, updating it and looking for newer versions, updating the Agents of a team, the connections of a plugin, the signed calls that outside services receive and the key they check them with, who has set up a required plugin, what is left to do on a target, calls and their errors, events, operations, policies, bindings, Agent tags, effective assignments, recorded sessions, job records and worker reports. service-contract.yml specifies the endpoints and the rules this schema cannot express, such as the order of the access decision. The root validates any one API message. Validation is strict for the version the caller declared: a Controller answers each caller with only what that version defines.",
   "oneOf": [
     {
       "$ref": "#/$defs/CallRequest"
@@ -37,6 +37,12 @@ export const API_SCHEMA: unknown = {
     },
     {
       "$ref": "#/$defs/AgentList"
+    },
+    {
+      "$ref": "#/$defs/ServerRollout"
+    },
+    {
+      "$ref": "#/$defs/ServerRolloutCancel"
     },
     {
       "$ref": "#/$defs/AssignmentView"
@@ -100,6 +106,9 @@ export const API_SCHEMA: unknown = {
     },
     {
       "$ref": "#/$defs/PluginUpdateRequest"
+    },
+    {
+      "$ref": "#/$defs/PluginUpdateCheckResult"
     },
     {
       "$ref": "#/$defs/PluginSourceList"
@@ -584,7 +593,7 @@ export const API_SCHEMA: unknown = {
       ]
     },
     "RefusalReason": {
-      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), `connection_exists` (the name belongs to a connection that every plugin can call, or to one of a plugin), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path. A caller of an earlier version, which can register and remove a connection that every plugin can call, receives `policy_in_use` in place of `connection_exists` and of the three for a secret; the others answer only requests that API 1.3 adds.",
+      "description": "Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), `connection_exists` (the name belongs to a connection that every plugin can call, or to one of a plugin), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path. A caller of an earlier version, which can register and remove a connection that every plugin can call, receives `policy_in_use` in place of `connection_exists` and of the three for a secret; the others answer only requests that API 1.3 adds. API 1.7 adds `update_in_progress` (the Controller is updating servers already), `no_servers_to_update` (no server that the request names can be updated from the Controller and is behind it) and `no_update_in_progress` (there is no update of servers to cancel), which answer only requests that API 1.7 adds.",
       "enum": [
         "policy_in_use",
         "plugin_in_policy",
@@ -612,7 +621,10 @@ export const API_SCHEMA: unknown = {
         "connection_exists",
         "secret_refused",
         "secret_changed",
-        "secret_unreadable"
+        "secret_unreadable",
+        "update_in_progress",
+        "no_servers_to_update",
+        "no_update_in_progress"
       ]
     },
     "InvalidInputError": {
@@ -1180,6 +1192,27 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "SubscribeServers": {
+      "description": "API 1.7. Subscribes to changes of a server rollout and of the update state of Agents. Only the user session of a service owner may subscribe.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "subscribe"
+        },
+        "subscriptionId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "topic": {
+          "const": "servers"
+        }
+      },
+      "required": [
+        "type",
+        "subscriptionId",
+        "topic"
+      ],
+      "additionalProperties": false
+    },
     "Unsubscribe": {
       "type": "object",
       "properties": {
@@ -1216,6 +1249,9 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/SubscribeData"
+        },
+        {
+          "$ref": "#/$defs/SubscribeServers"
         },
         {
           "$ref": "#/$defs/Unsubscribe"
@@ -1451,6 +1487,32 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "ServersEvent": {
+      "description": "API 1.7. A server rollout or the update state of an Agent changed. It carries no detail; the caller reloads `GET /v1/agents`.",
+      "type": "object",
+      "properties": {
+        "topic": {
+          "const": "servers"
+        },
+        "change": {
+          "enum": [
+            "rollout_updated",
+            "agent_updated"
+          ]
+        },
+        "agentId": {
+          "$ref": "#/$defs/Name"
+        },
+        "rolloutId": {
+          "$ref": "#/$defs/Identifier"
+        }
+      },
+      "required": [
+        "topic",
+        "change"
+      ],
+      "additionalProperties": false
+    },
     "Event": {
       "oneOf": [
         {
@@ -1473,6 +1535,9 @@ export const API_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/PersonDataEvent"
+        },
+        {
+          "$ref": "#/$defs/ServersEvent"
         }
       ]
     },
@@ -1880,6 +1945,177 @@ export const API_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "AgentUpdateSupport": {
+      "description": "API and Agent protocol 1.7. Whether the Controller can update an Agent: `devcontainer-feature` when the Agent runs from a Kiroshi Dev Container Feature that can restore the release before, and `none` otherwise.",
+      "enum": [
+        "devcontainer-feature",
+        "none"
+      ]
+    },
+    "UpdateAttemptId": {
+      "description": "API and Agent protocol 1.7. Names one attempt to update one Agent, such as a UUID: letters, digits, `_` and `-`, beginning with a letter or digit, so it is never read as an option of a command.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+    },
+    "AgentUpdatePhase": {
+      "description": "API 1.7. Where an Agent is in an update. `queued`, `staging`, `waiting_idle` and `restarting` go on. The others are final: `succeeded`, `rolled_back` (the release before runs again), `failed`, `deferred` (still busy after the wait), `timed_out`, `disconnected` (its connection was lost before it restarted) and `cancelled`.",
+      "enum": [
+        "queued",
+        "staging",
+        "waiting_idle",
+        "restarting",
+        "succeeded",
+        "rolled_back",
+        "failed",
+        "deferred",
+        "timed_out",
+        "disconnected",
+        "cancelled"
+      ]
+    },
+    "AgentUpdateState": {
+      "description": "API 1.7. The update of an Agent that runs, or the last one.",
+      "type": "object",
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/AgentUpdatePhase"
+        },
+        "targetVersion": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "attemptId": {
+          "$ref": "#/$defs/UpdateAttemptId"
+        },
+        "reason": {
+          "$ref": "#/$defs/Message",
+          "description": "Why it ended, when it did not succeed: a code such as `busy`, or what the Agent said of the failure."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "phase",
+        "targetVersion",
+        "attemptId",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ServerRolloutPhase": {
+      "description": "API 1.7. `running` and `cancelling` go on. The others are final: `completed` (every server was updated), `completed_with_failures`, `halted` (the first server was not updated, so no other was touched), `cancelled` and `interrupted` (the Controller restarted).",
+      "enum": [
+        "running",
+        "cancelling",
+        "completed",
+        "completed_with_failures",
+        "halted",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "ServerRollout": {
+      "description": "API 1.7. An update of Agents to the version the Controller runs, one Agent first and then the rest. It answers `POST /controller/update-servers`, `POST /controller/update-servers/cancel` and `POST /controller/agents/{agentId}/update`, each for a service owner.",
+      "type": "object",
+      "properties": {
+        "rolloutId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "phase": {
+          "$ref": "#/$defs/ServerRolloutPhase"
+        },
+        "reason": {
+          "const": "controller_restart",
+          "description": "Present exactly when the phase is `interrupted`."
+        },
+        "targetVersion": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "canaryAgentId": {
+          "$ref": "#/$defs/Name",
+          "description": "The Agent updated first, or the only one."
+        },
+        "counts": {
+          "description": "How many of `agents` are in which phases. `updating` counts `staging`, `waiting_idle` and `restarting`, and `failed` every final phase but `succeeded` and `cancelled`.",
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "queued": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "updating": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "succeeded": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cancelled": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "total",
+            "queued",
+            "updating",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ],
+          "additionalProperties": false
+        },
+        "agents": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "agentId": {
+                "$ref": "#/$defs/Name"
+              },
+              "updateState": {
+                "$ref": "#/$defs/AgentUpdateState"
+              }
+            },
+            "required": [
+              "agentId",
+              "updateState"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "rolloutId",
+        "phase",
+        "targetVersion",
+        "canaryAgentId",
+        "counts",
+        "agents"
+      ],
+      "additionalProperties": false
+    },
+    "ServerRolloutCancel": {
+      "description": "API 1.7. `POST /controller/update-servers/cancel`, for a service owner: starts no further server and stops each that has not begun to restart. With `force`, or when sent again while the rollout is `cancelling`, servers that do not answer are given up.",
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "AgentRecord": {
       "description": "An Agent as **Agents** shows it.",
       "type": "object",
@@ -1927,6 +2163,14 @@ export const API_SCHEMA: unknown = {
         "ownSession": {
           "type": "boolean",
           "description": "Since 1.6, whether the connected Agent has its own authenticated session on the approved server."
+        },
+        "updateSupport": {
+          "$ref": "#/$defs/AgentUpdateSupport",
+          "description": "Since 1.7, what the Agent last reported. Without it the Controller cannot update the Agent, as with `none`."
+        },
+        "updateState": {
+          "$ref": "#/$defs/AgentUpdateState",
+          "description": "Since 1.7, for a service owner: the Agent's update that runs, or the last one."
         },
         "acknowledged": {
           "type": "object",
@@ -1989,6 +2233,14 @@ export const API_SCHEMA: unknown = {
       "properties": {
         "revision": {
           "$ref": "#/$defs/Revision"
+        },
+        "controllerVersion": {
+          "$ref": "#/$defs/PackageVersion",
+          "description": "Since 1.7, the version of Kiroshi that the Controller runs."
+        },
+        "rollout": {
+          "$ref": "#/$defs/ServerRollout",
+          "description": "Since 1.7, for a service owner: the update of servers that runs, or the last one."
         },
         "agents": {
           "type": "array",
@@ -3778,7 +4030,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginUpdate": {
-      "description": "API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` that a service owner gets with each plugin in `GET /plugins`, which is null when there is none. Nobody else is told of a newer version.",
+      "description": "API 1.3. A newer `latest` version of an installed plugin's package at the source it came from, higher than the pinned one. In `GET /plugins`, a service owner gets `update` when this Kiroshi can install that version, or `null`. API 1.7 adds `incompatibleUpdate`, which a service owner gets when that version needs a newer Kiroshi, or `null`; a caller of an earlier version, or of none, does not get it. Nobody else is told of a newer version.",
       "type": "object",
       "properties": {
         "version": {
@@ -3791,6 +4043,88 @@ export const API_SCHEMA: unknown = {
       "required": [
         "version",
         "publishedAt"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUpdateSource": {
+      "description": "API 1.7. How the last look at a source for newer versions ended. `checked` when it answered, `rate_limited` when it wants no more requests for now, `unreachable` when it did not answer, and `refused` when it did not accept the token.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/PluginSource"
+        },
+        "state": {
+          "enum": [
+            "checked",
+            "rate_limited",
+            "unreachable",
+            "refused"
+          ]
+        },
+        "retryAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "With `rate_limited`, when the Controller asks the source again."
+        },
+        "message": {
+          "$ref": "#/$defs/Message"
+        }
+      },
+      "required": [
+        "source",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUpdateStatus": {
+      "description": "API 1.7. What `GET /plugins` adds beside its plugins for a service owner: when the Controller last looked for newer versions, or `null` before the first look, and how that ended at each source.",
+      "type": "object",
+      "properties": {
+        "lastCheckedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updateSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginUpdateSource"
+          }
+        }
+      },
+      "required": [
+        "lastCheckedAt",
+        "updateSources"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUpdateCheckResult": {
+      "description": "API 1.7. Answers `POST /plugins/check-updates` with `{}`, for a service owner, which looks at each source now, except one that wants no more requests yet.",
+      "type": "object",
+      "properties": {
+        "checkedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updatesFound": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many installed plugins have an `update` or an `incompatibleUpdate` now."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginUpdateSource"
+          }
+        }
+      },
+      "required": [
+        "checkedAt",
+        "updatesFound",
+        "sources"
       ],
       "additionalProperties": false
     },
@@ -5245,7 +5579,7 @@ export const API_SCHEMA: unknown = {
 export const AGENT_SCHEMA: unknown = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wyrd-company:kiroshi:service-contract:agent:schema:v1",
-  "title": "Kiroshi Agent protocol 1.6",
+  "title": "Kiroshi Agent protocol 1.7",
   "description": "Every message on the connection between a Kiroshi Agent and its Kiroshi Controller. Each message is one JSON object in one WebSocket text frame, and `type` names it. service-contract.yml specifies the order of messages, which this schema cannot express. The root validates any one message. Validation is strict for the protocol version the hello and welcome settled on: each side sends only what that version defines.",
   "anyOf": [
     {
@@ -6019,6 +6353,122 @@ export const AGENT_SCHEMA: unknown = {
       ],
       "additionalProperties": false
     },
+    "AgentUpdateOutcome": {
+      "description": "Protocol 1.7. How an update ended after the Agent restarted. `rolled_back` when the new release did not start and the one before runs again.",
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId"
+        },
+        "targetVersion": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion"
+        },
+        "result": {
+          "enum": [
+            "succeeded",
+            "rolled_back",
+            "failed"
+          ]
+        },
+        "reason": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Message",
+          "description": "Why it did not succeed."
+        },
+        "runningVersion": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion"
+        }
+      },
+      "required": [
+        "attemptId",
+        "targetVersion",
+        "result",
+        "runningVersion"
+      ],
+      "additionalProperties": false
+    },
+    "AgentUpdate": {
+      "description": "Protocol 1.7. Controller: update to this version of Kiroshi. Sent only to a reconciled Agent whose `updateSupport` is `devcontainer-feature`. An Agent works on one attempt at a time, answers a repeated `attemptId` with its current status, and another one with `failed` and the reason `update_in_progress`.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_update"
+        },
+        "attemptId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId"
+        },
+        "targetVersion": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion"
+        },
+        "deadlineAt": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Timestamp",
+          "description": "The Agent does not begin to restart for this attempt after it."
+        }
+      },
+      "required": [
+        "type",
+        "attemptId",
+        "targetVersion",
+        "deadlineAt"
+      ],
+      "additionalProperties": false
+    },
+    "AgentUpdateCancel": {
+      "description": "Protocol 1.7. Controller: give this attempt up. It has no effect once the Agent restarts for it.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_update_cancel"
+        },
+        "attemptId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId"
+        }
+      },
+      "required": [
+        "type",
+        "attemptId"
+      ],
+      "additionalProperties": false
+    },
+    "AgentUpdateStatus": {
+      "description": "Protocol 1.7. Agent: where an attempt is. `succeeded` comes from the new release, once it is kept and reconciled.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_update_status"
+        },
+        "attemptId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId"
+        },
+        "phase": {
+          "enum": [
+            "staging",
+            "waiting_idle",
+            "restarting",
+            "deferred",
+            "cancelled",
+            "failed",
+            "succeeded"
+          ]
+        },
+        "reason": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/Message",
+          "description": "Why it did not go on: a code such as `busy`, or what went wrong."
+        },
+        "activeAttemptId": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/UpdateAttemptId",
+          "description": "With the reason `update_in_progress`, the attempt the Agent works on."
+        },
+        "runningVersion": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/PackageVersion"
+        }
+      },
+      "required": [
+        "type",
+        "attemptId",
+        "phase"
+      ],
+      "additionalProperties": false
+    },
     "Report": {
       "description": "Agent, first after authentication: its runtime, its current reach, its server, what it has installed, the journal reports and termination reports it has not delivered, and the deletion acknowledgements it owes.",
       "type": "object",
@@ -6062,6 +6512,14 @@ export const AGENT_SCHEMA: unknown = {
           "items": {
             "$ref": "#/$defs/DeletionAck"
           }
+        },
+        "updateSupport": {
+          "$ref": "urn:wyrd-company:kiroshi:service-contract:api:schema:v1#/$defs/AgentUpdateSupport",
+          "description": "Protocol 1.7. Without it the Controller cannot update the Agent, as with `none`."
+        },
+        "lastUpdateOutcome": {
+          "$ref": "#/$defs/AgentUpdateOutcome",
+          "description": "Protocol 1.7. How the last update ended, sent with each report so that a lost connection never loses it."
         }
       },
       "required": [
@@ -7022,6 +7480,9 @@ export const AGENT_SCHEMA: unknown = {
           "$ref": "#/$defs/CheckResult"
         },
         {
+          "$ref": "#/$defs/AgentUpdateStatus"
+        },
+        {
           "$ref": "#/$defs/ThreadEventMessage"
         },
         {
@@ -7097,6 +7558,12 @@ export const AGENT_SCHEMA: unknown = {
         },
         {
           "$ref": "#/$defs/Check"
+        },
+        {
+          "$ref": "#/$defs/AgentUpdate"
+        },
+        {
+          "$ref": "#/$defs/AgentUpdateCancel"
         },
         {
           "$ref": "#/$defs/Pair"

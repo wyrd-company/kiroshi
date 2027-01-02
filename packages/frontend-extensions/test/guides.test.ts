@@ -24,7 +24,8 @@ function moduleOf(block: string): string | undefined {
   if (block.includes("export default {")) return block.replace("export default {", `${TYPE}export default {`);
   if (block.startsWith("observeDot(")) return moduleOf(`{ point: "sidebar-page", id: "page", title: "Page", icon, mount,\n${block}}`);
   if (!/^\{\s*point: /u.test(block)) return undefined;
-  return `const icon = "", mount = () => {};\n${TYPE}export default { pluginId: "example.guide", contractVersion: "1.4", contributions: [\n${block}] };\n`;
+  // `cacheOf` is from the section on what to keep apart for each person.
+  return `const icon = "", mount = () => {}, cacheOf = (host) => new Map([[host.signInSignal, undefined]]);\n${TYPE}export default { pluginId: "example.guide", contractVersion: "1.5", contributions: [\n${block}] };\n`;
 }
 
 function check(files: readonly string[]): string {

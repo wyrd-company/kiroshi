@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { startAgent } from "../src/agent/runtime.mjs";
 import { discoverTools } from "../src/agent/tool-server.mjs";
 import { openEvents } from "./support/extensions.mjs";
-import { checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, checkTranscript, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 import { add, OPERATION, PLUGIN, SERVERS, requestFor, stage, update, updateFor, world, writePlugin } from "./support/adding.mjs";
 import { applyOwnerChange, enrollAndApproveAgent, waitFor } from "./support/policy-helpers.mjs";
 
@@ -134,7 +134,7 @@ test("the Agent maintains one command, updates an open thread and runs only its 
   assert.deepEqual(await session.list(), []);
   assert.equal((await session.call("links_save", { url: "stale" })).isError, true);
   const { frames } = agent.transcripts().at(-1);
-  assert.deepEqual(checkTranscript(frames, { controllerVersions: ["1.6"], complete: true }), []);
+  assert.deepEqual(checkTranscript(frames, { controllerVersions: [AGENT_PROTOCOL_VERSION], complete: true }), []);
 
   assert.equal((await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: "everywhere" })).status, 200);
   await waitFor(() => entry, { label: "entry restored" });
@@ -242,17 +242,69 @@ test("one trigger runs on an unpaired server and the Agent still reports just on
   await controller.extensions.triggers.whenIdle();
   assert.deepEqual(runs(), ["first", second.threadId]);
   assert.deepEqual(frames().filter((m) => m.type === "event").map((m) => [m.pairingId, m.event.threadId]), [[undefined, "first"], [undefined, second.threadId]]);
-  assert.deepEqual(checkTranscript(agent.transcripts().at(-1).frames, { controllerVersions: ["1.6"] }), []);
+  assert.deepEqual(checkTranscript(agent.transcripts().at(-1).frames, { controllerVersions: [AGENT_PROTOCOL_VERSION] }), []);
 });
 
 test("a shared short name expands to each full plugin ID, and an overlong name is omitted", async () => {
   const active = ["wyrd.bookmarks", "other.bookmarks", "example.links", "example." + "x".repeat(61)].map((pluginId) => ({ pluginId, version: "1.0.0" }));
-  const packages = { resolveBackend: () => ({ runtime: "javascript", manifest: { backend: { backendContract: "1.6" }, uses: ["agent.tools"] } }) };
+  const packages = { acquireBackend: () => ({ runtime: "javascript", manifest: { backend: { backendContract: "1.6" }, uses: ["agent.tools"] }, release() {} }) };
   const worker = { validateBackend: async () => ({ ok: true, details: { tools: [{ name: "add" }] } }) };
   const logged = [];
   const tools = await discoverTools(active.map((plugin) => ({ ...plugin, toolSettings: {} })), active, packages, worker, (event) => logged.push(event));
   assert.deepEqual([...tools.keys()], ["wyrd_bookmarks_add", "other_bookmarks_add", "links_add"]);
   assert.deepEqual(logged, ["agent-tool-name-too-long"]);
+});
+
+test("discoverTools holds each candidate's package directory during validation and releases it afterward", async () => {
+  const active = [
+    { pluginId: "example.ok", version: "1.0.0" },
+    { pluginId: "example.throws", version: "1.0.0" },
+    { pluginId: "example.notools", version: "1.0.0" },
+  ];
+  const holds = new Map();
+  const acquired = [];
+  const released = [];
+  const packages = {
+    resolveBackend() {
+      throw new Error("discoverTools must acquire a package hold via acquireBackend, not resolveBackend");
+    },
+    acquireBackend(pluginId, version) {
+      const key = `${pluginId}@${version}`;
+      acquired.push(key);
+      holds.set(key, (holds.get(key) ?? 0) + 1);
+      const uses = pluginId === "example.notools" ? [] : ["agent.tools"];
+      return {
+        runtime: "javascript",
+        packageDir: `/virtual/${pluginId}/${version}`,
+        manifest: { backend: { backendContract: "1.6" }, uses },
+        release() {
+          released.push(key);
+          const next = (holds.get(key) ?? 0) - 1;
+          if (next > 0) holds.set(key, next);
+          else holds.delete(key);
+        },
+      };
+    },
+  };
+  const seenHeldDuringValidate = [];
+  const worker = {
+    async validateBackend({ pluginId }) {
+      const key = `${pluginId}@1.0.0`;
+      // Yield across an async boundary so releasing before awaiting validateBackend fails this check.
+      await new Promise((resolve) => setImmediate(resolve));
+      seenHeldDuringValidate.push([key, holds.get(key) ?? 0]);
+      // Non-tool candidate must already have released its hold before validation runs.
+      assert.equal(holds.get("example.notools@1.0.0") ?? 0, 0);
+      if (pluginId === "example.throws") throw new Error("boom");
+      return { ok: true, details: { tools: [{ name: "ping" }] } };
+    },
+  };
+  const tools = await discoverTools(active.map((plugin) => ({ ...plugin, toolSettings: {} })), active, packages, worker, () => {});
+  assert.deepEqual([...tools.keys()], ["ok_ping"]);
+  assert.deepEqual(seenHeldDuringValidate.sort(), [["example.ok@1.0.0", 1], ["example.throws@1.0.0", 1]]);
+  assert.equal(holds.size, 0, "every package hold is released after discovery finishes");
+  assert.deepEqual(acquired.sort(), ["example.notools@1.0.0", "example.ok@1.0.0", "example.throws@1.0.0"]);
+  assert.deepEqual(released.sort(), ["example.notools@1.0.0", "example.ok@1.0.0", "example.throws@1.0.0"]);
 });
 
 test("a plugin that never lists its tools cannot delay reconciliation or another plugin", async (t) => {

@@ -138,6 +138,7 @@ If the plugin gives tools to coding agents, tell people to [choose **Restart age
 
 When the new version does not fit, the page says so and nothing changes until you decide:
 
+- **It needs a newer Kiroshi.** **Plugins** and the plugin's page do not offer it as an ordinary update; they note that the newer version needs a newer Kiroshi and keep your installed version running. [Update Kiroshi](upgrade-and-rollback.md) first, then update the plugin. On Kiroshi 0.6.1, plugins made for 0.7.0 or later are still offered as an update and then fail with "Its package is damaged, or its code does not start" — update Kiroshi first.
 - **A server cannot run it.** Update that server, or choose **Stop on** the server **and update** to leave it out.
 - **It does not accept some of your team settings.** Remove or change each one there. They are saved with the update.
 

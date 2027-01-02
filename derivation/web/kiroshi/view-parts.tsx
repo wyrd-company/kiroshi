@@ -17,7 +17,7 @@ import { buttonVariants } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { toggleVariants } from "../../components/ui/toggle";
-import type { MenuAction, MenuItem as Entry, ButtonOptions, RowOptions, TextField, TextFieldOptions, ViewParts, ViewPointId } from "../frontend-extensions/index.ts";
+import type { MenuAction, MenuItem as Entry, ButtonOptions, RowOptions, HoverRowOptions, TextField, TextFieldOptions, ViewParts, ViewPointId } from "../frontend-extensions/index.ts";
 import { iconMask } from "./composer-buttons.ts";
 import { isWebUrl, type WebLinks } from "./web-links.ts";
 
@@ -112,9 +112,11 @@ function makeTextField(doc: Document, { label, hint, value = "" }: TextFieldOpti
   };
 }
 
+const TONE = { warning: "text-warning-foreground", error: "text-destructive-foreground" } as const;
+
 function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: RowOptions, inPanel: boolean) {
   const { action, details, expanded, menu, icon, label, title, value, tone } = options;
-  const color = tone === "warning" ? "text-warning-foreground" : tone === "error" ? "text-destructive-foreground" : undefined;
+  const color = tone && TONE[tone];
   const arrow = menu || details !== undefined || expanded !== undefined;
   const body = details && doc.createElement("div");
   const activate = body ? () => {
@@ -177,6 +179,18 @@ function makeRow(doc: Document, signal: AbortSignal, links: WebLinks, options: R
     block.append(body);
   }
   return block;
+}
+
+// A line of T3 Code's `SidebarThreadTooltip`, with a value at its end.
+function makeHoverRow(doc: Document, { icon, label, value, tone }: HoverRowOptions) {
+  const row = doc.createElement("div");
+  row.dataset.kiroshiHoverRow = "";
+  const color = tone && TONE[tone];
+  row.className = cn("flex min-w-0 items-center gap-2 text-xs [[data-kiroshi-hover-row]+&]:mt-1.5", color);
+  if (icon) row.append(glyph(doc, icon, "size-3 shrink-0"));
+  row.append(text(doc, label, cn("min-w-0 truncate", value === undefined && !color && "text-foreground/75")));
+  if (value !== undefined) row.append(text(doc, value, cn("ms-auto min-w-0 truncate", !color && "text-foreground")));
+  return row;
 }
 
 function menuLabel(item: Entry) {
@@ -260,6 +274,7 @@ export function useViewParts(links: WebLinks, point?: ViewPointId) {
       row: (options = {}) => makeRow(doc, signal, links, options, point === "right-panel-tab"),
       button: (options) => makeButton(doc, signal, options),
       textField: (options) => makeTextField(doc, options),
+      hoverRow: (options) => makeHoverRow(doc, options),
       iconButton(title, icon, activate) {
         const action = button(doc, activate, signal);
         if (point === "message-action" || point === "thread-header" || point === "composer-below") {

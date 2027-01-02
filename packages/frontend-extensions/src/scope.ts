@@ -266,6 +266,7 @@ const builders: { readonly [P in ViewPointId]: (input: unknown) => ScopeByPoint[
   "composer-above": createThreadDetailsWidgetScope,
   "thread-header": createThreadDetailsWidgetScope,
   "cite-button": createThreadDetailsWidgetScope,
+  "thread-hover-widget": createThreadDetailsWidgetScope,
 };
 
 export function createScope<P extends ViewPointId>(point: P, input: unknown): ScopeByPoint[P] {

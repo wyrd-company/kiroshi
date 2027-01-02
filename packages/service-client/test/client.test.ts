@@ -304,7 +304,7 @@ describe("an abort while the call is being sent", () => {
 describe("the client against a Controller of a later minor version", () => {
   let newer: FakeController;
   before(async () => {
-    newer = await startFakeController({ implements: "1.7" });
+    newer = await startFakeController({ implements: "1.8" });
   });
   after(async () => {
     await newer.close();
@@ -326,7 +326,7 @@ describe("the client against a Controller of a later minor version", () => {
 describe("the client against a Controller that answers in another version", () => {
   let wrong: FakeController;
   before(async () => {
-    wrong = await startFakeController({ implements: "1.7", welcomeVersion: "1.7" });
+    wrong = await startFakeController({ implements: "1.8", welcomeVersion: "1.8" });
   });
   after(async () => {
     await wrong.close();
@@ -356,7 +356,7 @@ describe("a request body of a later version", () => {
         headers: { "content-type": "application/json", authorization: "Bearer session-ana", "Kiroshi-Api-Version": version },
         body: JSON.stringify({ callId: `later-${version}`, operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" }, priority: "high" }),
       }).then(async (response) => [response.status, ((await response.json()) as { error: { code: string; reason: string } }).error] as const);
-    const [laterStatus, later] = await send("1.7");
+    const [laterStatus, later] = await send("1.8");
     assert.deepEqual([laterStatus, later.code, later.reason], [400, "unsupported_version", "api"]);
     const [currentStatus, malformed] = await send(API_VERSION);
     assert.deepEqual([currentStatus, malformed.code, malformed.reason], [400, "invalid_input", "malformed_request"]);
@@ -440,7 +440,7 @@ describe("call bodies the Controller cannot read", () => {
       const [status, error] = await post("1.4", body);
       assert.deepEqual([status, error?.code, error?.reason], [400, "invalid_input", "malformed_request"], body);
     }
-    const [later, unsupported] = await post("1.7", "null");
+    const [later, unsupported] = await post("1.8", "null");
     assert.deepEqual([later, unsupported?.code, unsupported?.reason], [400, "unsupported_version", "api"]);
     const [ok] = await post("1.4", JSON.stringify({ callId: "body-1", operation: "example.notes/v1/summarize", target: { kind: "controller" }, input: { topic: "x" } }));
     assert.equal(ok, 200, "the refused requests left call ID body-1 free");

@@ -6,7 +6,7 @@ order: 10
 
 # Manage plugins from a program
 
-Everything that a service owner does on [the Controller's page](manage-plugins-and-policies.md) can also be done over HTTP. Each request needs the session of a service owner and the header `Kiroshi-Api-Version: 1.6`. [Contracts and JSON Schemas](contracts-and-schemas.md) has every route and the shape of each answer.
+Everything that a service owner does on [the Controller's page](manage-plugins-and-policies.md) can also be done over HTTP. Each request needs the session of a service owner and the header `Kiroshi-Api-Version: 1.7`. [Contracts and JSON Schemas](contracts-and-schemas.md) has every route and the shape of each answer.
 
 ## Add a plugin
 
@@ -16,7 +16,7 @@ Everything that a service owner does on [the Controller's page](manage-plugins-a
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
-  -H "Kiroshi-Api-Version: 1.6" \
+  -H "Kiroshi-Api-Version: 1.7" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -55,14 +55,14 @@ A plugin that runs everywhere starts by itself on an Agent that it begins to fit
 
 ## Update a plugin
 
-`GET /api/plugins` gives a service owner the `update` of each plugin, the newer version and when it was published, or `null`. On the event WebSocket, a connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when a newer version is found.
+`GET /api/plugins` gives a service owner the `update` of each plugin — the newer version that this Kiroshi can install and when it was published, or `null` — and `incompatibleUpdate`, the newer version that requires a newer Kiroshi and when it was published, or `null`. A request that declares an earlier API version gets no `incompatibleUpdate`. On the event WebSocket, a connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when either `update` or `incompatibleUpdate` changes.
 
 1. **Stage the version (`POST /api/plugins/stage`):** send `{"pluginId":"<plugin-id>","version":"<version>"}`. Kiroshi fetches it from where the plugin came from and runs none of its code. The answer holds the notes from the package's changelog, the new version’s `plugin.uses` to compare with the installed list, what its code can read, the places it has to leave as `blocked`, and the team settings it does not accept as `conflicts`. Its `offer` holds the `places` and `confirm` to send when you leave everything as Kiroshi suggests, and names each place that the update starts the plugin on.
 2. **Install it (`POST /api/plugins/update`):** send the members of the table. The version is trusted and pinned with all its declared uses in one change.
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/update \
-  -H "Kiroshi-Api-Version: 1.6" \
+  -H "Kiroshi-Api-Version: 1.7" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -88,7 +88,7 @@ curl -sS -X POST https://kiroshi.lan:8443/api/plugins/update \
 | `confirm` | The `exposure` of each of the staged version's `places` where the plugin will run, in their order |
 | `expectedRevision`, `expectedBaseRevision` | The `revision` and `baseRevision` of the staging answer |
 
-Kiroshi refuses the update as it refuses adding a plugin, and with `incompatible_upgrade` when the version is not newer, when it leaves a place that `places` does not give up (naming each), or when it does not accept the team settings (with the `conflicts`). The installed version keeps running after every refusal.
+Kiroshi refuses the update as it refuses adding a plugin, and with `incompatible_upgrade` when the version needs a newer Kiroshi (unknown manifest fields, unsupported `hostApi` or `backendContract`, or well-formed unknown values under a newer `backendContract`), when the version is not newer, when it leaves a place that `places` does not give up (naming each), or when it does not accept the team settings (with the `conflicts`). The installed version keeps running after every refusal.
 
 ## Remove a plugin
 
@@ -96,6 +96,7 @@ Kiroshi refuses the update as it refuses adding a plugin, and with `incompatible
 
 ## Versions that Kiroshi refuses
 
+- **A version that needs a newer Kiroshi** (`incompatible_upgrade`, naming the plugin): a manifest whose only incompatibility is unknown fields, an unsupported `hostApi` or `backendContract`, or well-formed unknown values under a newer `backendContract`. None of its code is loaded, and the installed version keeps working; update Kiroshi first.
 - **An older version than the pinned one,** whichever request brings it (`incompatible_upgrade`, naming the pinned version). None of its code is loaded, and the working version stays.
 - **A version from somewhere else than the installed plugin** (`incompatible_upgrade`, naming both places). A package on npm and one with the same name in a GitHub organization, in another registry or in a folder are different plugins to Kiroshi, because different people can own them. To change where a plugin comes from, [remove it](#remove-a-plugin) and add it again. Then set again what you required of people, what you locked, the owner settings, and where it runs. What people set and saved comes back.
 - **A version that a place it runs on cannot run,** also while that Agent is offline (`incompatible_upgrade`, naming the Agent).
@@ -120,7 +121,7 @@ For a plugin that says what it needs on a server, `GET /api/plugins` gives a ser
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/example.notes/check \
-  -H "Kiroshi-Api-Version: 1.6" \
+  -H "Kiroshi-Api-Version: 1.7" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{ "target": { "kind": "agent", "agentId": "<agent-id>", "environmentId": "<environment-id>" } }'

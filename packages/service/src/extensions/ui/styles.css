@@ -1707,7 +1707,7 @@ legend {
     grid-column: 2;
   }
 
-  .item-installed > .btn {
+  .item-installed > :is(.btn, .item-update-note) {
     justify-self: start;
   }
 
@@ -1747,8 +1747,9 @@ legend {
     justify-self: end;
   }
 
-  .item-installed > .btn {
+  .item-installed > :is(.btn, .item-update-note) {
     justify-self: end;
+    text-align: end;
   }
 
   /* The package page shows the full description. Keep the warning and uses visible here. */

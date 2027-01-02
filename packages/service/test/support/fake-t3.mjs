@@ -65,7 +65,7 @@ export function createFakeServers() {
             ...(thread ?? { title: `Thread ${threadId}`, messages: [] }),
           };
         },
-        threadCommand: async (threadId, command, args, signal) => {
+        threadCommand: async ({ threadId }, command, args, signal) => {
           if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
           const { server, session } = await authorized();
           if (args?.text === "/logout") throw Object.assign(httpError(403, { _tag: "EnvironmentAuthorizationError" }), { code: "insufficient_scope", requiredScope: "providers:manage" });

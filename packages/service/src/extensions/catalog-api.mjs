@@ -68,6 +68,12 @@ export function createCatalogApi({ sources, adding, plugins, authenticate, malfo
       staged = await plugins.stagePackage(user, { ...from, packageName, version }, { metadata: release.metadata, token: await catalog.token?.(), published });
     } catch (error) {
       if (error instanceof PackageSourceError && error.code === "unknown_version") throw refused("unknown_version", [`${packageName}@${version}`], error.message);
+      if (error instanceof PackageSourceError && error.code === "incompatible_upgrade") {
+        if (pluginId !== undefined && error.pluginId !== undefined && error.pluginId !== pluginId) {
+          throw refused("invalid_package", [packageName], "The package could not be staged as a Kiroshi plugin.");
+        }
+        throw refused("incompatible_upgrade", [error.pluginId ?? packageName], error.message);
+      }
       if (error instanceof PluginLifecycleError && error.details.reason === "incompatible_upgrade") throw refused("incompatible_upgrade", error.details.names, error.message);
       if ((error instanceof PackageSourceError && error.code === "invalid_package") || (error instanceof PluginLifecycleError && error.code === "invalid_input")) {
         throw refused("invalid_package", [packageName], "The package could not be staged as a Kiroshi plugin.");

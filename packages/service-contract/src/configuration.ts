@@ -534,6 +534,8 @@ export interface ConfigurationSchemaProblem {
   readonly path: string;
   readonly setting?: string;
   readonly message: string;
+  /** Present when the problem is an unrecognized member (`field`) or a well-formed unknown value (`value`) that a newer Kiroshi may define. */
+  readonly newerKiroshi?: "field" | "value";
 }
 
 const MAX_SCHEMA_TITLE_LENGTH = 100;
@@ -603,12 +605,15 @@ function unsatisfiable(schema: SettingSchema): string | undefined {
  */
 export function pluginConfigurationSchemaProblems(schema: unknown): readonly ConfigurationSchemaProblem[] {
   const problems: ConfigurationSchemaProblem[] = [];
-  const add = (path: string, message: string, setting?: string): void => {
-    problems.push({ path, message, ...(setting !== undefined ? { setting } : {}) });
+  const isFutureIdentifier = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]*$/u.test(value);
+  const isFutureSuggestion = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/u.test(value);
+  const isFutureConstraintKind = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9_-]*$/u.test(value);
+  const add = (path: string, message: string, setting?: string, newerKiroshi?: "field" | "value"): void => {
+    problems.push({ path, message, ...(setting !== undefined ? { setting } : {}), ...(newerKiroshi ? { newerKiroshi } : {}) });
   };
   const unknownMembers = (value: Readonly<Record<string, unknown>>, allowed: readonly string[], path: string, setting?: string): void => {
     for (const member of Object.keys(value)) {
-      if (!allowed.includes(member)) add(`${path}.${member}`, `Unknown configuration schema member "${member}".`, setting);
+      if (!allowed.includes(member)) add(`${path}.${member}`, `Unknown configuration schema member "${member}".`, setting, "field");
     }
   };
   const text = (value: unknown, path: string, min: number, max: number, setting?: string): void => {
@@ -618,18 +623,21 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
   };
   const valueSchema = (value: Readonly<Record<string, unknown>>, types: readonly SettingType[], path: string, setting: string): void => {
     const known = types.includes(value.type as SettingType);
-    if (!known) add(`${path}.type`, `"type" must be one of ${types.join(", ")}.`, setting);
+    if (!known) add(`${path}.type`, `"type" must be one of ${types.join(", ")}.`, setting, isFutureIdentifier(value.type) ? "value" : undefined);
     if (value.enum === undefined) return;
     if (!Array.isArray(value.enum) || value.enum.length === 0) add(`${path}.enum`, `"enum" must be a non-empty array.`, setting);
     else if (known && !value.enum.every((item) => matchesType(value.type as SettingType, item))) {
       add(`${path}.enum`, `Every "enum" value must be of type ${String(value.type)}.`, setting);
     }
   };
-  const oneOf = (value: unknown, choices: readonly string[], path: string, setting: string): void => {
-    if (value !== undefined && !choices.includes(value as string)) add(path, `"${path.slice(path.lastIndexOf(".") + 1)}" must be one of ${choices.join(", ")}.`, setting);
+  const oneOf = (value: unknown, choices: readonly string[], path: string, setting: string, allowFuture: (candidate: unknown) => boolean = isFutureIdentifier): void => {
+    if (value !== undefined && !choices.includes(value as string)) {
+      add(path, `"${path.slice(path.lastIndexOf(".") + 1)}" must be one of ${choices.join(", ")}.`, setting, allowFuture(value) ? "value" : undefined);
+    }
   };
   const onlyFor = (type: SettingType, value: Readonly<Record<string, unknown>>, members: readonly string[], path: string, setting: string): void => {
-    for (const member of members) if (value[member] !== undefined && value.type !== type) add(`${path}.${member}`, `"${member}" applies to type ${type} alone.`, setting);
+    const futureType = !SETTING_TYPES.has(value.type as SettingType) && isFutureIdentifier(value.type) ? ("value" as const) : undefined;
+    for (const member of members) if (value[member] !== undefined && value.type !== type) add(`${path}.${member}`, `"${member}" applies to type ${type} alone.`, setting, futureType);
   };
   const title = (value: unknown, others: readonly string[], path: string, setting: string): value is Readonly<Record<string, unknown>> => {
     if (!isRecord(value)) {
@@ -698,7 +706,7 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
         }
       }
       if (value.own !== undefined && typeof value.own !== "boolean") add(`${path}.own`, `"own" must be true or false.`, key);
-      oneOf(value.suggest, SUGGESTIONS, `${path}.suggest`, key);
+      oneOf(value.suggest, SUGGESTIONS, `${path}.suggest`, key, isFutureSuggestion);
       if (value.suggest !== undefined && value.own !== true) add(`${path}.suggest`, `"suggest" needs a setting of the person's own.`, key);
       if (value.entries !== undefined) {
         if (!isRecord(value.entries)) add(`${path}.entries`, `"entries" must be an object with a key and a value.`, key);
@@ -734,9 +742,13 @@ export function pluginConfigurationSchemaProblems(schema: unknown): readonly Con
     else {
       for (const [index, constraint] of schema.constraints.entries()) {
         const path = `.constraints[${index}]`;
-        const kind = isRecord(constraint) && typeof constraint.kind === "string" && own(CONSTRAINT_MEMBERS, constraint.kind) ? (constraint.kind as SettingConstraint["kind"]) : null;
-        if (kind === null || !isRecord(constraint)) {
+        if (!isRecord(constraint)) {
           add(path, `A constraint must be an object whose "kind" is ${Object.keys(CONSTRAINT_MEMBERS).join(", ")}.`);
+          continue;
+        }
+        const kind = typeof constraint.kind === "string" && own(CONSTRAINT_MEMBERS, constraint.kind) ? (constraint.kind as SettingConstraint["kind"]) : null;
+        if (kind === null) {
+          add(path, `A constraint must be an object whose "kind" is ${Object.keys(CONSTRAINT_MEMBERS).join(", ")}.`, undefined, isFutureConstraintKind(constraint.kind) ? "value" : undefined);
           continue;
         }
         const { required, settings } = CONSTRAINT_MEMBERS[kind];

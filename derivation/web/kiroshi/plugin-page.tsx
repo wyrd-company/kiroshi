@@ -253,6 +253,8 @@ const OTHER_PLACES: Partial<Record<ExtensionPointId, string>> = {
   "thread-header": "Thread header",
   "thread-menu": "Thread menu",
   "group-menu": "Group menu",
+  "thread-hover-widget": "Thread hover popup",
+  "link-menu": "Link menu",
 };
 
 function placeTitle(place: RegisteredContribution<ExtensionPointId>, places: readonly RegisteredContribution<ExtensionPointId>[]): string {

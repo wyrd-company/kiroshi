@@ -759,6 +759,35 @@ it("names the switches of buttons in the message box and the cite window by thei
   setKiroshiDefinitions([]);
 });
 
+it("switches the popup of a thread and the menu of a link on and off", async () => {
+  await signIn();
+  const visible = (id: string) => !getKiroshiActivation().getState().hiddenContributions.includes(`issue-links/${id}`);
+  setKiroshiDefinitions([{ source: "issue-links", definition: { pluginId: "issue-links", contractVersion: "1.5", contributions: [
+    { point: "thread-hover-widget", id: "hover", title: "Linked issue", mount() {} },
+    { point: "link-menu", id: "link", title: "Linked issue", items: () => [] },
+  ] } }]);
+  await using screen = await openSettings("/settings/plugins/issue-links");
+  for (const [name, id] of [["Thread hover popup: Linked issue", "hover"], ["Link menu: Linked issue", "link"]] as const) {
+    const toggle = screen.getByRole("switch", { name, exact: true });
+    await expect.element(toggle).toBeChecked();
+    await toggle.click();
+    await expect.element(toggle).not.toBeChecked();
+    expect(visible(id)).toBe(false);
+    if (import.meta.env.VITE_KIROSHI_PICTURES && id === "hover") {
+      screen.container.querySelector("main")!.style.height = "100vh";
+      for (const theme of ["dark", "light"]) {
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await page.screenshot({ path: `./pictures/places-${theme}-settings.png` });
+      }
+    }
+    await toggle.click();
+    await expect.element(toggle).toBeChecked();
+    expect(visible(id)).toBe(true);
+  }
+  setKiroshiDefinitions([]);
+});
+
 it("shows account suggestions without storing them and saves them together only on request", async () => {
   await signInWithIdentity();
   await using screen = await openSettings(IDENTITY_PATH);

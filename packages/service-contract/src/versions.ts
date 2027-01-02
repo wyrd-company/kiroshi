@@ -3,9 +3,9 @@
 import { API_VERSION_PATTERN } from "./schema.generated.ts";
 
 /** The API version this contract defines. Callers send it in `Kiroshi-Api-Version` and in the event WebSocket's hello. */
-export const API_VERSION = "1.6";
+export const API_VERSION = "1.7";
 /** The Agent protocol version this contract defines. */
-export const AGENT_PROTOCOL_VERSION = "1.6";
+export const AGENT_PROTOCOL_VERSION = "1.7";
 /** The backend contract version this contract's host operations implement. */
 export const BACKEND_CONTRACT_VERSION = "1.6";
 
@@ -28,6 +28,20 @@ export function acceptsVersion(implemented: string, declared: string): boolean {
   const mine = parse(implemented);
   const theirs = parse(declared);
   return mine !== undefined && theirs !== undefined && mine[0] === theirs[0] && theirs[1] <= mine[1];
+}
+
+/** Whether `declared` is at least `required` (a higher major version, or the same major with minor >= required). */
+export function atLeastVersion(declared: string, required: string): boolean {
+  const theirs = parse(declared);
+  const min = parse(required);
+  return theirs !== undefined && min !== undefined && (theirs[0] > min[0] || (theirs[0] === min[0] && theirs[1] >= min[1]));
+}
+
+/** Whether `declared` is a newer contract version than `implemented` (higher major, or same major and higher minor). */
+export function isNewerContractVersion(implemented: string, declared: string): boolean {
+  const mine = parse(implemented);
+  const theirs = parse(declared);
+  return mine !== undefined && theirs !== undefined && (theirs[0] > mine[0] || (theirs[0] === mine[0] && theirs[1] > mine[1]));
 }
 
 /**

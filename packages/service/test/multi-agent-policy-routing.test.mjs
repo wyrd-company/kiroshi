@@ -79,7 +79,7 @@ export function invoke(msg) {
     while (true) {}
   }
   if (msg.input.runThreadCommand) {
-    return [1, { operation: "thread.command", input: { command: "mark:" + text } }];
+    return [1, { operation: "thread.command", input: { command: "thread.mark-unread", args: { commandId: "mark-" + text } } }];
   }
   return [0, { summary: "notes:" + text }];
 }
@@ -321,7 +321,8 @@ test("two Agents + distinct servers: policy bindings, overlapping direct+tag ded
     });
     assert.equal(jsCmdA.status, 200);
     assert.equal(fakeServers.commands(serverA).length, 1);
-    assert.equal(fakeServers.commands(serverA)[0].command, "mark:only-a");
+    assert.equal(fakeServers.commands(serverA)[0].command, "thread.mark-unread");
+    assert.equal(fakeServers.commands(serverA)[0].args.commandId, "mark-only-a");
     assert.equal(fakeServers.commands(serverB).length, 0);
 
     // Ben paired ONLY with env-b: calling env-a is denied (`no_pairing`); Ben can call env-b.

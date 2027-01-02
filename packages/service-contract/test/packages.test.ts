@@ -11,6 +11,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 
 import {
   assessTrustChange,
+  checkManifestCompatibility,
   checkPinCompatibility,
   checkPluginRemoval,
   describeBackendExposure,
@@ -843,6 +844,123 @@ describe("plugin package schema and rules", () => {
     assert.equal(unknownOp.ok, false);
     if (!unknownOp.ok) {
       assert.ok(unknownOp.issues.some((issue) => issue.field === "kiroshi.backend.triggers[0].operation"));
+    }
+  });
+
+  it("classifies unknown manifest fields, newer hostApi/backendContract versions, and future values under newer backendContract as requiring a newer Kiroshi without weakening malformed checks", () => {
+    const base = validPkg();
+    const currentRuntime: Runtime = { ...controllerRuntime, hostApi: "1.0.0", backendContracts: ["1.6"] };
+    const { access: _oldAccess, ...baseKiroshi } = base.kiroshi;
+    const usesManifest = (extra: Record<string, unknown> = {}, backendExtra: Record<string, unknown> = {}, pkgExtra: Record<string, unknown> = {}) => ({
+      ...base,
+      ...pkgExtra,
+      kiroshi: {
+        ...baseKiroshi,
+        uses: ["state.read"],
+        backend: { ...base.kiroshi.backend, backendContract: "1.6", ...backendExtra },
+        ...extra,
+      },
+    });
+    const accessManifest = (extra: Record<string, unknown> = {}, backendExtra: Record<string, unknown> = {}, pkgExtra: Record<string, unknown> = {}) => ({
+      ...base,
+      ...pkgExtra,
+      kiroshi: {
+        ...base.kiroshi,
+        backend: { ...base.kiroshi.backend, backendContract: "1.6", ...backendExtra },
+        ...extra,
+      },
+    });
+
+    const newerCases: readonly [string, unknown][] = [
+      ["unknown top-level manifest field", usesManifest({ commands: [{ name: "open" }] })],
+      ["unknown backend field", usesManifest({}, { sandbox: "strict" })],
+      ["unknown frontend field", usesManifest({ frontend: { module: "ui.mjs", extensionPoints: ["link-menu"] } })],
+      ["unknown configuration schema member", usesManifest({ configuration: { title: "Notes", settings: { limit: { type: "integer", futureHint: "x" } } } })],
+      ["unknown operation field", usesManifest({}, { operations: [{ ...base.kiroshi.backend.operations[0], streaming: true }] })],
+      ["unknown connection field", usesManifest({ connections: [{ name: "issues", title: "Issues", actions: ["read"], credential: false, retries: 2 }] })],
+      ["newer hostApi minor range", usesManifest({ hostApi: "^1.1.0" })],
+      ["newer hostApi major range", usesManifest({ hostApi: "^2.0.0" })],
+      ["newer minor backendContract", usesManifest({}, { backendContract: "1.7" })],
+      ["newer major backendContract with 1.6 members", usesManifest({ places: ["controller"] }, { backendContract: "2.0", sharedReads: ["example.notes/v1/echo"] })],
+      ["unknown top-level access replacement", { ...base, kiroshi: { ...baseKiroshi, permissions: ["state.read"], backend: { ...base.kiroshi.backend, backendContract: "2.0" } } }],
+    ];
+    for (const [label, pkg] of newerCases) {
+      const compat = checkManifestCompatibility(pkg, currentRuntime);
+      assert.equal(compat.status, "requires_newer_kiroshi", `${label}: ${JSON.stringify(compat)}`);
+      assert.equal(compat.pluginId, "example.notes", label);
+    }
+
+    // Well-formed unknown values classify as requiring a newer Kiroshi only when backendContract is newer,
+    // and stay strictly invalid under contract 1.6.
+    const futureValueCases: readonly [string, (backendContract: string) => unknown][] = [
+      ["setting type", (backendContract) => usesManifest({ configuration: { settings: { token: { type: "secret" } } } }, { backendContract })],
+      ["string format", (backendContract) => usesManifest({ configuration: { settings: { due: { type: "string", format: "date" } } } }, { backendContract })],
+      ["suggest", (backendContract) => usesManifest({ configuration: { settings: { handle: { type: "string", own: true, suggest: "account.login" } } } }, { backendContract })],
+      ["constraint kind", (backendContract) => usesManifest({ configuration: { settings: { a: { type: "string" } }, constraints: [{ kind: "unique_in", setting: "a" }] } }, { backendContract })],
+      ["backend runtime", (backendContract) => usesManifest({}, { backendContract, runtime: "deno" })],
+      ["connection credential identifier", (backendContract) => usesManifest({ connections: [{ name: "issues", title: "Issues", actions: ["read"], credential: "oauth" }] }, { backendContract })],
+      ["connection credential object", (backendContract) => usesManifest({ connections: [{ name: "issues", title: "Issues", actions: ["read"], credential: { kind: "oauth" } }] }, { backendContract })],
+      ["tool target", (backendContract) => accessManifest({}, { backendContract, operations: [{ ...base.kiroshi.backend.operations[0], tool: { name: "echo", target: "desktop" } }] })],
+      ["places", (backendContract) => usesManifest({ places: ["desktop"] }, { backendContract })],
+      ["capability", (backendContract) => usesManifest({}, { backendContract, requires: ["project-host"] })],
+      ["operation thread", (backendContract) => usesManifest({}, { backendContract, operations: [{ ...base.kiroshi.backend.operations[0], thread: "optional" }] })],
+      ["operation thread referenced by job, trigger, check, and sharedReads", (backendContract) => usesManifest({}, {
+        backendContract,
+        operations: [
+          { ...base.kiroshi.backend.operations[0], thread: "optional" },
+          { ...base.kiroshi.backend.operations[0], name: "example.notes/v1/health", access: [], thread: "optional" },
+        ],
+        jobs: [{ name: "sync", operation: "example.notes/v1/echo", schedule: { intervalMs: 60_000 }, scope: "shared", target: "controller" }],
+        triggers: [{ name: "on-new", event: "thread.created", operation: "example.notes/v1/echo", target: "controller" }],
+        check: "example.notes/v1/health",
+        sharedReads: ["example.notes/v1/echo"],
+      })],
+      ["job scope and target", (backendContract) => usesManifest({}, { backendContract, jobs: [{ name: "sync", operation: "example.notes/v1/echo", schedule: { intervalMs: 60_000 }, scope: "project", target: "desktop" }] })],
+      ["trigger event and target", (backendContract) => usesManifest({}, { backendContract, triggers: [{ name: "closed", event: "thread.closed", operation: "example.notes/v1/echo", target: "desktop" }] })],
+    ];
+    for (const [label, build] of futureValueCases) {
+      const newer = checkManifestCompatibility(build("1.7"), currentRuntime);
+      assert.equal(newer.status, "requires_newer_kiroshi", `${label} under 1.7: ${JSON.stringify(newer)}`);
+      assert.equal(newer.pluginId, "example.notes", label);
+      const current = checkManifestCompatibility(build("1.6"), currentRuntime);
+      assert.equal(current.status, "invalid", `${label} under 1.6 must stay invalid: ${JSON.stringify(current)}`);
+    }
+
+    // A check that Kiroshi could not run stays damaged when its operation, or what else starts it, has a value of a later contract.
+    const health = { ...base.kiroshi.backend.operations[0], name: "example.notes/v1/health", access: [], thread: "none" };
+    const withCheck = (operation: object, more: object = {}) => usesManifest({}, { backendContract: "1.7", operations: [base.kiroshi.backend.operations[0], { ...health, ...operation }], check: health.name, ...more });
+    assert.equal(checkManifestCompatibility(withCheck({ thread: "optional" }), currentRuntime).status, "requires_newer_kiroshi");
+    const checkCases: readonly [string, unknown][] = [
+      ["a check with access under newer backendContract", withCheck({ access: ["state.read"], thread: "optional" })],
+      ["a check that a job with a future target starts", withCheck({ thread: "optional" }, { jobs: [{ name: "sync", operation: health.name, schedule: { intervalMs: 60_000 }, scope: "shared", target: "desktop" }] })],
+      ["a check that a trigger with a future event starts", withCheck({}, { triggers: [{ name: "closed", event: "thread.closed", operation: health.name, target: "controller" }] })],
+      ["a check that names no operation under newer backendContract", withCheck({}, { check: "example.notes/v1/other" })],
+    ];
+
+    const malformedCases: readonly [string, unknown][] = [
+      ["non-object package", null],
+      ["missing kiroshi object", { name: "@example/notes", version: "1.0.0" }],
+      ["typo hiding missing entry point", { name: "@example/notes", version: "1.0.0", kiroshi: { pluginId: "example.notes", hostApi: "^1.0.0", bakcend: {} } }],
+      ["invalid pluginId with unknown field", usesManifest({ pluginId: "INVALID ID", futureField: true })],
+      ["path traversal in frontend module alongside unknown field", usesManifest({ frontend: { module: "../escape.mjs", extensionPoints: ["link-menu"] } })],
+      ["path traversal in backend module alongside newer backendContract", usesManifest({}, { module: "../escape.mjs", backendContract: "2.0" })],
+      ["unknown field combined with invalid backendContract", usesManifest({ futureField: true }, { backendContract: "invalid" })],
+      ["uses with older backendContract 1.5", usesManifest({}, { backendContract: "1.5" })],
+      ["undeclared operation access when uses is present", usesManifest({ uses: [] })],
+      ["unknown configuration member combined with invalid type", usesManifest({ configuration: { settings: { bad: { type: "not-a-type", futureHint: "x" } } } })],
+      ["malformed os list alongside unknown field", usesManifest({ futureField: true }, {}, { os: [123] })],
+      ["malformed cpu list alongside unknown field", usesManifest({ futureField: true }, {}, { cpu: [""] })],
+      ["malformed access list alongside unknown field", accessManifest({ futureField: true, access: { required: ["state.read", "BAD ACCESS"] } })],
+      ["malformed uses list alongside unknown field", usesManifest({ futureField: true, uses: ["state.read", "BAD ACCESS"] })],
+      ["malformed operation access list alongside unknown field", usesManifest({ futureField: true }, { operations: [{ ...base.kiroshi.backend.operations[0], access: ["BAD ACCESS"] }] })],
+      ["non-identifier runtime under newer backendContract", usesManifest({}, { backendContract: "1.7", runtime: 123 })],
+      ["empty credential object under newer backendContract", usesManifest({ connections: [{ name: "issues", title: "Issues", actions: ["read"], credential: {} }] }, { backendContract: "1.7" })],
+      ...checkCases,
+      ["non-identifier setting type under newer backendContract", usesManifest({ configuration: { settings: { bad: { type: "BAD TYPE" } } } }, { backendContract: "1.7" })],
+    ];
+    for (const [label, pkg] of malformedCases) {
+      const compat = checkManifestCompatibility(pkg, currentRuntime);
+      assert.equal(compat.status, "invalid", `${label}: ${JSON.stringify(compat)}`);
     }
   });
 });

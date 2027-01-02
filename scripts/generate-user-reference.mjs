@@ -21,10 +21,10 @@ const SPEC_DIR = join(REPO_ROOT, "docs", "specifications");
 
 const SCHEMA_DESCRIPTIONS = {
   "configuration.schema.v1.json": "Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings",
-  "frontend-extensions.schema.v1.json": "Frontend plugin declarations, Desktop extension points through 1.4, settings section scopes, lifecycle payloads, and thread field values",
+  "frontend-extensions.schema.v1.json": "Frontend plugin declarations, Desktop extension points through 1.5, settings section scopes, lifecycle payloads, and thread field values",
   "layered-configuration.schema.v1.json": "Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics",
   "plugin-packages.schema.v1.json": "Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, and background job definitions",
-  "service-contract.api.schema.v1.json": "Versioned API requests and responses (`Kiroshi-Api-Version: 1.6`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records",
+  "service-contract.api.schema.v1.json": "Versioned API requests and responses (`Kiroshi-Api-Version: 1.7`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records",
   "service-contract.agent.schema.v1.json": "Controller-to-Agent `/ws/agent` enrollment, reconciliation, package transfer, invocation dispatch, deletion acknowledgements, and worker journal reports",
 };
 
@@ -238,9 +238,9 @@ function generateContractsReference() {
     "",
     "## API versioning and authentication headers",
     "",
-    "- Every `/api/v1/*` HTTP route requires `Authorization: Bearer <token>` and a `Kiroshi-Api-Version` header, except `GET /api/v1/signing-key`, which needs no token. The current version is `1.6`, and the Controller also accepts `1.5`, `1.4`, `1.3`, `1.2`, `1.1` and `1.0`.",
+    "- Every `/api/v1/*` HTTP route requires `Authorization: Bearer <token>` and a `Kiroshi-Api-Version` header, except `GET /api/v1/signing-key`, which needs no token. The current version is `1.7`, and the Controller also accepts `1.6`, `1.5`, `1.4`, `1.3`, `1.2`, `1.1` and `1.0`.",
     "- Requests must match the Controller's configured `--origin` host and send either no `Origin` header, `t3code://app`, or the Controller's own origin. Kiroshi never sets cookies or wildcard CORS headers.",
-    "- The event WebSocket at `/ws` expects an initial contract `hello` message carrying the bearer session token before subscribing to `thread` or `availability` streams, to `configuration` changes with API version `1.1` and a user session, to `plugins`, changes of the installed plugins, with API version `1.3` and a user session, or to `data`, changes of what plugins keep, with API version `1.6` and a user session.",
+    "- The event WebSocket at `/ws` expects an initial contract `hello` message carrying the bearer session token before subscribing to `thread` or `availability` streams, to `configuration` changes with API version `1.1` and a user session, to `plugins`, changes of the installed plugins, with API version `1.3` and a user session, to `data`, changes of what plugins keep, with API version `1.6` and a user session, or to `servers`, updates of Agents, with API version `1.7` and the session of a service owner.",
     "",
     "## Core API route summary",
     "",
@@ -255,7 +255,7 @@ function generateContractsReference() {
     "| `GET /api/pairings`, `POST /api/pairings` | User session | List or create T3 Code server pairings |",
     "| `GET /api/configuration`, `POST /api/configuration/base`, `PUT /api/configuration/personal` | User / Owner | Read effective settings and their sources, publish team settings or save personal layers. A refused setup returns HTTP 422 with `error.pluginId` and `error.setup`. The last saved revision stays in force |",
     "| `POST /api/configuration/preview` | User / Owner | Check proposed personal layers or a proposed base without saving them |",
-    "| `GET /api/plugins` | User session | Installed plugins with their settings schema, `use`, `uses`, optional `icon`, and assigned targets. In API 1.6 each plugin reports your `setup` with `ready`, a field or form `problem` when incomplete, or `unavailable` if the check failed. Owners also read where each one can run and how many people use it |",
+    "| `GET /api/plugins` | User session | Installed plugins with their settings schema, `use`, `uses`, optional `icon`, and assigned targets. In API 1.6 each plugin reports your `setup` with `ready`, a field or form `problem` when incomplete, or `unavailable` if the check failed. Owners also read where each one can run, how many people use it and its `update`, and in API 1.7 its `incompatibleUpdate`, a newer version that needs a newer Kiroshi |",
     "| `GET /api/plugins/<pluginId>/people` | Owner + API version `1.3` | Whether the plugin is on for each person and whether they have finished setup. Personal messages and values stay private |",
     "| `POST /api/plugins/<pluginId>/setup` | User session + API version `1.6` | Send `{}` to check your saved settings again. Returns `SetupStatus` |",
     "| `POST /api/plugins/<pluginId>/check` | Owner + API version `1.3` | Ask a plugin again what is left to do on the Controller or beside one server |",

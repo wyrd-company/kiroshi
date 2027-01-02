@@ -1,0 +1,29 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Keep thread hover widgets read-only on sidebar rows and scope link menus to web and workspace-relative file links
+relationships:
+  related-to:
+    - frontend-extension-runtime
+description: >-
+  Plugins need two new places in T3 Code: widgets inside the hover popup of a thread in the sidebar (`thread-hover-widget`) so people can scan per-thread context without opening each thread, and entries inside the right-click menu of a link (`link-menu`) so plugins such as Bookmarks can act directly on links. Both places sit inside latency-sensitive stock overlays, and both raise scope questions around interactivity, popup surfaces and link kinds.
+considered-options:
+  "1": >-
+    **Read-only sidebar hover widgets and discriminated web-plus-file link menus:** `thread-hover-widget` mounts synchronously on the render that opens sidebar thread hover cards (including sidebar search and checkout rows), renders cached read-only summary rows on frame 0 without loading chrome, defers uncached calls behind `host.afterRest()` (150 ms from mount) and aborts immediately when the pointer leaves. `link-menu` runs synchronously on right-click, appends plugin entries after a separator below T3 Code's stock items, and passes a discriminated `link` union covering web links (`kind: "web"`, including pull request, issue and plugin-rendered links) and workspace-relative file links (`kind: "file"`), with nullable thread and project context when a link sits outside a conversation.
+  "2": >-
+    **Interactive hover popovers across all thread and subagent tooltips:** Allow buttons and links inside `thread-hover-widget` and mount it on sidebar rows, inline thread links and subagent tooltips.
+  "3": >-
+    **Web-only conversation link menus without a discriminator:** Scope `link-menu` strictly to HTTP(S) links inside conversation messages with a flat `{ url, text }` payload, omitting file links and links outside conversations.
+decision-outcome:
+  chosen-option: 1
+  justification: >-
+    T3 Code's `ThreadHoverCard` is built on a non-focus-trapping tooltip that dismisses as the pointer moves. Placing buttons or links inside a hover tooltip fails keyboard and touch accessibility (WCAG 2.2 AA requires every action to be reachable without hover) and fights hover dismissal; actionable controls already belong in `thread-details-widget` and `right-panel-tab`, which are always reachable by keyboard and touch. Keeping `thread-hover-widget` read-only and scoped to sidebar thread rows prevents fetch storms across dense chat transcripts and subagent tooltips while allowing interactive popovers or additional popup surfaces to be added later without breaking existing plugins. Mounting synchronously on the render that opens the hover card (so in-memory `signInSignal`-scoped caches synced via `onDataChange` draw on frame 0 with zero layout shift even while sweeping row to row), gating uncached backend calls behind `host.afterRest()` (150 ms from mount), omitting spinners or empty gaps, and aborting immediately on pointer leave keep sidebar scanning instant and jump-free. For `link-menu`, external web links (`showExternalLinkContextMenu`, covering standard URLs, pull requests, issues and plugin `web-links`), pull request header and row links (`showPullRequestLinkContextMenu` in `PullRequestRow` and `PullRequestDetailCrumbs`) and workspace file links (`MarkdownFileLink`) all use T3 Code's same native/web context-menu pipeline. Using a discriminated `link` union (`kind: "web"` with `{ url, text }` and `kind: "file"` with `{ path, line?, column?, text }` restricted to workspace-relative paths matching `host.openFile`) lets plugins like Bookmarks handle web links cleanly (`scope.link.kind === "web" && scope.thread !== null`) while supporting file links without a breaking schema change or leaking host paths outside the workspace. The [frontend extension runtime design](../technical-designs/frontend-extension-runtime.yml) defines the full contract `1.5` types and host behavior.
+expected-outcomes:
+  positive:
+    - >-
+        Sidebar hover cards open at stock speed with zero empty gaps, zero layout jitter for cached plugin data and full keyboard and touch parity via thread details.
+    - >-
+        Plugins add right-click entries to web, pull request, issue, plugin-rendered and workspace file links through one synchronous contract while preserving T3 Code's stock item order and native Desktop menus.
+  negative:
+    - >-
+        Plugins cannot place clickable controls inside the sidebar hover popup and direct users to thread details or a right-panel tab for actions.
+    - >-
+        File links outside the active workspace receive no `link-menu` plugin entries so workspace boundaries are never crossed.

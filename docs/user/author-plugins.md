@@ -8,14 +8,14 @@ order: 10
 
 A plugin is an npm package with a `kiroshi` manifest in its `package.json`. The manifest names a frontend that T3 Code loads, a backend that Kiroshi runs, or both. This page has the manifest, what a backend can do and how to publish. It assumes that you have written [your first plugin](first-plugin.md).
 
-A plugin that uses what these pages describe needs Kiroshi 0.7.0. Kiroshi refuses it on an older Controller or Agent and tells the owner why.
+A plugin that uses what these pages describe needs Kiroshi 0.7.0, and one whose frontend declares `contractVersion: "1.5"` needs Kiroshi 0.8.0. Kiroshi refuses it on an older Controller or Agent and tells the owner why.
 
 ## The manifest
 
 | Member of `kiroshi` | What it says |
 | --- | --- |
 | `pluginId` | Your name for the plugin, such as `acme.releases`. It never changes |
-| `hostApi` | `"^1.0.0"` |
+| `hostApi` | `"^1.0.0"`, or `"^1.1.0"` for a frontend with `contractVersion: "1.5"`, as [Choose the host API](#choose-the-host-api) says |
 | `uses` | [What your plugin uses](#say-what-it-uses) |
 | `configuration` | `title` and `description`, which people read in the lists of plugins, and [`settings`](plugin-settings.md), or `{}` without any. Without a `title`, people see the ID |
 | `icon` | An SVG in its own colors, up to 8 KB. Without one, people see a letter |
@@ -25,6 +25,17 @@ A plugin that uses what these pages describe needs Kiroshi 0.7.0. Kiroshi refuse
 | `places` | [Where it is meant to run](#say-where-it-runs), when Kiroshi should not work that out |
 
 **Kiroshi installs no npm packages for yours.** Bundle what your backend imports, apart from what Node.js has built in. The published [JSON Schema](contracts-and-schemas.md) has every member.
+
+### Choose the host API
+
+`hostApi` is how your package says which Kiroshi it needs. Each Kiroshi release that raises the frontend contract raises the minor version of its host API too, so the `contractVersion` of your frontend decides the range:
+
+| `contractVersion` of your frontend | `hostApi` | Runs on |
+| --- | --- | --- |
+| `1.4` or earlier, or no frontend | `"^1.0.0"` | Kiroshi 0.7.0 and later for `1.4` |
+| `1.5` | `"^1.1.0"` | Kiroshi 0.8.0 and later |
+
+With the right range, an owner of an older Kiroshi reads that your new version needs a newer Kiroshi, and the version they have keeps working. With `"^1.0.0"` and a frontend of contract 1.5, that Kiroshi installs the version and T3 Code then refuses to load its frontend. Raise the two together, and only when your frontend uses something that the later contract added.
 
 ### Say what it uses
 
@@ -181,6 +192,15 @@ A job starts off, and no page has a switch for it. Somebody sends `POST /api/job
 `thread.read` with `{ only: "thread" }` gives `{ thread }`, T3 Code's record of the thread, with its `title`, `projectId`, `branch` and `lineage`. With `{}` you also get its messages, which fails when they are more than 256 KB.
 
 `thread.command` sends one of T3 Code's own thread commands, as `{ command, args }`. These commands are T3 Code's and can change with it.
+
+The command always acts in the thread the call runs in: Kiroshi sets its thread for you, and refuses as `invalid_input` with reason `target_conflict` anything that would reach another thread:
+
+- a command that creates or acts on another thread: `thread.create`, `thread.fork`, `thread.merge_back`, `delegated_task.request` and `thread.created.record`;
+- a command that T3 Code carries over to other threads: `thread.archive`, `thread.unarchive` and `thread.delete` also change the thread's side chats, and `thread.delete` the threads of its delegated tasks;
+- `thread.stop` without `stopDelegatedTasks: false`, and `run.interrupt` with `holdQueue: true`, which also stop the threads of the tasks this thread delegated;
+- `args` that name another thread or server anywhere, such as another thread attached to a message as context. Free-form data such as the JSON Schema in `outputSchema` can use any field names.
+
+A command that T3 Code does not define is `invalid_input` with `malformed_request`.
 
 Both work with the access of the person who began the call to that server, or without a person with that of the server's Agent. They answer `unavailable` when the Agent is away or lacks [local access](manage-agents.md#let-plugins-work-without-a-person). T3 Code refuses what would change the server for everyone, such as signing out its account at the provider, as `backend_failed`.
 

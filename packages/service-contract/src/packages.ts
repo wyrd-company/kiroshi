@@ -47,7 +47,7 @@ import type {
 import { earlierConfigurationSchema, pluginConfigurationSchemaProblems } from "./configuration.ts";
 import type { PluginConfigurationSchema } from "./configuration.ts";
 import { isApiValue } from "./validate.ts";
-import { acceptsVersion, BACKEND_CONTRACT_VERSION } from "./versions.ts";
+import { acceptsVersion, atLeastVersion, BACKEND_CONTRACT_VERSION, isNewerContractVersion } from "./versions.ts";
 
 /** npm lifecycle scripts that Kiroshi disables during every fetch, pack and installation. */
 export const LIFECYCLE_SCRIPT_NAMES = [
@@ -180,7 +180,23 @@ export interface ManifestValidationIssue {
 
 export type ManifestValidationResult =
   | { readonly ok: true; readonly manifest: ParsedPluginManifest }
-  | { readonly ok: false; readonly issues: readonly ManifestValidationIssue[] };
+  | {
+      readonly ok: false;
+      readonly issues: readonly ManifestValidationIssue[];
+      readonly requiresNewerKiroshi: boolean;
+      readonly pluginId?: PluginId;
+    };
+
+export type ManifestCompatibilityResult =
+  | { readonly status: "compatible"; readonly manifest: ParsedPluginManifest }
+  | {
+      readonly status: "requires_newer_kiroshi";
+      readonly pluginId: PluginId;
+      readonly message: string;
+      readonly manifest?: ParsedPluginManifest;
+      readonly issues?: readonly ManifestValidationIssue[];
+    }
+  | { readonly status: "invalid"; readonly issues: readonly ManifestValidationIssue[] };
 
 export interface TrustRecord {
   readonly pluginId: PluginId;
@@ -355,31 +371,41 @@ export function validatePluginManifest(
   lockedDependencies: readonly LockedDependencyConstraint[] = [],
 ): ManifestValidationResult {
   const issues: ManifestValidationIssue[] = [];
+  let hasMalformedIssue = false;
+  const pushNewer = (field: string, message: string): void => {
+    issues.push({ field, message });
+  };
+  const pushMalformed = (field: string, message: string): void => {
+    hasMalformedIssue = true;
+    issues.push({ field, message });
+  };
   if (!isRecord(pkgJson)) {
-    return { ok: false, issues: [{ field: "package.json", message: "Package manifest must be a JSON object." }] };
+    return { ok: false, issues: [{ field: "package.json", message: "Package manifest must be a JSON object." }], requiresNewerKiroshi: false };
   }
 
   const packageName = typeof pkgJson.name === "string" && pkgJson.name.trim().length > 0 && pkgJson.name.length <= 214 ? pkgJson.name.trim() : "";
-  if (!packageName) issues.push({ field: "name", message: "Package `name` must be a non-empty string." });
+  if (!packageName) pushMalformed("name", "Package `name` must be a non-empty string.");
 
   const version = typeof pkgJson.version === "string" && pkgJson.version.length <= 64 && PACKAGE_VERSION_PATTERN.test(pkgJson.version) ? pkgJson.version : "";
-  if (!version) issues.push({ field: "version", message: "Package `version` must be a valid semantic version." });
+  if (!version) pushMalformed("version", "Package `version` must be a valid semantic version.");
 
   let nodeRange: VersionRange | undefined;
   if (pkgJson.engines !== undefined) {
     if (!isRecord(pkgJson.engines)) {
-      issues.push({ field: "engines", message: "`engines` must be an object." });
+      pushMalformed("engines", "`engines` must be an object.");
     } else if (pkgJson.engines.node !== undefined) {
       if (typeof pkgJson.engines.node !== "string" || parseRange(pkgJson.engines.node) === undefined) {
-        issues.push({ field: "engines.node", message: "`engines.node` must be a supported semantic version range." });
+        pushMalformed("engines.node", "`engines.node` must be a supported semantic version range.");
       } else {
         nodeRange = pkgJson.engines.node;
       }
     }
   }
 
+  const beforePlatforms = issues.length;
   const pkgOs = validatePlatformArray(pkgJson.os, "os", issues);
   const pkgCpu = validatePlatformArray(pkgJson.cpu, "cpu", issues);
+  if (issues.length > beforePlatforms) hasMalformedIssue = true;
 
   const lifecycleScripts = new Set<string>(detectLifecycleScripts(pkgJson.scripts));
   const depOsLists: (readonly string[] | undefined)[] = [pkgOs];
@@ -391,39 +417,48 @@ export function validatePluginManifest(
   }
 
   if (!isRecord(pkgJson.kiroshi)) {
-    issues.push({ field: "kiroshi", message: "Package must declare a `kiroshi` manifest object." });
-    return { ok: false, issues };
+    pushMalformed("kiroshi", "Package must declare a `kiroshi` manifest object.");
+    return { ok: false, issues, requiresNewerKiroshi: false };
   }
   const k = pkgJson.kiroshi;
   const allowedKiroshiKeys = new Set(["pluginId", "hostApi", "dependencies", "uses", "icon", "access", "configuration", "places", "connections", "frontend", "backend"]);
+  let hasUnknownKiroshiField = false;
   for (const key of Object.keys(k)) {
     if (!allowedKiroshiKeys.has(key)) {
-      issues.push({ field: `kiroshi.${key}`, message: `Unknown kiroshi manifest field \`${key}\`.` });
+      hasUnknownKiroshiField = true;
+      pushNewer(`kiroshi.${key}`, `Unknown kiroshi manifest field \`${key}\`.`);
     }
   }
+  const rawBackendContract = isRecord(k.backend) && typeof k.backend.backendContract === "string" && API_VERSION_PATTERN.test(k.backend.backendContract) ? k.backend.backendContract : "";
+  const newerBackendContract = Boolean(rawBackendContract && isNewerContractVersion(BACKEND_CONTRACT_VERSION, rawBackendContract));
+  const pushFutureValue = (field: string, message: string, wellFormed: boolean): void =>
+    (newerBackendContract && wellFormed ? pushNewer : pushMalformed)(field, message);
+  const futureIdentifier = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]*$/u.test(value);
+  const futureDottedName = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/u.test(value);
+  const futureCredential = (value: unknown): boolean => futureIdentifier(value) || (isRecord(value) && Object.keys(value).length > 0);
 
   const pluginId = typeof k.pluginId === "string" && k.pluginId.length <= 64 && PLUGIN_ID_PATTERN.test(k.pluginId) ? k.pluginId : "";
-  if (!pluginId) issues.push({ field: "kiroshi.pluginId", message: "`kiroshi.pluginId` must be a valid plugin ID." });
+  if (!pluginId) pushMalformed("kiroshi.pluginId", "`kiroshi.pluginId` must be a valid plugin ID.");
 
   const hostApi = typeof k.hostApi === "string" && k.hostApi.length <= 128 && parseRange(k.hostApi) !== undefined ? k.hostApi : "";
-  if (!hostApi) issues.push({ field: "kiroshi.hostApi", message: "`kiroshi.hostApi` must be a supported semantic version range." });
+  if (!hostApi) pushMalformed("kiroshi.hostApi", "`kiroshi.hostApi` must be a supported semantic version range.");
 
   const dependencies: Record<PluginId, VersionRange> = {};
   if (k.dependencies !== undefined) {
     if (!isRecord(k.dependencies)) {
-      issues.push({ field: "kiroshi.dependencies", message: "`kiroshi.dependencies` must be an object mapping plugin IDs to version ranges." });
+      pushMalformed("kiroshi.dependencies", "`kiroshi.dependencies` must be an object mapping plugin IDs to version ranges.");
     } else {
       for (const [depId, range] of Object.entries(k.dependencies)) {
         if (!PLUGIN_ID_PATTERN.test(depId) || depId.length > 64) {
-          issues.push({ field: `kiroshi.dependencies.${depId}`, message: `Invalid dependency plugin ID \`${depId}\`.` });
+          pushMalformed(`kiroshi.dependencies.${depId}`, `Invalid dependency plugin ID \`${depId}\`.`);
           continue;
         }
         if (depId === pluginId) {
-          issues.push({ field: `kiroshi.dependencies.${depId}`, message: `Plugin \`${pluginId}\` cannot depend on itself.` });
+          pushMalformed(`kiroshi.dependencies.${depId}`, `Plugin \`${pluginId}\` cannot depend on itself.`);
           continue;
         }
         if (typeof range !== "string" || range.length > 128 || parseRange(range) === undefined) {
-          issues.push({ field: `kiroshi.dependencies.${depId}`, message: `Invalid dependency version range for \`${depId}\`.` });
+          pushMalformed(`kiroshi.dependencies.${depId}`, `Invalid dependency version range for \`${depId}\`.`);
           continue;
         }
         dependencies[depId] = range;
@@ -435,61 +470,70 @@ export function validatePluginManifest(
   let optionalAccess: readonly AccessName[] = [];
   if (k.access !== undefined) {
     if (!isRecord(k.access)) {
-      issues.push({ field: "kiroshi.access", message: "`kiroshi.access` must be an object with `required` and/or `optional` arrays." });
+      pushMalformed("kiroshi.access", "`kiroshi.access` must be an object with `required` and/or `optional` arrays.");
     } else {
       for (const key of Object.keys(k.access)) {
         if (key !== "required" && key !== "optional") {
-          issues.push({ field: `kiroshi.access.${key}`, message: `Unknown access field \`${key}\`.` });
+          pushNewer(`kiroshi.access.${key}`, `Unknown access field \`${key}\`.`);
         }
       }
+      const beforeAccess = issues.length;
       requiredAccess = parseAccessList(k.access.required, "kiroshi.access.required", issues);
       optionalAccess = parseAccessList(k.access.optional, "kiroshi.access.optional", issues);
+      if (issues.length > beforeAccess) hasMalformedIssue = true;
       const overlap = requiredAccess.filter((entry) => optionalAccess.includes(entry));
       if (overlap.length > 0) {
-        issues.push({ field: "kiroshi.access", message: `Access entries cannot be both required and optional: ${overlap.join(", ")}.` });
+        pushMalformed("kiroshi.access", `Access entries cannot be both required and optional: ${overlap.join(", ")}.`);
       }
     }
   }
   if (k.uses !== undefined) {
-    if (k.access !== undefined) issues.push({ field: "kiroshi.uses", message: "`kiroshi.uses` replaces `kiroshi.access`, so a manifest has one of them." });
+    if (k.access !== undefined) pushMalformed("kiroshi.uses", "`kiroshi.uses` replaces `kiroshi.access`, so a manifest has one of them.");
+    const beforeUses = issues.length;
     requiredAccess = parseAccessList(k.uses, "kiroshi.uses", issues);
+    if (issues.length > beforeUses) hasMalformedIssue = true;
   }
   // Match the frontend image limits without a DOM. The browser parses the image before rendering.
   const icon = k.icon;
   if (icon !== undefined && (k.uses === undefined || typeof icon !== "string" || icon.length > 8192 || /\p{Surrogate}/u.test(icon) || !icon.includes("http://www.w3.org/2000/svg") || encodeURIComponent(icon).replace(/%../gu, ".").length > 8192)) {
-    issues.push({ field: "kiroshi.icon", message: "An icon needs uses and a standalone SVG image of at most 8192 UTF-8 bytes." });
+    pushMalformed("kiroshi.icon", "An icon needs uses and a standalone SVG image of at most 8192 UTF-8 bytes.");
   }
   const declaredAccess = new Set<AccessName>([...requiredAccess, ...optionalAccess]);
 
   let configuration: PluginConfigurationSchema | undefined;
   if (k.configuration !== undefined) {
     const problems = pluginConfigurationSchemaProblems(k.configuration);
-    for (const problem of problems) issues.push({ field: `kiroshi.configuration${problem.path}`, message: problem.message });
+    for (const problem of problems) {
+      if (problem.newerKiroshi === "field") pushNewer(`kiroshi.configuration${problem.path}`, problem.message);
+      else pushFutureValue(`kiroshi.configuration${problem.path}`, problem.message, problem.newerKiroshi === "value");
+    }
     if (problems.length === 0) configuration = k.configuration as unknown as PluginConfigurationSchema;
   }
 
   let places: readonly PlaceKind[] | undefined;
   if (k.places !== undefined) {
     if (!Array.isArray(k.places) || k.places.length === 0 || new Set(k.places).size !== k.places.length || !k.places.every((kind) => PLACE_KIND_SET.has(kind as string))) {
-      issues.push({ field: "kiroshi.places", message: "`kiroshi.places` must list `controller`, `server` or both, each once." });
+      const onlyFuturePlaces =
+        Array.isArray(k.places) && k.places.length > 0 && new Set(k.places).size === k.places.length && k.places.every((kind) => futureIdentifier(kind));
+      pushFutureValue("kiroshi.places", "`kiroshi.places` must list `controller`, `server` or both, each once.", onlyFuturePlaces);
     } else places = [...k.places] as PlaceKind[];
   }
 
   let connections: readonly ManifestConnection[] | undefined;
   if (k.connections !== undefined) {
-    if (!Array.isArray(k.connections)) issues.push({ field: "kiroshi.connections", message: "`kiroshi.connections` must be an array." });
+    if (!Array.isArray(k.connections)) pushMalformed("kiroshi.connections", "`kiroshi.connections` must be an array.");
     else {
       connections = k.connections as ManifestConnection[];
       const names = new Set<unknown>();
       for (const [index, connection] of (k.connections as unknown[]).entries()) {
         const prefix = `kiroshi.connections[${index}]`;
-        const refuse = (member: string, message: string): void => void issues.push({ field: `${prefix}${member}`, message });
+        const refuse = (member: string, message: string, newer = false): void => (newer ? pushNewer : pushMalformed)(`${prefix}${member}`, message);
         if (!isRecord(connection)) {
           refuse("", "A connection must be an object.");
           continue;
         }
         const { name, title, actions, credential } = connection;
-        for (const key of Object.keys(connection)) if (!["name", "title", "actions", "credential", ...CALL_RULES].includes(key)) refuse(`.${key}`, `Unknown connection field \`${key}\`.`);
+        for (const key of Object.keys(connection)) if (!["name", "title", "actions", "credential", ...CALL_RULES].includes(key)) refuse(`.${key}`, `Unknown connection field \`${key}\`.`, true);
         if (typeof name !== "string" || name.length > 48 || !OPERATION_NAME_PATTERN.test(name)) refuse(".name", "Invalid connection name.");
         else if (names.has(name)) refuse(".name", `Duplicate connection name \`${name}\`.`);
         else if (`${pluginId}.${name}`.length > MAX_CONNECTION_NAME_LENGTH) refuse(".name", `The connection's full name \`${pluginId}.${name}\` is longer than ${MAX_CONNECTION_NAME_LENGTH} characters.`);
@@ -498,34 +542,34 @@ export function validatePluginManifest(
         if (!Array.isArray(actions) || actions.length === 0 || new Set(actions).size !== actions.length || actions.some((action) => typeof action !== "string" || action.length === 0 || action.length > 128)) {
           refuse(".actions", "Connection `actions` must list the actions the plugin uses, each once.");
         }
-        if (typeof credential !== "boolean") refuse(".credential", "Connection `credential` must say whether the service needs one, true or false.");
+        if (typeof credential !== "boolean") pushFutureValue(`${prefix}.credential`, "Connection `credential` must say whether the service needs one, true or false.", futureCredential(credential));
         for (const rule of CALL_RULES) if (connection[rule] !== undefined && typeof connection[rule] !== "boolean") refuse(`.${rule}`, `Connection \`${rule}\` must be true or false.`);
       }
     }
   }
 
   if (k.frontend === undefined && k.backend === undefined) {
-    issues.push({ field: "kiroshi", message: "Manifest must declare at least one entry point (`frontend` or `backend`)." });
+    pushMalformed("kiroshi", "Manifest must declare at least one entry point (`frontend` or `backend`).");
   }
 
   if (k.backend === undefined) {
-    if (k.uses !== undefined && declaredAccess.has("agent.tools")) issues.push({ field: "kiroshi.backend", message: "`agent.tools` needs a backend to export the tools." });
+    if (k.uses !== undefined && declaredAccess.has("agent.tools")) pushMalformed("kiroshi.backend", "`agent.tools` needs a backend to export the tools.");
     // Only a backend can use shared data, and its contract version is what says the plugin needs it.
     for (const access of ["shared.read", "shared.write"]) {
-      if (declaredAccess.has(access)) issues.push({ field: "kiroshi.backend", message: `Access \`${access}\` needs a backend with \`backendContract\` ${ACCESS_CONTRACT_VERSIONS[access]} or a later minor version.` });
+      if (declaredAccess.has(access)) pushMalformed("kiroshi.backend", `Access \`${access}\` needs a backend with \`backendContract\` ${ACCESS_CONTRACT_VERSIONS[access]} or a later minor version.`);
     }
   }
 
   let frontend: FrontendEntryPoint | undefined;
   if (k.frontend !== undefined) {
     if (!isRecord(k.frontend)) {
-      issues.push({ field: "kiroshi.frontend", message: "`kiroshi.frontend` must be an object." });
+      pushMalformed("kiroshi.frontend", "`kiroshi.frontend` must be an object.");
     } else {
       for (const key of Object.keys(k.frontend)) {
-        if (key !== "module") issues.push({ field: `kiroshi.frontend.${key}`, message: `Unknown frontend field \`${key}\`.` });
+        if (key !== "module") pushNewer(`kiroshi.frontend.${key}`, `Unknown frontend field \`${key}\`.`);
       }
       if (!isSafePackageRelativePath(k.frontend.module)) {
-        issues.push({ field: "kiroshi.frontend.module", message: "`kiroshi.frontend.module` must be a safe package-relative path." });
+        pushMalformed("kiroshi.frontend.module", "`kiroshi.frontend.module` must be a safe package-relative path.");
       } else {
         frontend = { module: k.frontend.module };
       }
@@ -535,57 +579,57 @@ export function validatePluginManifest(
   let backend: BackendEntryPoint | undefined;
   if (k.backend !== undefined) {
     if (!isRecord(k.backend)) {
-      issues.push({ field: "kiroshi.backend", message: "`kiroshi.backend` must be an object." });
+      pushMalformed("kiroshi.backend", "`kiroshi.backend` must be an object.");
     } else {
       const allowedBackendKeys = new Set(["runtime", "module", "backendContract", "requires", "operations", "jobs", "triggers", "check", "sharedReads"]);
       for (const key of Object.keys(k.backend)) {
-        if (!allowedBackendKeys.has(key)) issues.push({ field: `kiroshi.backend.${key}`, message: `Unknown backend field \`${key}\`.` });
+        if (!allowedBackendKeys.has(key)) pushNewer(`kiroshi.backend.${key}`, `Unknown backend field \`${key}\`.`);
       }
       const runtime = typeof k.backend.runtime === "string" && RUNTIME_SET.has(k.backend.runtime) ? (k.backend.runtime as BackendRuntime) : null;
-      if (!runtime) issues.push({ field: "kiroshi.backend.runtime", message: "`kiroshi.backend.runtime` must be `javascript` or `wasm`." });
+      if (!runtime) pushFutureValue("kiroshi.backend.runtime", "`kiroshi.backend.runtime` must be `javascript` or `wasm`.", futureIdentifier(k.backend.runtime));
 
       const modulePath = isSafePackageRelativePath(k.backend.module) ? k.backend.module : "";
-      if (!modulePath) issues.push({ field: "kiroshi.backend.module", message: "`kiroshi.backend.module` must be a safe package-relative path." });
+      if (!modulePath) pushMalformed("kiroshi.backend.module", "`kiroshi.backend.module` must be a safe package-relative path.");
 
-      const backendContract = typeof k.backend.backendContract === "string" && API_VERSION_PATTERN.test(k.backend.backendContract) ? k.backend.backendContract : "";
-      if (!backendContract) issues.push({ field: "kiroshi.backend.backendContract", message: "`kiroshi.backend.backendContract` must be `MAJOR.MINOR`." });
+      const backendContract = rawBackendContract;
+      if (!backendContract) pushMalformed("kiroshi.backend.backendContract", "`kiroshi.backend.backendContract` must be `MAJOR.MINOR`.");
 
-      if (k.uses !== undefined && backendContract && !acceptsVersion(backendContract, OWNED_CONTRACT_VERSION)) {
-        issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.uses\` needs \`backendContract\` ${OWNED_CONTRACT_VERSION} or a later minor version.` });
+      if (k.uses !== undefined && backendContract && !atLeastVersion(backendContract, OWNED_CONTRACT_VERSION)) {
+        pushMalformed("kiroshi.backend.backendContract", `\`kiroshi.uses\` needs \`backendContract\` ${OWNED_CONTRACT_VERSION} or a later minor version.`);
       }
-      if (places !== undefined && backendContract && !acceptsVersion(backendContract, PLACES_CONTRACT_VERSION)) {
-        issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.places\` needs \`backendContract\` ${PLACES_CONTRACT_VERSION} or a later minor version.` });
+      if (places !== undefined && backendContract && !atLeastVersion(backendContract, PLACES_CONTRACT_VERSION)) {
+        pushMalformed("kiroshi.backend.backendContract", `\`kiroshi.places\` needs \`backendContract\` ${PLACES_CONTRACT_VERSION} or a later minor version.`);
       }
 
-      if (backendContract && !acceptsVersion(backendContract, TEAM_CONTRACT_VERSION)) {
+      if (backendContract && !atLeastVersion(backendContract, TEAM_CONTRACT_VERSION)) {
         const later = [
           ...(connections !== undefined ? ["`kiroshi.connections`"] : []),
           ...(k.backend.check !== undefined ? ["`kiroshi.backend.check`"] : []),
           ...(configuration !== undefined && JSON.stringify(earlierConfigurationSchema(configuration)) !== JSON.stringify(configuration) ? ["A member of `kiroshi.configuration`"] : []),
         ];
-        for (const member of later) issues.push({ field: "kiroshi.backend.backendContract", message: `${member} needs \`backendContract\` ${TEAM_CONTRACT_VERSION} or a later minor version.` });
-      } else if (backendContract && !acceptsVersion(backendContract, SIGNED_CONTRACT_VERSION)) {
+        for (const member of later) pushMalformed("kiroshi.backend.backendContract", `${member} needs \`backendContract\` ${TEAM_CONTRACT_VERSION} or a later minor version.`);
+      } else if (backendContract && !atLeastVersion(backendContract, SIGNED_CONTRACT_VERSION)) {
         const later = CALL_RULES.filter((rule) => Array.isArray(connections) && connections.some((connection) => isRecord(connection) && connection[rule] !== undefined));
-        for (const rule of later) issues.push({ field: "kiroshi.backend.backendContract", message: `\`${rule}\` of a connection needs \`backendContract\` ${SIGNED_CONTRACT_VERSION} or a later minor version.` });
+        for (const rule of later) pushMalformed("kiroshi.backend.backendContract", `\`${rule}\` of a connection needs \`backendContract\` ${SIGNED_CONTRACT_VERSION} or a later minor version.`);
       }
 
       for (const access of declaredAccess) {
         const since = Object.hasOwn(ACCESS_CONTRACT_VERSIONS, access) ? ACCESS_CONTRACT_VERSIONS[access]! : undefined;
-        if (backendContract && since !== undefined && !acceptsVersion(backendContract, since)) {
-          issues.push({ field: "kiroshi.backend.backendContract", message: `Access \`${access}\` needs \`backendContract\` ${since} or a later minor version.` });
+        if (backendContract && since !== undefined && !atLeastVersion(backendContract, since)) {
+          pushMalformed("kiroshi.backend.backendContract", `Access \`${access}\` needs \`backendContract\` ${since} or a later minor version.`);
         }
       }
 
       const requires: Capability[] = [];
       if (k.backend.requires !== undefined) {
         if (!Array.isArray(k.backend.requires)) {
-          issues.push({ field: "kiroshi.backend.requires", message: "`kiroshi.backend.requires` must be an array of capabilities." });
+          pushMalformed("kiroshi.backend.requires", "`kiroshi.backend.requires` must be an array of capabilities.");
         } else {
           const seenCaps = new Set<string>();
           for (let i = 0; i < k.backend.requires.length; i += 1) {
             const cap = k.backend.requires[i];
             if (typeof cap !== "string" || !CAPABILITY_SET.has(cap)) {
-              issues.push({ field: `kiroshi.backend.requires[${i}]`, message: `Unknown capability ${JSON.stringify(cap)}.` });
+              pushFutureValue(`kiroshi.backend.requires[${i}]`, `Unknown capability ${JSON.stringify(cap)}.`, futureIdentifier(cap));
             } else if (!seenCaps.has(cap)) {
               seenCaps.add(cap);
               requires.push(cap as Capability);
@@ -595,61 +639,67 @@ export function validatePluginManifest(
       }
 
       const operations: OperationDescriptor[] = [];
+      /** Each operation by its name, also one with a value that only a later contract knows, and whether Kiroshi could run it as a check. */
+      const seenOps = new Map<string, { readonly checks: boolean }>();
       if (!Array.isArray(k.backend.operations)) {
-        issues.push({ field: "kiroshi.backend.operations", message: "`kiroshi.backend.operations` must be an array." });
+        pushMalformed("kiroshi.backend.operations", "`kiroshi.backend.operations` must be an array.");
       } else {
-        const seenOps = new Set<string>();
         const seenTools = new Set<string>();
         for (let i = 0; i < k.backend.operations.length; i += 1) {
           const rawOp = k.backend.operations[i];
           const prefix = `kiroshi.backend.operations[${i}]`;
           if (!isRecord(rawOp)) {
-            issues.push({ field: prefix, message: "Operation declaration must be an object." });
+            pushMalformed(prefix, "Operation declaration must be an object.");
             continue;
           }
           const allowedOpKeys = new Set(["name", "input", "result", "access", "thread", "tool"]);
           for (const key of Object.keys(rawOp)) {
-            if (!allowedOpKeys.has(key)) issues.push({ field: `${prefix}.${key}`, message: `Unknown operation field \`${key}\`.` });
+            if (!allowedOpKeys.has(key)) pushNewer(`${prefix}.${key}`, `Unknown operation field \`${key}\`.`);
           }
           const opName = typeof rawOp.name === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawOp.name) ? rawOp.name : "";
           const parsedOp = opName ? parseOperationName(opName) : undefined;
           if (!opName || !parsedOp) {
-            issues.push({ field: `${prefix}.name`, message: "Operation name must match `<pluginId>/v<major>/<operation>`." });
+            pushMalformed(`${prefix}.name`, "Operation name must match `<pluginId>/v<major>/<operation>`.");
           } else if (pluginId && parsedOp.pluginId !== pluginId) {
-            issues.push({ field: `${prefix}.name`, message: `Operation \`${opName}\` does not belong to plugin \`${pluginId}\`.` });
+            pushMalformed(`${prefix}.name`, `Operation \`${opName}\` does not belong to plugin \`${pluginId}\`.`);
           } else if (seenOps.has(opName)) {
-            issues.push({ field: `${prefix}.name`, message: `Duplicate operation \`${opName}\`.` });
+            pushMalformed(`${prefix}.name`, `Duplicate operation \`${opName}\`.`);
           } else {
-            seenOps.add(opName);
+            const hasAccess = Array.isArray(rawOp.access) && rawOp.access.length > 0;
+            seenOps.set(opName, { checks: !hasAccess && rawOp.thread !== "required" });
           }
 
-          if (!isRecord(rawOp.input)) issues.push({ field: `${prefix}.input`, message: "Operation `input` must be a JSON Schema object." });
-          if (!isRecord(rawOp.result)) issues.push({ field: `${prefix}.result`, message: "Operation `result` must be a JSON Schema object." });
+          if (!isRecord(rawOp.input)) pushMalformed(`${prefix}.input`, "Operation `input` must be a JSON Schema object.");
+          if (!isRecord(rawOp.result)) pushMalformed(`${prefix}.result`, "Operation `result` must be a JSON Schema object.");
 
+          const beforeOpAccess = issues.length;
           const opAccess = parseAccessList(rawOp.access, `${prefix}.access`, issues);
+          if (issues.length > beforeOpAccess) hasMalformedIssue = true;
           for (const access of opAccess) {
             if (!declaredAccess.has(access)) {
-              issues.push({ field: `${prefix}.access`, message: `Operation requires undeclared access \`${access}\`; declare it in \`kiroshi.uses\`.` });
+              (hasUnknownKiroshiField && k.uses === undefined && k.access === undefined ? pushNewer : pushMalformed)(`${prefix}.access`, `Operation requires undeclared access \`${access}\`; declare it in \`kiroshi.uses\`.`);
             }
           }
 
           const thread = rawOp.thread === "required" || rawOp.thread === "none" ? (rawOp.thread as ThreadRequirement) : null;
-          if (!thread) issues.push({ field: `${prefix}.thread`, message: "Operation `thread` must be `required` or `none`." });
+          if (!thread) {
+            pushFutureValue(`${prefix}.thread`, "Operation `thread` must be `required` or `none`.", futureIdentifier(rawOp.thread));
+          }
 
           if (rawOp.tool !== undefined) {
-            if (k.uses !== undefined) issues.push({ field: `${prefix}.tool`, message: "A plugin with uses exports its tools from the backend." });
+            if (k.uses !== undefined) pushMalformed(`${prefix}.tool`, "A plugin with uses exports its tools from the backend.");
             if (!isRecord(rawOp.tool)) {
-              issues.push({ field: `${prefix}.tool`, message: "Operation `tool` must be an object." });
+              pushMalformed(`${prefix}.tool`, "Operation `tool` must be an object.");
             } else {
               const tName = typeof rawOp.tool.name === "string" && OPERATION_NAME_PATTERN.test(rawOp.tool.name) ? rawOp.tool.name : "";
               const tTarget = rawOp.tool.target === "controller" || rawOp.tool.target === "thread-server" ? rawOp.tool.target : null;
-              if (!tName) issues.push({ field: `${prefix}.tool.name`, message: "Invalid tool name." });
-              else if (seenTools.has(tName)) issues.push({ field: `${prefix}.tool.name`, message: `Duplicate tool name \`${tName}\`.` });
+              if (!tName) pushMalformed(`${prefix}.tool.name`, "Invalid tool name.");
+              else if (seenTools.has(tName)) pushMalformed(`${prefix}.tool.name`, `Duplicate tool name \`${tName}\`.`);
               else seenTools.add(tName);
               places = placesWithTool(places, requires, tTarget);
-              if (!tTarget) issues.push({ field: `${prefix}.tool.target`, message: "Tool target must be `controller` or `thread-server`." });
+              if (!tTarget) pushFutureValue(`${prefix}.tool.target`, "Tool target must be `controller` or `thread-server`.", futureIdentifier(rawOp.tool.target));
               if (!isRecord(rawOp.input) || rawOp.input.type !== "object") {
-                issues.push({ field: `${prefix}.input`, message: "MCP tool `input` schema must declare `type: \"object\"` at its root." });
+                pushMalformed(`${prefix}.input`, "MCP tool `input` schema must declare `type: \"object\"` at its root.");
               }
             }
           }
@@ -671,7 +721,7 @@ export function validatePluginManifest(
       const jobs: ManifestJob[] = [];
       if (k.backend.jobs !== undefined) {
         if (!Array.isArray(k.backend.jobs)) {
-          issues.push({ field: "kiroshi.backend.jobs", message: "`kiroshi.backend.jobs` must be an array." });
+          pushMalformed("kiroshi.backend.jobs", "`kiroshi.backend.jobs` must be an array.");
         } else {
           const opNames = new Set(operations.map((op) => op.name));
           const seenJobs = new Set<string>();
@@ -680,42 +730,46 @@ export function validatePluginManifest(
             const rawJob = k.backend.jobs[i];
             const prefix = `kiroshi.backend.jobs[${i}]`;
             if (!isRecord(rawJob)) {
-              issues.push({ field: prefix, message: "Job declaration must be an object." });
+              pushMalformed(prefix, "Job declaration must be an object.");
               continue;
             }
             for (const key of Object.keys(rawJob)) {
-              if (!allowedJobKeys.has(key)) issues.push({ field: `${prefix}.${key}`, message: `Unknown job field \`${key}\`.` });
+              if (!allowedJobKeys.has(key)) pushNewer(`${prefix}.${key}`, `Unknown job field \`${key}\`.`);
             }
             const jobName = typeof rawJob.name === "string" && OPERATION_NAME_PATTERN.test(rawJob.name) ? (rawJob.name as OperationName) : "";
-            if (!jobName) issues.push({ field: `${prefix}.name`, message: "Invalid job name." });
-            else if (seenJobs.has(jobName)) issues.push({ field: `${prefix}.name`, message: `Duplicate job name \`${jobName}\`.` });
+            if (!jobName) pushMalformed(`${prefix}.name`, "Invalid job name.");
+            else if (seenJobs.has(jobName)) pushMalformed(`${prefix}.name`, `Duplicate job name \`${jobName}\`.`);
             else seenJobs.add(jobName);
 
             const jobOp = typeof rawJob.operation === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawJob.operation) ? (rawJob.operation as QualifiedOperationName) : "";
-            if (!jobOp || !opNames.has(jobOp)) {
-              issues.push({ field: `${prefix}.operation`, message: "Job `operation` must reference a declared operation of this plugin." });
+            if (!jobOp || !seenOps.has(jobOp)) {
+              pushMalformed(`${prefix}.operation`, "Job `operation` must reference a declared operation of this plugin.");
             }
 
             let intervalMs = 0;
             if (!isRecord(rawJob.schedule)) {
-              issues.push({ field: `${prefix}.schedule`, message: "Job `schedule` must be an object with `intervalMs`." });
+              pushMalformed(`${prefix}.schedule`, "Job `schedule` must be an object with `intervalMs`.");
             } else {
               for (const key of Object.keys(rawJob.schedule)) {
-                if (key !== "intervalMs") issues.push({ field: `${prefix}.schedule.${key}`, message: `Unknown schedule field \`${key}\`.` });
+                if (key !== "intervalMs") pushNewer(`${prefix}.schedule.${key}`, `Unknown schedule field \`${key}\`.`);
               }
               const ms = rawJob.schedule.intervalMs;
               if (typeof ms !== "number" || !Number.isInteger(ms) || ms < 1_000 || ms > 86_400_000) {
-                issues.push({ field: `${prefix}.schedule.intervalMs`, message: "Job `schedule.intervalMs` must be an integer between 1000 and 86400000." });
+                pushMalformed(`${prefix}.schedule.intervalMs`, "Job `schedule.intervalMs` must be an integer between 1000 and 86400000.");
               } else {
                 intervalMs = ms;
               }
             }
 
             const scope = rawJob.scope === "shared" || rawJob.scope === "user" ? (rawJob.scope as JobScope) : null;
-            if (!scope) issues.push({ field: `${prefix}.scope`, message: "Job `scope` must be `shared` or `user`." });
+            if (!scope) {
+              pushFutureValue(`${prefix}.scope`, "Job `scope` must be `shared` or `user`.", futureIdentifier(rawJob.scope));
+            }
 
             const target = rawJob.target === "controller" || rawJob.target === "server" || rawJob.target === "assigned-agents" ? (rawJob.target as JobTargetKind) : null;
-            if (!target) issues.push({ field: `${prefix}.target`, message: "Job `target` must be `controller`, `server` or `assigned-agents`." });
+            if (!target) {
+              pushFutureValue(`${prefix}.target`, "Job `target` must be `controller`, `server` or `assigned-agents`.", futureIdentifier(rawJob.target));
+            }
 
             if (jobName && jobOp && opNames.has(jobOp) && intervalMs > 0 && scope && target) {
               jobs.push({
@@ -734,10 +788,10 @@ export function validatePluginManifest(
       const triggers: ManifestTrigger[] = [];
       if (k.backend.triggers !== undefined) {
         if (!Array.isArray(k.backend.triggers)) {
-          issues.push({ field: "kiroshi.backend.triggers", message: "`kiroshi.backend.triggers` must be an array." });
+          pushMalformed("kiroshi.backend.triggers", "`kiroshi.backend.triggers` must be an array.");
         } else {
-          if (backendContract && !acceptsVersion(backendContract, "1.1")) {
-            issues.push({ field: "kiroshi.backend.triggers", message: "Backend triggers need `backendContract` 1.1 or a later minor version." });
+          if (backendContract && !atLeastVersion(backendContract, "1.1")) {
+            pushMalformed("kiroshi.backend.triggers", "Backend triggers need `backendContract` 1.1 or a later minor version.");
           }
           const opNames = new Set(operations.map((op) => op.name));
           const seenTriggers = new Set<string>();
@@ -746,27 +800,31 @@ export function validatePluginManifest(
             const rawTrigger = k.backend.triggers[i];
             const prefix = `kiroshi.backend.triggers[${i}]`;
             if (!isRecord(rawTrigger)) {
-              issues.push({ field: prefix, message: "Trigger declaration must be an object." });
+              pushMalformed(prefix, "Trigger declaration must be an object.");
               continue;
             }
             for (const key of Object.keys(rawTrigger)) {
-              if (!allowedTriggerKeys.has(key)) issues.push({ field: `${prefix}.${key}`, message: `Unknown trigger field \`${key}\`.` });
+              if (!allowedTriggerKeys.has(key)) pushNewer(`${prefix}.${key}`, `Unknown trigger field \`${key}\`.`);
             }
             const triggerName = typeof rawTrigger.name === "string" && OPERATION_NAME_PATTERN.test(rawTrigger.name) ? (rawTrigger.name as OperationName) : "";
-            if (!triggerName) issues.push({ field: `${prefix}.name`, message: "Invalid trigger name." });
-            else if (seenTriggers.has(triggerName)) issues.push({ field: `${prefix}.name`, message: `Duplicate trigger name \`${triggerName}\`.` });
+            if (!triggerName) pushMalformed(`${prefix}.name`, "Invalid trigger name.");
+            else if (seenTriggers.has(triggerName)) pushMalformed(`${prefix}.name`, `Duplicate trigger name \`${triggerName}\`.`);
             else seenTriggers.add(triggerName);
 
             const event = rawTrigger.event === "thread.created" ? ("thread.created" as TriggerEvent) : null;
-            if (!event) issues.push({ field: `${prefix}.event`, message: "Trigger `event` must be `thread.created`." });
+            if (!event) {
+              pushFutureValue(`${prefix}.event`, "Trigger `event` must be `thread.created`.", futureDottedName(rawTrigger.event));
+            }
 
             const triggerOp = typeof rawTrigger.operation === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawTrigger.operation) ? (rawTrigger.operation as QualifiedOperationName) : "";
-            if (!triggerOp || !opNames.has(triggerOp)) {
-              issues.push({ field: `${prefix}.operation`, message: "Trigger `operation` must reference a declared operation of this plugin." });
+            if (!triggerOp || !seenOps.has(triggerOp)) {
+              pushMalformed(`${prefix}.operation`, "Trigger `operation` must reference a declared operation of this plugin.");
             }
 
             const target = rawTrigger.target === "controller" || rawTrigger.target === "thread-server" ? (rawTrigger.target as TriggerTarget) : null;
-            if (!target) issues.push({ field: `${prefix}.target`, message: "Trigger `target` must be `controller` or `thread-server`." });
+            if (!target) {
+              pushFutureValue(`${prefix}.target`, "Trigger `target` must be `controller` or `thread-server`.", futureIdentifier(rawTrigger.target));
+            }
 
             if (triggerName && event && triggerOp && opNames.has(triggerOp) && target) {
               triggers.push({
@@ -783,23 +841,26 @@ export function validatePluginManifest(
       let check: QualifiedOperationName | undefined;
       const { check: named } = k.backend;
       if (named !== undefined) {
-        const operation = operations.find((candidate) => candidate.name === named);
-        if (operation === undefined) issues.push({ field: "kiroshi.backend.check", message: "`kiroshi.backend.check` must name a declared operation of this plugin." });
-        else {
-          check = operation.name;
-          if (operation.access.length > 0 || operation.thread !== "none" || jobs.some((job) => job.operation === check) || triggers.some((trigger) => trigger.operation === check)) {
-            issues.push({ field: "kiroshi.backend.check", message: "The operation that checks a target must have no `access` and `thread` `none`, and no job or trigger can name it, because the Controller alone runs it." });
+        const operation = typeof named === "string" ? seenOps.get(named) : undefined;
+        if (operation === undefined) {
+          pushMalformed("kiroshi.backend.check", "`kiroshi.backend.check` must name a declared operation of this plugin.");
+        } else {
+          check = named as QualifiedOperationName;
+          // The declarations themselves, because one with a value of a later contract is in no list above.
+          const startsIt = (declared: unknown): boolean => Array.isArray(declared) && declared.some((entry) => isRecord(entry) && entry.operation === named);
+          if (!operation.checks || startsIt(k.backend.jobs) || startsIt(k.backend.triggers)) {
+            pushMalformed("kiroshi.backend.check", "The operation that checks a target must have no `access` and `thread` `none`, and no job or trigger can name it, because the Controller alone runs it.");
           }
         }
       }
 
       const { sharedReads } = k.backend;
       if (sharedReads !== undefined) {
-        if (!Array.isArray(sharedReads) || new Set(sharedReads).size !== sharedReads.length || !sharedReads.every((name) => operations.some((operation) => operation.name === name))) {
-          issues.push({ field: "kiroshi.backend.sharedReads", message: "`kiroshi.backend.sharedReads` must list declared operations of this plugin, each once." });
+        if (!Array.isArray(sharedReads) || new Set(sharedReads).size !== sharedReads.length || !sharedReads.every((name) => typeof name === "string" && seenOps.has(name))) {
+          pushMalformed("kiroshi.backend.sharedReads", "`kiroshi.backend.sharedReads` must list declared operations of this plugin, each once.");
         }
-        if (backendContract && !acceptsVersion(backendContract, OWNED_CONTRACT_VERSION)) {
-          issues.push({ field: "kiroshi.backend.backendContract", message: `\`kiroshi.backend.sharedReads\` needs \`backendContract\` ${OWNED_CONTRACT_VERSION} or a later minor version.` });
+        if (backendContract && !atLeastVersion(backendContract, OWNED_CONTRACT_VERSION)) {
+          pushMalformed("kiroshi.backend.backendContract", `\`kiroshi.backend.sharedReads\` needs \`backendContract\` ${OWNED_CONTRACT_VERSION} or a later minor version.`);
         }
       }
 
@@ -819,7 +880,9 @@ export function validatePluginManifest(
     }
   }
 
-  if (issues.length > 0) return { ok: false, issues };
+  if (issues.length > 0) {
+    return { ok: false, issues, requiresNewerKiroshi: !hasMalformedIssue, ...(pluginId ? { pluginId } : {}) };
+  }
 
   const os = combinePlatformLists(depOsLists);
   const cpu = combinePlatformLists(depCpuLists);
@@ -852,6 +915,52 @@ export function validatePluginManifest(
       release: pluginRelease({ version, requirements, uses: [...declaredAccess], ...(places && { places }), ...(backend && { backend }) }),
     },
   };
+}
+
+/**
+ * Classifies a package's `package.json` against an optional Controller runtime:
+ * - `compatible`: valid manifest compatible with `controllerRuntime` (when supplied);
+ * - `requires_newer_kiroshi`: the only incompatibility is an unknown manifest field, an unsupported
+ *   `hostApi` or `backendContract` version, or a well-formed unknown value under a newer `backendContract`;
+ * - `invalid`: genuinely malformed or missing required structure.
+ */
+export function checkManifestCompatibility(
+  pkgJson: unknown,
+  controllerRuntime?: Pick<Runtime, "hostApi" | "backendContracts"> | null,
+  lockedDependencies: readonly LockedDependencyConstraint[] = [],
+): ManifestCompatibilityResult {
+  const validated = validatePluginManifest(pkgJson, lockedDependencies);
+  if (!validated.ok) {
+    if (validated.requiresNewerKiroshi && validated.pluginId) {
+      return {
+        status: "requires_newer_kiroshi",
+        pluginId: validated.pluginId,
+        issues: validated.issues,
+        message: `Plugin \`${validated.pluginId}\` requires a newer version of Kiroshi.`,
+      };
+    }
+    return { status: "invalid", issues: validated.issues };
+  }
+  const { manifest } = validated;
+  if (controllerRuntime) {
+    if (!satisfiesRange(controllerRuntime.hostApi, manifest.hostApi)) {
+      return {
+        status: "requires_newer_kiroshi",
+        pluginId: manifest.pluginId,
+        manifest,
+        message: `Plugin \`${manifest.pluginId}\` requires host API ${manifest.hostApi}, but this Controller provides ${controllerRuntime.hostApi}.`,
+      };
+    }
+    if (manifest.backend && !controllerRuntime.backendContracts.some((ver) => acceptsVersion(ver, manifest.backend!.backendContract))) {
+      return {
+        status: "requires_newer_kiroshi",
+        pluginId: manifest.pluginId,
+        manifest,
+        message: `Plugin \`${manifest.pluginId}\` requires backend contract ${manifest.backend.backendContract}, unsupported by this Controller.`,
+      };
+    }
+  }
+  return { status: "compatible", manifest };
 }
 
 /** The kinds of target a plugin is meant to run on: what its manifest says, or what its backend needs and addresses. */

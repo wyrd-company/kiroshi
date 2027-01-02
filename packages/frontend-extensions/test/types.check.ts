@@ -3,6 +3,8 @@
 import type {
   CheckedMessage,
   FrontendPluginDefinition,
+  HoverRowOptions,
+  LinkMenuScope,
   MenuItem,
   MountContext,
   RightPanelTabScope,
@@ -90,5 +92,24 @@ export function rowOptions(action: HTMLButtonElement, details: HTMLElement): Row
     { expanded: false },
     // @ts-expect-error tones name a state
     { tone: "red" },
+  ];
+}
+
+export function hoverWidgetsRest(hover: MountContext<"thread-hover-widget">, details: MountContext<"thread-details-widget">): Promise<void> {
+  // @ts-expect-error only a hover widget waits for the pointer to rest
+  details.host.afterRest();
+  return hover.host.afterRest();
+}
+
+// @ts-expect-error a hover row holds no control
+export const pressableHoverRow: HoverRowOptions = { label: "Bookmarks", activate() {} };
+
+export function linksSayWhichKindTheyAre({ link, thread }: LinkMenuScope): unknown[] {
+  return [
+    link.kind === "web" ? link.url : link.path,
+    // @ts-expect-error a file link has no address
+    link.kind === "file" && link.url,
+    // @ts-expect-error a link outside a conversation has no thread
+    thread.threadId,
   ];
 }

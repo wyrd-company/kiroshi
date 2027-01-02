@@ -17,6 +17,7 @@ import { classifyServerFailure, endPairing, idKey, isApiValue, markSessionRevoke
 import { createDpopProof, fileCredentialStore, generateDpopKey, memoryCredentialStore, T3Client } from "@wyrd-company/t3code-lib";
 
 import { deleteRecord, heldRecord, logFailure, privateDirectory, readRecord, writeRecord } from "./store.mjs";
+import { scopeThreadCommand } from "./thread-command-scope.mjs";
 import { createSafeFetch, createSafeWebSocket, DestinationError, readSafe401Classification } from "./transport.mjs";
 
 const PROBE_MS = 5_000;
@@ -155,22 +156,11 @@ export function createLibraryConnector(policy, { probeMs = PROBE_MS } = {}) {
           );
         },
         readThread: (threadId, signal) => client.rpc.call("orchestration.getThreadProjection", { threadId }, signal),
-        threadCommand: (threadId, command, args, signal) => {
-          if (typeof command !== "string" || command.trim().length === 0) {
-            throw new PairingError(400, "invalid_input", "Provide a non-empty thread command name.", { reason: "malformed_request" });
-          }
-          if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args))) {
-            throw new PairingError(400, "invalid_input", "Thread command args must be a JSON object when provided.", { reason: "malformed_request" });
-          }
-          const extra = args ?? {};
-          // Pin the verified threadId and command type last so caller args cannot redirect to another thread.
-          const payload = {
-            ...extra,
-            type: command,
-            commandId: typeof extra.commandId === "string" && extra.commandId.trim().length > 0 ? extra.commandId : randomUUID(),
-            threadId,
-          };
-          return client.rpc.call("orchestration.dispatchCommand", payload, signal);
+        // `scope` is the verified `{ environmentId, threadId }`; the command can act only in that thread.
+        threadCommand: async (scope, command, args, signal) => {
+          const scoped = scopeThreadCommand(scope, command, args);
+          if (!scoped.ok) throw new PairingError(400, "invalid_input", scoped.message, { reason: scoped.reason });
+          return client.rpc.call("orchestration.dispatchCommand", scoped.payload, signal);
         },
         close: () => client.close(),
       };
@@ -691,7 +681,7 @@ export function createPairings({ dir, policy, probeMs = PROBE_MS, connector = cr
           if (typeof holder.connection.threadCommand !== "function") {
             throw new PairingError(502, "backend_failed", "The T3 Code server connector does not support thread commands.");
           }
-          return holder.connection.threadCommand(threadId, command, args, combinedSignal);
+          return holder.connection.threadCommand({ environmentId, threadId }, command, args, combinedSignal);
         }
         throw new PairingError(400, "invalid_input", `Unsupported thread operation ${operation}.`, { reason: "malformed_request" });
       };

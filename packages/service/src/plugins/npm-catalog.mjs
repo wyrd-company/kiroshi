@@ -1,4 +1,4 @@
-import { createCache, hasKeyword, KEYWORD, publishedPlugin, releaseIn } from "./listing.mjs";
+import { createCache, hasKeyword, inspectPublishedRelease, KEYWORD, latestCompatibility, publishedPlugin, releaseIn } from "./listing.mjs";
 import { isNpmPackageName, NPM, NPM_REGISTRY, npmSha512, PackageSourceError, readSiteJson } from "./sources.mjs";
 
 const KEYWORD_SEARCH = `keywords:${KEYWORD}`;
@@ -57,7 +57,7 @@ async function weeklyDownloads(name) {
 }
 
 /** npm is the Controller's built-in source. The cache is shared by owners of this Controller. */
-export function createNpmCatalog({ clock = Date.now } = {}) {
+export function createNpmCatalog({ clock = Date.now, controllerRuntime = null } = {}) {
   const listings = new Map();
   const latest = new Map();
   const releases = new Map();
@@ -134,7 +134,7 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
     /** The version that a package's `latest` tag names and when it was published, or undefined when there is no such package. */
     async latest(name) {
       const record = await cached(latest, name, 256, () => readVersion(name));
-      return record && { version: record.version, publishedAt: record.publishedAt };
+      return record && latestCompatibility(name, record, controllerRuntime);
     },
 
     list: (query) => cached(listings, query, 32, () => list(query)),
@@ -148,7 +148,13 @@ export function createNpmCatalog({ clock = Date.now } = {}) {
       const record = await readVersion(name, version);
       if (!record) throw new PackageSourceError("unknown_version", "That version is no longer available from npm.");
       const release = await publishedRelease(name, record);
-      if (!release) throw new PackageSourceError("invalid_package", "That version does not publish a valid Kiroshi plugin.");
+      if (!release) {
+        const inspected = inspectPublishedRelease("npm", name, record, controllerRuntime);
+        if (inspected.status === "requires_newer_kiroshi") {
+          throw new PackageSourceError("incompatible_upgrade", inspected.message, 409, { pluginId: inspected.pluginId });
+        }
+        throw new PackageSourceError("invalid_package", "That version does not publish a valid Kiroshi plugin.");
+      }
       return release;
     },
   };

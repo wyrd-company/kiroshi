@@ -1,0 +1,40 @@
+$schema: https://refinery.systems/ontology/decision-record
+title: Update Agents from the Controller with local execution and recovery
+relationships:
+  related-to:
+    - devcontainer-feature-under-s6
+    - service-distribution
+    - service-protocol
+    - service-roles
+description: >-
+  A Kiroshi release can require updating Agents across many long-lived Dev Containers. Restarting an Agent interrupts its connection to the Controller, while rebuilding a container also stops T3 Code and every active thread inside it. A team needs one-button fleet updates from the Controller after upgrading the Controller, without losing active plugin work, without taking down the entire fleet if a release fails to start, and without blocking teams that trigger updates from their own container automation.
+considered-options:
+  "1": >-
+    **Local Feature command alone:** The service user runs `kiroshi-update` inside each container. A replacement container starts the release its image supplies and reports any difference from the last successful selection.
+  "2": >-
+    **Controller-initiated canary rollout backed by the local Feature updater and local recovery:** A service owner triggers updates for eligible Dev Container Agents from one button on the Controller's Servers page (or one server at a time from its menu), targeting the Controller's exact running version. The Controller updates one canary server first and advances to the remaining eligible servers only after that canary commits its s6 trial to `current` and reconciles on the target version (confirmed ready if it was confirmed before the update). Each Agent runs the local `kiroshi-update` updater for staging, integrity verification, idle handoff, single-shot s6 trial and automatic offline rollback. The local CLI stays available for standalone use and external team automation, which reads the Controller's running version from the existing unauthenticated `GET /healthz` endpoint so Agents always update after the Controller.
+  "3": >-
+    **Controller pushes Agent binaries over the Agent WebSocket:** The Controller downloads and streams Agent archives and Node.js runtimes directly to each Agent without a local updater.
+  "4": >-
+    **Autonomous Agent polling:** Each Agent watches a release channel on its own schedule and self-updates without waiting for the Controller or an owner.
+  "5": >-
+    **Preserve local selections across container rebuilds:** Store the chosen Agent executable inside the persistent state volume or mounted home directory so rebuilds keep the local update.
+decision-outcome:
+  chosen-option: 2
+  justification: >-
+    Running a manual command in every container does not scale to a fleet of workspaces, whereas pushing binaries directly or letting Agents poll independently breaks trust boundaries, risks updating Agents ahead of the Controller, or leaves hosts stranded when a new release fails to reconnect. Triggering updates from the Controller while keeping execution and recovery local gives owners one-button convenience without weakening host safety. Only a service owner can start an update, and the change is recorded in Controller Activity. Each Agent accepts an update request only from its authenticated, pinned Controller, targets only the exact semantic version the Controller runs, and delegates to the fixed local `kiroshi-update` helper with no shell interpolation or arbitrary package source. Updating one canary server first prevents a defective release from hitting every workspace at once: if the canary fails to start or rolls back, the rollout halts before touching the remaining servers. Keeping staging, idle handoff, s6 trial supervision and offline rollback inside the local Feature installation ensures that a broken candidate restores the previous working release automatically even if the Controller or npm registry is unreachable, and keeps the local CLI working identically for external automation. Keeping the Agent installation tree at `/opt/kiroshi` in the container layer, outside mounted home directories and the state volume, preserves one source of truth on container rebuilds while local selections survive plain container restarts. The [distribution design](../technical-designs/service-distribution.yml) and [service protocol](../technical-designs/service-protocol.yml) define the rollout, handoff, recovery and protocol messages.
+expected-outcomes:
+  positive:
+    - >-
+        A service owner updates all eligible Dev Container Agents from the Controller with one button after upgrading the Controller, while T3 Code servers and running threads stay up.
+    - >-
+        One-at-a-time canary gating stops a broken release after a single server, and automatic local rollback restores the previous working Agent offline without manual intervention.
+    - >-
+        External team automation keeps the same local `kiroshi-update` CLI and reads the Controller's exact running version from the unauthenticated `GET /healthz` endpoint to sequence Agent updates after the Controller.
+    - >-
+        A newly built image can advance a floating release or restore an exact pin; a mounted home directory cannot override either choice.
+  negative:
+    - >-
+        Pre-0.8.0 Agents and installations outside the revised Dev Container Feature cannot run remote updates from the Controller and still require one final local update or image rebuild.
+    - >-
+        A local update survives container restarts but reverts to the image's version when a container is replaced, where the Controller flags it as behind and offers the button again.

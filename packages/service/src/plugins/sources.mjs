@@ -50,12 +50,13 @@ export function npmSha512(integrity) {
 
 export class PackageSourceError extends Error {
   /** `retryAfterMs` is for how long the source wants no more requests, or null when it refused them without a time. */
-  constructor(code, message, status = 400, { retryAfterMs } = {}) {
+  constructor(code, message, status = 400, { retryAfterMs, pluginId } = {}) {
     super(message);
     this.name = "PackageSourceError";
     this.code = code;
     this.status = status;
     this.retryAfterMs = retryAfterMs;
+    this.pluginId = pluginId;
   }
 }
 

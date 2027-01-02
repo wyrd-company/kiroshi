@@ -18,6 +18,7 @@ import type {
   FieldEntry,
   GroupMenuScope,
   Identifier,
+  LinkMenuScope,
   T3CodeId,
   MenuDeclaration,
   MenuItemLabel,
@@ -53,7 +54,10 @@ export const EXTENSION_POINTS = [...EXTENSION_POINTS_THROUGH_13, ...INLINE_POINT
 export const VIEW_POINTS = [...VIEW_POINTS_THROUGH_13, ...INLINE_POINTS] as const;
 
 /** The contract version the current extension runtime implements. */
-export const CONTRACT_VERSION = "1.4" satisfies ContractVersion;
+export const CONTRACT_VERSION = "1.5" satisfies ContractVersion;
+
+/** How long the pointer rests on a thread before `afterRest` lets a hover widget ask its backend. */
+export const HOVER_REST_MS = 150;
 
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;
@@ -76,8 +80,10 @@ export interface ScopeByPoint {
   readonly "thread-header": ThreadScope;
   readonly "composer-above": ThreadScope;
   readonly "cite-button": ThreadScope;
+  readonly "thread-hover-widget": ThreadScope;
   readonly "thread-menu": ThreadScope;
   readonly "group-menu": GroupMenuScope;
+  readonly "link-menu": LinkMenuScope;
   readonly "message-check": MessageCheckScope;
 }
 
@@ -227,6 +233,14 @@ export interface TextField {
   setError(message: string): void;
 }
 
+/** One line of text in the thread's hover popup. */
+export interface HoverRowOptions {
+  readonly icon?: string;
+  readonly label: string;
+  readonly value?: string;
+  readonly tone?: "warning" | "error";
+}
+
 /** Optional DOM helpers since 1.4. The plugin decides what to mount. */
 export interface ViewParts {
   row(options?: RowOptions): HTMLElement;
@@ -235,6 +249,8 @@ export interface ViewParts {
   textField(options: TextFieldOptions): TextField;
   menu(anchor: HTMLElement, items: readonly MenuItem[]): () => void;
   popup(anchor: HTMLElement, content: HTMLElement): () => void;
+  /** A line like T3 Code's own in the hover popup of a thread. It shows text and holds no control. Since 1.5. */
+  hoverRow?(options: HoverRowOptions): HTMLElement;
 }
 
 export interface SignInContext {
@@ -308,6 +324,15 @@ export interface SidebarPageHost extends ContributionHost {
 
 export interface RightPanelTabHost extends ContributionHost {
   close(): void;
+}
+
+export interface ThreadHoverWidgetHost extends ContributionHost {
+  /**
+   * Resolves once the pointer has stayed on the row for 150 ms, counted from `mount`, or at once when that
+   * time has passed. Await it before a call to your backend, so that passing over rows asks for nothing.
+   * Rejects with an `AbortError` when the popup closes or moves to another thread first.
+   */
+  afterRest(): Promise<void>;
 }
 
 export interface ComposerButtonHost extends ContributionHost {
@@ -419,6 +444,8 @@ export interface HostByPoint {
   readonly "composer-above": ContributionHost;
   /** Composer text calls here address the citation comment. */
   readonly "cite-button": ComposerButtonHost;
+  /** What a widget shows is for reading. Put anything to press in a `thread-details-widget` or a tab. */
+  readonly "thread-hover-widget": ThreadHoverWidgetHost;
   readonly "message-check": MessageCheckHost;
 }
 
@@ -560,10 +587,12 @@ export type Contribution =
   | ViewContribution<"message-action">
   | ViewContribution<"composer-above">
   | ViewContribution<"thread-header">
+  | ViewContribution<"thread-hover-widget">
   | ComposerBelowContribution
   | CiteButtonContribution
   | MenuContribution<"thread-menu">
   | MenuContribution<"group-menu">
+  | MenuContribution<"link-menu">
   | MessageCheckContribution
   | ThreadFieldContribution;
 

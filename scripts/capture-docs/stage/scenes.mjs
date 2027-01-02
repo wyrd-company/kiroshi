@@ -231,7 +231,10 @@ const scenes = {
     await sleep(1_200);
     await openSurface(p, "Bookmarks");
     await openDetails(p);
-    await p.getByText("I recorded what we decided").hover();
+    // The action under the message shows while it has the focus, and the popup while the pointer is on its thread.
+    await p.locator("[data-kiroshi-action]").last().focus();
+    await p.getByText("Faster product search", { exact: true }).first().hover();
+    await p.locator("[data-kiroshi-hover-row]").waitFor();
     await sleep(600);
     const row = (text) => p.locator("[data-kiroshi-row]").filter({ hasText: text });
     const numbered = [
@@ -244,6 +247,7 @@ const scenes = {
       [7, row("The build of this branch failed").last()],
       [8, p.locator("[data-kiroshi-action]").last()],
       [9, p.getByRole("button", { name: "Checks", exact: true }).last()],
+      [10, p.locator("[data-kiroshi-hover-row]").last()],
     ];
     for (const [number, place, right = 0] of numbered) {
       const { x, y, width } = await place.boundingBox();

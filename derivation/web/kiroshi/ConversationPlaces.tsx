@@ -7,6 +7,7 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { createComposerButtonScope, createMessageActionScope, type MessageActionScope, type ThreadScope } from "../frontend-extensions/index.ts";
 import { useVisibleContributions } from "./activation-react.ts";
+import { LinkMenus } from "./ConversationMenus.tsx";
 import { ContributionView } from "./ThreadContributions.tsx";
 
 export const Conversation = createContext<ThreadScope | null>(null);
@@ -24,7 +25,7 @@ export function ConversationScope({ environmentId, threadId, projectId, isServer
     project: projectId === null ? null : { environmentId, projectId },
     isServerThread,
   }), [environmentId, threadId, projectId, isServerThread]);
-  return <Conversation value={scope}><ComposerHandleContext value={composerRef}>{children}</ComposerHandleContext></Conversation>;
+  return <Conversation value={scope}><ComposerHandleContext value={composerRef}><LinkMenus scope={scope}>{children}</LinkMenus></ComposerHandleContext></Conversation>;
 }
 
 // A mount can start empty and change its mind, including inside a shadow root.

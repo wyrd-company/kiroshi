@@ -143,7 +143,7 @@ async function exerciseIdentity(protocolVersion) {
       );
     }
 
-    const { createLiveActivation, kiroshiMemoryKey } = await loadFrontendRuntime(scratch);
+    const { createLiveActivation, KIROSHI_API_VERSION, kiroshiMemoryKey } = await loadFrontendRuntime(scratch);
     const storage = memoryStorage();
     storage.setItem(kiroshiMemoryKey(controller.origin), JSON.stringify({ session }));
     const versionsSent = [];
@@ -175,7 +175,7 @@ async function exerciseIdentity(protocolVersion) {
       assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { threadId, identity: IDENTITY });
     }
     assert.equal(readdirSync(records).length, ids.length);
-    assert.deepEqual([...new Set(versionsSent)], [API_VERSION], "the version does not follow from the form of an ID");
+    assert.deepEqual([...new Set(versionsSent)], [KIROSHI_API_VERSION], "the version does not follow from the form of an ID");
   } finally {
     activation?.close();
     for (const { socket } of eventSockets) socket.close();

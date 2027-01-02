@@ -167,8 +167,8 @@ export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
 export const INTERRUPTION_REASONS = ["access_revoked", "withdrawn", "agent_revoked", "server_lost", "connection_lost", "controller_restart"] as const;
 export type InterruptionReason = (typeof INTERRUPTION_REASONS)[number];
 
-/** Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), `connection_exists` (the name belongs to a connection that every plugin can call, or to one of a plugin), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path. A caller of an earlier version, which can register and remove a connection that every plugin can call, receives `policy_in_use` in place of `connection_exists` and of the three for a secret; the others answer only requests that API 1.3 adds. */
-export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session", "exposure_unconfirmed", "revision_conflict", "managed_policy", "invalid_package", "unknown_user", "source_exists", "unknown_source", "source_refused", "unknown_connection", "connection_exists", "secret_refused", "secret_changed", "secret_unreadable"] as const;
+/** Why the Controller refused a change. The error names the policies, bindings, targets or Agents involved. API 1.2 adds `exposure_unconfirmed` (what the change exposes is not what the caller confirmed), `revision_conflict` (the `assignment` or the `team-base`, as `names` says, changed since the caller read it), `managed_policy` (the Controller manages the policy, and `plugin.place` changes it), `invalid_package` (the package holds no valid plugin, or its bytes differ from its integrity hash) and `unknown_user`. A caller of an earlier version receives `policy_in_use` in place of `managed_policy`; the others answer only requests that API 1.2 adds. API 1.3 adds `source_exists` and `unknown_source` (the organization is a source already, or is none), `source_refused` (GitHub knows no such organization, or the token cannot read its packages), `unknown_connection` (the plugin declares no such connection), `connection_exists` (the name belongs to a connection that every plugin can call, or to one of a plugin), and, for a secret, `secret_refused` (OpenBao or Vault does not let Kiroshi write it), `secret_changed` (someone replaced it there since Kiroshi wrote it) and `secret_unreadable` (nothing can be read at the path and key given). The last three name the source or connection, and the message names the path. A caller of an earlier version, which can register and remove a connection that every plugin can call, receives `policy_in_use` in place of `connection_exists` and of the three for a secret; the others answer only requests that API 1.3 adds. API 1.7 adds `update_in_progress` (the Controller is updating servers already), `no_servers_to_update` (no server that the request names can be updated from the Controller and is behind it) and `no_update_in_progress` (there is no update of servers to cancel), which answer only requests that API 1.7 adds. */
+export const REFUSAL_REASONS = ["policy_in_use", "plugin_in_policy", "incompatible_upgrade", "runtime_unknown", "unknown_policy", "unknown_plugin", "unknown_version", "unknown_agent", "unknown_binding", "agent_not_pending", "stale_confirmation", "identity_unreported", "identity_in_use", "unknown_session", "exposure_unconfirmed", "revision_conflict", "managed_policy", "invalid_package", "unknown_user", "source_exists", "unknown_source", "source_refused", "unknown_connection", "connection_exists", "secret_refused", "secret_changed", "secret_unreadable", "update_in_progress", "no_servers_to_update", "no_update_in_progress"] as const;
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 export interface InvalidInputError {
@@ -338,13 +338,20 @@ export interface SubscribeData {
   readonly topic: "data";
 }
 
+/** API 1.7. Subscribes to changes of a server rollout and of the update state of Agents. Only the user session of a service owner may subscribe. */
+export interface SubscribeServers {
+  readonly type: "subscribe";
+  readonly subscriptionId: Identifier;
+  readonly topic: "servers";
+}
+
 export interface Unsubscribe {
   readonly type: "unsubscribe";
   readonly subscriptionId: Identifier;
 }
 
 /** A message a caller sends on the event WebSocket. */
-export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeData | Unsubscribe;
+export type ClientMessage = ClientHello | SubscribeThread | SubscribeAvailability | SubscribeConfiguration | SubscribePlugins | SubscribeData | SubscribeServers | Unsubscribe;
 
 export interface ServerWelcome {
   readonly type: "welcome";
@@ -420,7 +427,15 @@ export interface PersonDataEvent {
   readonly owner: "person";
 }
 
-export type Event = ThreadEvent | AvailabilityEvent | ConfigurationEvent | PluginsEvent | ThreadDataEvent | TeamDataEvent | PersonDataEvent;
+/** API 1.7. A server rollout or the update state of an Agent changed. It carries no detail; the caller reloads `GET /v1/agents`. */
+export interface ServersEvent {
+  readonly topic: "servers";
+  readonly change: "rollout_updated" | "agent_updated";
+  readonly agentId?: Name;
+  readonly rolloutId?: Identifier;
+}
+
+export type Event = ThreadEvent | AvailabilityEvent | ConfigurationEvent | PluginsEvent | ThreadDataEvent | TeamDataEvent | PersonDataEvent | ServersEvent;
 
 /** One event. `seq` starts at 1 for each subscription and increases by one, so a gap cannot pass unnoticed. */
 export interface EventMessage {
@@ -542,6 +557,57 @@ export interface PluginVersion {
   readonly version: PackageVersion;
 }
 
+/** API and Agent protocol 1.7. Whether the Controller can update an Agent: `devcontainer-feature` when the Agent runs from a Kiroshi Dev Container Feature that can restore the release before, and `none` otherwise. */
+export type AgentUpdateSupport = "devcontainer-feature" | "none";
+
+/** API and Agent protocol 1.7. Names one attempt to update one Agent, such as a UUID: letters, digits, `_` and `-`, beginning with a letter or digit, so it is never read as an option of a command. */
+export type UpdateAttemptId = string;
+
+/** API 1.7. Where an Agent is in an update. `queued`, `staging`, `waiting_idle` and `restarting` go on. The others are final: `succeeded`, `rolled_back` (the release before runs again), `failed`, `deferred` (still busy after the wait), `timed_out`, `disconnected` (its connection was lost before it restarted) and `cancelled`. */
+export type AgentUpdatePhase = "queued" | "staging" | "waiting_idle" | "restarting" | "succeeded" | "rolled_back" | "failed" | "deferred" | "timed_out" | "disconnected" | "cancelled";
+
+/** API 1.7. The update of an Agent that runs, or the last one. */
+export interface AgentUpdateState {
+  readonly phase: AgentUpdatePhase;
+  readonly targetVersion: PackageVersion;
+  readonly attemptId: UpdateAttemptId;
+  /** Why it ended, when it did not succeed: a code such as `busy`, or what the Agent said of the failure. */
+  readonly reason?: Message;
+  readonly updatedAt: Timestamp;
+}
+
+/** API 1.7. `running` and `cancelling` go on. The others are final: `completed` (every server was updated), `completed_with_failures`, `halted` (the first server was not updated, so no other was touched), `cancelled` and `interrupted` (the Controller restarted). */
+export type ServerRolloutPhase = "running" | "cancelling" | "completed" | "completed_with_failures" | "halted" | "cancelled" | "interrupted";
+
+/** API 1.7. An update of Agents to the version the Controller runs, one Agent first and then the rest. It answers `POST /controller/update-servers`, `POST /controller/update-servers/cancel` and `POST /controller/agents/{agentId}/update`, each for a service owner. */
+export interface ServerRollout {
+  readonly rolloutId: Identifier;
+  readonly phase: ServerRolloutPhase;
+  /** Present exactly when the phase is `interrupted`. */
+  readonly reason?: "controller_restart";
+  readonly targetVersion: PackageVersion;
+  /** The Agent updated first, or the only one. */
+  readonly canaryAgentId: Name;
+  /** How many of `agents` are in which phases. `updating` counts `staging`, `waiting_idle` and `restarting`, and `failed` every final phase but `succeeded` and `cancelled`. */
+  readonly counts: {
+    readonly total: number;
+    readonly queued: number;
+    readonly updating: number;
+    readonly succeeded: number;
+    readonly failed: number;
+    readonly cancelled: number;
+  };
+  readonly agents: readonly {
+    readonly agentId: Name;
+    readonly updateState: AgentUpdateState;
+  }[];
+}
+
+/** API 1.7. `POST /controller/update-servers/cancel`, for a service owner: starts no further server and stops each that has not begun to restart. With `force`, or when sent again while the rollout is `cancelling`, servers that do not answer are given up. */
+export interface ServerRolloutCancel {
+  readonly force?: boolean;
+}
+
 /** An Agent as **Agents** shows it. */
 export interface AgentRecord {
   readonly agentId: Name;
@@ -558,6 +624,10 @@ export interface AgentRecord {
   readonly reason?: ReadinessReason;
   /** Since 1.6, whether the connected Agent has its own authenticated session on the approved server. */
   readonly ownSession?: boolean;
+  /** Since 1.7, what the Agent last reported. Without it the Controller cannot update the Agent, as with `none`. */
+  readonly updateSupport?: AgentUpdateSupport;
+  /** Since 1.7, for a service owner: the Agent's update that runs, or the last one. */
+  readonly updateState?: AgentUpdateState;
   /** The revision the Agent last acknowledged and the plugins it last reported active, which lag the current assignment while it is disconnected. */
   readonly acknowledged?: {
     readonly revision: Revision;
@@ -573,6 +643,10 @@ export interface AgentRecord {
 /** `GET /v1/agents`. */
 export interface AgentList {
   readonly revision: Revision;
+  /** Since 1.7, the version of Kiroshi that the Controller runs. */
+  readonly controllerVersion?: PackageVersion;
+  /** Since 1.7, for a service owner: the update of servers that runs, or the last one. */
+  readonly rollout?: ServerRollout;
   readonly agents: readonly AgentRecord[];
 }
 
@@ -1084,10 +1158,33 @@ export interface NamedSetting {
   readonly title?: string;
 }
 
-/** API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` that a service owner gets with each plugin in `GET /plugins`, which is null when there is none. Nobody else is told of a newer version. */
+/** API 1.3. A newer `latest` version of an installed plugin's package at the source it came from, higher than the pinned one. In `GET /plugins`, a service owner gets `update` when this Kiroshi can install that version, or `null`. API 1.7 adds `incompatibleUpdate`, which a service owner gets when that version needs a newer Kiroshi, or `null`; a caller of an earlier version, or of none, does not get it. Nobody else is told of a newer version. */
 export interface PluginUpdate {
   readonly version: PackageVersion;
   readonly publishedAt: Timestamp;
+}
+
+/** API 1.7. How the last look at a source for newer versions ended. `checked` when it answered, `rate_limited` when it wants no more requests for now, `unreachable` when it did not answer, and `refused` when it did not accept the token. */
+export interface PluginUpdateSource {
+  readonly source: PluginSource;
+  readonly state: "checked" | "rate_limited" | "unreachable" | "refused";
+  /** With `rate_limited`, when the Controller asks the source again. */
+  readonly retryAt?: Timestamp;
+  readonly message?: Message;
+}
+
+/** API 1.7. What `GET /plugins` adds beside its plugins for a service owner: when the Controller last looked for newer versions, or `null` before the first look, and how that ended at each source. */
+export interface PluginUpdateStatus {
+  readonly lastCheckedAt: Timestamp | null;
+  readonly updateSources: readonly PluginUpdateSource[];
+}
+
+/** API 1.7. Answers `POST /plugins/check-updates` with `{}`, for a service owner, which looks at each source now, except one that wants no more requests yet. */
+export interface PluginUpdateCheckResult {
+  readonly checkedAt: Timestamp;
+  /** How many installed plugins have an `update` or an `incompatibleUpdate` now. */
+  readonly updatesFound: number;
+  readonly sources: readonly PluginUpdateSource[];
 }
 
 /** API 1.3. `POST /plugins/stage` for a newer version of an installed plugin, for a service owner: fetches it from the source the plugin came from and checks it, and runs nothing. Refused as staging a listed package is, and with `unknown_plugin` when the plugin is not installed and `incompatible_upgrade` when the version is not newer. */
@@ -1722,6 +1819,43 @@ export interface AuthenticationFailed {
   readonly reason: "unknown_key" | "bad_signature" | "pending" | "rejected" | "revoked";
 }
 
+/** Protocol 1.7. How an update ended after the Agent restarted. `rolled_back` when the new release did not start and the one before runs again. */
+export interface AgentUpdateOutcome {
+  readonly attemptId: UpdateAttemptId;
+  readonly targetVersion: PackageVersion;
+  readonly result: "succeeded" | "rolled_back" | "failed";
+  /** Why it did not succeed. */
+  readonly reason?: Message;
+  readonly runningVersion: PackageVersion;
+}
+
+/** Protocol 1.7. Controller: update to this version of Kiroshi. Sent only to a reconciled Agent whose `updateSupport` is `devcontainer-feature`. An Agent works on one attempt at a time, answers a repeated `attemptId` with its current status, and another one with `failed` and the reason `update_in_progress`. */
+export interface AgentUpdate {
+  readonly type: "agent_update";
+  readonly attemptId: UpdateAttemptId;
+  readonly targetVersion: PackageVersion;
+  /** The Agent does not begin to restart for this attempt after it. */
+  readonly deadlineAt: Timestamp;
+}
+
+/** Protocol 1.7. Controller: give this attempt up. It has no effect once the Agent restarts for it. */
+export interface AgentUpdateCancel {
+  readonly type: "agent_update_cancel";
+  readonly attemptId: UpdateAttemptId;
+}
+
+/** Protocol 1.7. Agent: where an attempt is. `succeeded` comes from the new release, once it is kept and reconciled. */
+export interface AgentUpdateStatus {
+  readonly type: "agent_update_status";
+  readonly attemptId: UpdateAttemptId;
+  readonly phase: "staging" | "waiting_idle" | "restarting" | "deferred" | "cancelled" | "failed" | "succeeded";
+  /** Why it did not go on: a code such as `busy`, or what went wrong. */
+  readonly reason?: Message;
+  /** With the reason `update_in_progress`, the attempt the Agent works on. */
+  readonly activeAttemptId?: UpdateAttemptId;
+  readonly runningVersion?: PackageVersion;
+}
+
 /** Agent, first after authentication: its runtime, its current reach, its server, what it has installed, the journal reports and termination reports it has not delivered, and the deletion acknowledgements it owes. */
 export interface Report {
   readonly type: "report";
@@ -1732,6 +1866,10 @@ export interface Report {
   readonly journal: readonly JournalReport[];
   readonly terminated: readonly TerminationReport[];
   readonly deletions: readonly DeletionAck[];
+  /** Protocol 1.7. Without it the Controller cannot update the Agent, as with `none`. */
+  readonly updateSupport?: AgentUpdateSupport;
+  /** Protocol 1.7. How the last update ended, sent with each report so that a lost connection never loses it. */
+  readonly lastUpdateOutcome?: AgentUpdateOutcome;
 }
 
 /** Controller: acknowledges the reports it recorded and sends the Agent's approval, approved server identity, whole effective assignment at the current revision, the pairings it may hold and those it must end. */
@@ -1999,10 +2137,10 @@ export interface ProtocolError {
 }
 
 /** A message an Agent sends. */
-export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | ToolCall | ToolCancel | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | ThreadOutcome | Result | Terminated | CheckResult | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
+export type AgentMessage = Hello | VersionMismatch | Enroll | Authenticate | Report | Reconciled | AgentHeartbeat | AssignmentAck | PackageRequest | ToolCall | ToolCancel | DispatchAccepted | DispatchRefused | HostRequest | HostOutcome | ThreadOutcome | Result | Terminated | CheckResult | AgentUpdateStatus | ThreadEventMessage | Paired | PairingFailed | PairingEnded | SessionRejected | ProtocolError;
 
 /** A message the Controller sends. */
-export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | ToolDispatch | ToolResult | HostPerform | ThreadPerform | Resume | Cancel | Check | Pair | EndPairing | Revoke | ProtocolError;
+export type ControllerMessage = Welcome | VersionMismatch | Enrolled | EnrollmentRefused | Authenticated | AuthenticationFailed | Reconcile | ControllerHeartbeat | Assignment | PackageChunk | Dispatch | ToolDispatch | ToolResult | HostPerform | ThreadPerform | Resume | Cancel | Check | AgentUpdate | AgentUpdateCancel | Pair | EndPairing | Revoke | ProtocolError;
 
 /** `MAJOR.MINOR`. */
 export const API_VERSION_PATTERN = new RegExp("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "u");

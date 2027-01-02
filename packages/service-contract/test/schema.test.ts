@@ -244,6 +244,66 @@ describe("the schemas", () => {
     assert.equal(isAgentValue("AssignedPlugin", earlier, "1.6"), false);
   });
 
+  it("defines updates of servers and checks for plugin updates only from 1.7", () => {
+    const attemptId = "6f0c2c0e-6b7e-4b0e-9c50-0a8f2f0d7e11";
+    const updatedAt = "2027-01-02T09:00:00Z";
+    const updateState = { phase: "staging", targetVersion: "0.8.1", attemptId, updatedAt };
+    const counts = { total: 1, queued: 0, updating: 1, succeeded: 0, failed: 0, cancelled: 0 };
+    const rollout = { rolloutId: "rollout-1", phase: "running", targetVersion: "0.8.1", canaryAgentId: "agent-a", counts, agents: [{ agentId: "agent-a", updateState }] };
+    const earlierAgent = { agentId: "agent-a", name: "Devbox", state: "approved", server: { environmentId: "env-a", label: "Devbox", platform: "linux" }, fingerprint: "SHA256:x", tags: [], connected: true, ready: true };
+    const earlierList = { revision: 1, agents: [earlierAgent] };
+    const source = { source: "github:acme", state: "rate_limited", retryAt: updatedAt, message: "GitHub wants no more requests for now." };
+    const runtime = { platform: "linux", arch: "x64", node: "26.15.1", kiroshi: "0.8.0", hostApi: "1.1.0", backendContracts: ["1.6"] };
+    const earlierReport = { type: "report", runtime, reach: ["agent"], server: { state: "unconfirmed" }, installed: [], journal: [], terminated: [], deletions: [] };
+    const outcome = { attemptId, targetVersion: "0.8.1", result: "rolled_back", reason: "The new release did not start.", runningVersion: "0.8.0" };
+    const added: readonly (readonly ["api" | "agent", string, unknown])[] = [
+      ["api", "ClientMessage", { type: "subscribe", subscriptionId: "s", topic: "servers" }],
+      ["api", "ServerMessage", { type: "event", subscriptionId: "s", seq: 1, event: { topic: "servers", change: "rollout_updated", rolloutId: "rollout-1" } }],
+      ["api", "AgentList", { ...earlierList, controllerVersion: "0.8.1" }],
+      ["api", "AgentList", { ...earlierList, rollout }],
+      ["api", "AgentList", { revision: 1, agents: [{ ...earlierAgent, updateSupport: "devcontainer-feature" }] }],
+      ["api", "AgentList", { revision: 1, agents: [{ ...earlierAgent, updateState }] }],
+      ["api", "ServerRollout", rollout],
+      ["api", "ServerRollout", { ...rollout, phase: "interrupted", reason: "controller_restart" }],
+      ["api", "ServerRolloutCancel", {}],
+      ["api", "ServerRolloutCancel", { force: true }],
+      ["api", "PluginUpdateStatus", { lastCheckedAt: null, updateSources: [] }],
+      ["api", "PluginUpdateCheckResult", { checkedAt: updatedAt, updatesFound: 2, sources: [{ source: "npm", state: "checked" }, source] }],
+      ["agent", "AgentMessage", { ...earlierReport, updateSupport: "none" }],
+      ["agent", "AgentMessage", { ...earlierReport, lastUpdateOutcome: outcome }],
+      ["agent", "AgentMessage", { type: "agent_update_status", attemptId, phase: "deferred", reason: "busy" }],
+      ["agent", "ControllerMessage", { type: "agent_update", attemptId, targetVersion: "0.8.1", deadlineAt: updatedAt }],
+      ["agent", "ControllerMessage", { type: "agent_update_cancel", attemptId }],
+    ];
+    const accepts = { api: isApiValue, agent: isAgentValue };
+    const schemas = { api, agent };
+    for (const [document, definition, value] of added) {
+      assert.ok(ajv.getSchema(`${schemas[document].$id}#/$defs/${definition}`)!(value), `${definition}: ${JSON.stringify(value)}`);
+      for (const version of ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]) assert.equal(accepts[document](definition, value, version), version === "1.7", `${definition} in ${version}: ${JSON.stringify(value)}`);
+    }
+    for (const version of ["1.0", "1.6", "1.7"]) {
+      assert.equal(isApiValue("AgentList", earlierList, version), true, `a list without the members of 1.7 in ${version}`);
+      assert.equal(isAgentValue("AgentMessage", earlierReport, version), true, `a report without the members of 1.7 in ${version}`);
+    }
+  });
+
+  it("refuses the refusal reasons of 1.7 in every earlier version", () => {
+    const refused = (reason: string) => ({ code: "refused", message: "Refused.", reason, names: [] });
+    for (const version of ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]) {
+      for (const reason of ["update_in_progress", "no_servers_to_update", "no_update_in_progress"]) {
+        for (const [definition, value] of [["RefusedError", refused(reason)], ["ErrorResponse", { error: refused(reason) }]] as const) assert.equal(isApiValue(definition, value, version), version === "1.7", `${reason} as ${definition} in ${version}`);
+      }
+      assert.equal(isApiValue("ErrorResponse", { error: refused("policy_in_use") }, version), true, `policy_in_use in ${version}`);
+    }
+  });
+
+  it("takes only a plain version and an attempt ID that no command reads as an option", () => {
+    const update = { type: "agent_update", attemptId: "attempt-1", targetVersion: "0.8.1", deadlineAt: "2027-01-02T09:00:00Z" };
+    assert.equal(isAgentValue("ControllerMessage", update), true);
+    for (const attemptId of ["", "--stage-only", "a b", "a;b", "$(id)", "../a", "a".repeat(65)]) assert.equal(isAgentValue("ControllerMessage", { ...update, attemptId }), false, attemptId);
+    for (const targetVersion of ["latest", "^0.8.0", "0.8", "v0.8.1", "0.8.1 --force", "https://example.com/kiroshi.tgz"]) assert.equal(isAgentValue("ControllerMessage", { ...update, targetVersion }), false, targetVersion);
+  });
+
   it("keeps display labels on user-facing target views and rejects them in canonical confirmations", () => {
     const canonicalAgent = { kind: "agent", agentId: "agent-a", environmentId: "env-a" };
     const labeledAgent = { kind: "agent", agentId: "agent-a", environmentId: "env-a", label: "Devbox" };

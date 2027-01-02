@@ -21,7 +21,7 @@ export async function loadFrontendRuntime(scratch) {
   cpSync(new URL("../../../../derivation/web/kiroshi/activation.ts", import.meta.url), join(runtimeDir, "host", "activation.ts"));
 
   const fe = await import(pathToFileURL(join(runtimeDir, "frontend-extensions", "index.ts")).href);
-  const { createLiveActivation, kiroshiMemoryKey } = await import(pathToFileURL(join(runtimeDir, "host", "activation.ts")).href);
+  const { createLiveActivation, KIROSHI_API_VERSION, kiroshiMemoryKey } = await import(pathToFileURL(join(runtimeDir, "host", "activation.ts")).href);
   const { fakeContainer } = await import(pathToFileURL(join(runtimeDir, "fake-dom.ts")).href);
-  return { fe, createLiveActivation, fakeContainer, kiroshiMemoryKey };
+  return { fe, createLiveActivation, fakeContainer, KIROSHI_API_VERSION, kiroshiMemoryKey };
 }

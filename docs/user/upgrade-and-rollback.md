@@ -25,6 +25,7 @@ The steps are the same from 0.6.0. Read what changes, then follow [what each per
 - **Servers keep working while you update them one by one.** On a server that still has an Agent of 0.6, people can use every plugin that runs there. What plugins do there without a person does not run until the Agent is updated: what they start for a new thread, and shared jobs on that server. Kiroshi does not make up the runs it missed.
 - **Servers that wait for approval still wait, and rejected ones stay out** until you [let them ask again](manage-agents.md#let-a-rejected-server-ask-again).
 - **Tools of 0.6 plugins are gone for coding agents.** Agents get tools again from a plugin version that [exports them](agent-tools.md). Threads that are already running need [a restart of their agent](use-plugins.md#use-new-tools-in-a-thread-that-is-already-running) to get them. The rest of such a plugin works as before.
+- **Kiroshi 0.6.1 calls plugins made for 0.7.0 or later damaged.** Before you update the Controller, Kiroshi 0.6.1 offers a newer plugin version as an update and then fails with "This version cannot be installed. Its package is damaged, or its code does not start." The package is not damaged: it uses manifest fields or contract versions that 0.6.1 does not know. Your installed version keeps working; update Kiroshi first, then update the plugin.
 
 ### What each person has to do
 
@@ -46,7 +47,7 @@ The steps are the same from 0.6.0. Read what changes, then follow [what each per
    | In a Dev Container | [Update a Controller in a Dev Container](update-devcontainer.md) |
 
 3. **[Update the Agent on every server](manage-agents.md#update-an-agent)** soon after, one by one. **Servers** says which ones are still on 0.6.1. For coding agents to get plugin tools, and for plugins to read or change a thread without a person, an Agent also needs [access to the local T3 Code](manage-agents.md#let-plugins-work-without-a-person).
-4. **Update the plugins last, and Git Identity on the same day.** With Git Identity 0.3.0, Kiroshi 0.7.0 asks a new person for nothing, and their first commit is refused. A version made for 0.7.0 cannot run on an Agent of 0.6. [The page of the update](manage-plugins-and-policies.md#update-a-plugin) names each server that has to follow first, and the installed version keeps running until then.
+4. **Update the plugins last, and Git Identity on the same day.** Update Kiroshi before updating plugins: on 0.6.1, installing a plugin version made for 0.7.0 or later fails with a message calling its package damaged. With Git Identity 0.3.0, Kiroshi 0.7.0 asks a new person for nothing, and their first commit is refused. A version made for 0.7.0 cannot run on an Agent of 0.6. [The page of the update](manage-plugins-and-policies.md#update-a-plugin) names each server that has to follow first, and the installed version keeps running until then.
 5. **Tidy up the 0.6 Codex adapter** if you used it: [remove what is left of it](#remove-the-06-codex-adapter). Kiroshi 0.7.0 starts with its settings still there, ignores them and names them once in its log at each start.
 
 ### Remove the 0.6 Codex adapter

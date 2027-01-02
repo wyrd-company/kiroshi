@@ -1,6 +1,6 @@
 // What the lists of the sources share: how long an answer holds, which version of a package they show,
 // and what they say of it.
-import { isApiValue, validatePluginManifest } from "@wyrd-company/kiroshi-service-contract";
+import { checkManifestCompatibility, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 /** The keyword that a plugin's package carries, by which a source finds it. */
 export const KEYWORD = "kiroshi-plugin";
@@ -58,13 +58,34 @@ export function wordsOf({ configuration }, packageDescription) {
   return { ...(title && { title }), ...(description && { description }) };
 }
 
-/** A version as the contract's `PublishedPlugin`, or undefined when its `metadata` is no plugin's or another package's. */
-export function publishedPlugin(source, name, { metadata, version, owner, publishedAt }) {
-  if (metadata.name !== name || metadata.version !== version) return undefined;
-  const validated = validatePluginManifest(metadata);
-  if (!validated.ok) return undefined;
-  const { manifest } = validated;
+/**
+ * Classifies one published release's metadata:
+ * - `{ status: "ok", plugin }` when it publishes a valid `PublishedPlugin` for `name` at `version`;
+ * - `{ status: "requires_newer_kiroshi", pluginId, message }` when the only incompatibility is an unknown manifest field or newer contract version;
+ * - `{ status: "invalid" }` when it is not a plugin, belongs to another package/version, or is malformed.
+ */
+export function inspectPublishedRelease(source, name, { metadata, version, owner, publishedAt }, controllerRuntime = null) {
+  if (!metadata || typeof metadata !== "object" || metadata.name !== name || metadata.version !== version) return { status: "invalid" };
+  const compat = checkManifestCompatibility(metadata, controllerRuntime);
+  if (compat.status === "invalid") return { status: "invalid" };
+  if (compat.status === "requires_newer_kiroshi") return { status: "requires_newer_kiroshi", pluginId: compat.pluginId, message: compat.message };
+  const { manifest } = compat;
   const plugin = { source, packageName: name, version, publishedAt, pluginId: manifest.pluginId, owner, ...disclosureOf(manifest) };
-  if (!isApiValue("PublishedPlugin", plugin)) return undefined;
-  return { ...plugin, ...wordsOf(manifest, metadata.description) };
+  if (!isApiValue("PublishedPlugin", plugin)) return { status: "invalid" };
+  return { status: "ok", plugin: { ...plugin, ...wordsOf(manifest, metadata.description) } };
+}
+
+/** Annotates a `latest` release with `requiresNewerKiroshi` when its manifest only fails compatibility with `controllerRuntime`. */
+export function latestCompatibility(name, { metadata, version, publishedAt }, controllerRuntime = null) {
+  const base = { version, publishedAt };
+  if (!controllerRuntime || !metadata || typeof metadata !== "object" || metadata.name !== name || metadata.version !== version) return base;
+  const compat = checkManifestCompatibility(metadata, controllerRuntime);
+  if (compat.status === "requires_newer_kiroshi") return { ...base, requiresNewerKiroshi: true, pluginId: compat.pluginId };
+  return base;
+}
+
+/** A version as the contract's `PublishedPlugin`, or undefined when its `metadata` is no plugin's or another package's. */
+export function publishedPlugin(source, name, release) {
+  const inspected = inspectPublishedRelease(source, name, release);
+  return inspected.status === "ok" ? inspected.plugin : undefined;
 }

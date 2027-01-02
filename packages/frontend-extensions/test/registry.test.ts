@@ -149,9 +149,9 @@ describe("duplicates", () => {
 });
 
 describe("contract versions", () => {
-  it("registers 1.4 and also supports 1.0 to 1.3", () => {
-    assert.equal(CONTRACT_VERSION, "1.4");
-    assert.deepEqual(SUPPORTED_CONTRACT_VERSIONS, ["1.0", "1.1", "1.2", "1.3", "1.4"]);
+  it("registers 1.5 and also supports 1.0 to 1.4", () => {
+    assert.equal(CONTRACT_VERSION, "1.5");
+    assert.deepEqual(SUPPORTED_CONTRACT_VERSIONS, ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"]);
     for (const version of SUPPORTED_CONTRACT_VERSIONS) assert.deepEqual(checkContractVersion(version), { ok: true });
   });
 
@@ -251,7 +251,7 @@ describe("contract versions", () => {
     assert.equal(accepts(image("whole").replace("xmlns", "data-xmlns")), false, "the root is not in the SVG namespace");
   });
 
-  for (const version of ["2.0", "1.5", "0.9", "0.0"]) {
+  for (const version of ["2.0", "1.6", "0.9", "0.0"]) {
     it(`rejects incompatible ${version} and registers nothing from that plugin`, () => {
       const registry = createRegistry([
         { source: "newer", definition: plugin("versioned", [widget("one")], version) },
@@ -262,7 +262,7 @@ describe("contract versions", () => {
           code: "incompatible-contract-version",
           source: "newer",
           pluginId: "versioned",
-          message: `contract version ${version} is not supported by runtime 1.4`,
+          message: `contract version ${version} is not supported by runtime 1.5`,
         },
       ]);
       assert.deepEqual(registry.plugins.map((entry) => entry.pluginId), [SYNTHETIC_PLUGIN_ID]);
@@ -346,7 +346,7 @@ describe("malformed bundles", () => {
         throw new Error("a future definition shape");
       },
     });
-    assert.deepEqual(load(future), [["incompatible-contract-version", "contract version 2.0 is not supported by runtime 1.4"]]);
+    assert.deepEqual(load(future), [["incompatible-contract-version", "contract version 2.0 is not supported by runtime 1.5"]]);
     assert.equal(reads, 0, "the contributions getter never runs");
   });
 
@@ -415,7 +415,7 @@ describe("declaration members", () => {
 describe("integration declarations", () => {
   it("accepts each extension point at the supported version", () => {
     for (const point of EXTENSION_POINTS) {
-      const contractVersion = point === "sidebar-widget" ? "1.3" : "1.4";
+      const contractVersion = point === "sidebar-widget" ? "1.3" : CONTRACT_VERSION;
       assert.deepEqual(checkIntegration({ point, contractVersion }), { ok: true });
     }
   });
@@ -424,7 +424,7 @@ describe("integration declarations", () => {
     assert.deepEqual(checkIntegration({ point: "right-panel-tab", contractVersion: "2.0" }), {
       ok: false,
       code: "incompatible-contract-version",
-      message: "right-panel-tab: contract version 2.0 is not supported by runtime 1.4",
+      message: "right-panel-tab: contract version 2.0 is not supported by runtime 1.5",
     });
     assert.deepEqual(checkIntegration({ point: "sidebar-page", contractVersion: "1" }), {
       ok: false,
@@ -435,7 +435,7 @@ describe("integration declarations", () => {
       ok: false,
       code: "unknown-extension-point",
       message:
-        'extension point "toolbar" is not one of sidebar-widget, sidebar-page, thread-details-widget, right-panel-tab, thread-field, settings-section, composer-button, message-check, message-action, composer-below, thread-header, composer-above, cite-button, thread-menu, group-menu',
+        'extension point "toolbar" is not one of sidebar-widget, sidebar-page, thread-details-widget, right-panel-tab, thread-field, settings-section, composer-button, message-check, message-action, composer-below, thread-header, composer-above, cite-button, thread-hover-widget, thread-menu, group-menu, link-menu',
     });
     assert.equal(checkIntegration(null).ok, false);
   });
