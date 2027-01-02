@@ -1008,6 +1008,8 @@ require("node:fs").writeFileSync(${JSON.stringify(captured)}, JSON.stringify({ a
       featureEnv,
       [
         `KIROSHI_SERVICE_HOME=${JSON.stringify(join(root, "service-home"))}`,
+        `KIROSHI_INSTALL_ROOT=${JSON.stringify(join(root, "service-home", ".local", "share", "kiroshi"))}`,
+        "KIROSHI_INSTALL_ROLE=combined",
         "KIROSHI_FEATURE_ROLE=combined",
         `KIROSHI_FEATURE_CONFIG_FILE=${JSON.stringify(configFile)}`,
         'KIROSHI_FEATURE_SERVER_URL="http://127.0.0.1:3773"',

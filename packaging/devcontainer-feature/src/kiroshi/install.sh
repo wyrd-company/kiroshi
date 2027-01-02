@@ -2,8 +2,9 @@
 # Build-time install script for the Kiroshi Dev Container Feature
 # (ghcr.io/wyrd-company/kiroshi-features/kiroshi).
 #
-# Installs Kiroshi in the service user's home with kiroshi-update, which can replace it later
-# without a rebuild, and registers it as an s6-overlay service.
+# Installs Kiroshi with kiroshi-update, which can replace it later without a rebuild, and registers it
+# as an s6-overlay service. An Agent is installed in /opt/kiroshi, which no mount over the home hides,
+# and anything else in the service user's home.
 set -euo pipefail
 
 feature_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -182,12 +183,19 @@ if [ "${service_user}" != root ] && ! command -v visudo >/dev/null 2>&1; then
     apt-get install -y --no-install-recommends sudo
 fi
 
+if [ "${role}" = agent ]; then install_root=/opt/kiroshi; else install_root="${service_home}/.local/share/kiroshi"; fi
+
 install -d -m 0755 "${lib_dir}"
 {
     printf 'KIROSHI_SERVICE_USER=%q\n' "${service_user}"
     printf 'KIROSHI_SERVICE_HOME=%q\n' "${service_home}"
     printf 'KIROSHI_NPM_REGISTRY=%q\n' "${npm_registry}"
     printf 'KIROSHI_NODE_VERSION=%q\n' "${node_version}"
+    printf 'KIROSHI_INSTALL_ROOT=%q\n' "${install_root}"
+    printf 'KIROSHI_INSTALL_ROLE=%q\n' "${role}"
+    printf 'KIROSHI_REQUESTED_VERSION=%q\n' "${version}"
+    # What the scripts of this Feature can do. An Agent lets the Controller update it only with both.
+    printf 'KIROSHI_UPDATER_CAPABILITIES=handoff-v1,remote-update-v1\n'
     printf 'KIROSHI_FEATURE_ROLE=%q\n' "${role}"
     printf 'KIROSHI_FEATURE_CONFIG_FILE=%q\n' "${config_file}"
     printf 'KIROSHI_FEATURE_SERVER_URL=%q\n' "${server_url}"
@@ -196,13 +204,18 @@ install -d -m 0755 "${lib_dir}"
 } >"${lib_dir}/config.env"
 chmod 0644 "${lib_dir}/config.env"
 install -m 0755 "${feature_dir}/kiroshi-update" "${feature_dir}/kiroshi-service" /usr/local/bin/
+install -m 0644 "${feature_dir}/launcher.mjs" "${lib_dir}/launcher.mjs"
 
-for dir in "${service_home}/.local" "${service_home}/.local/share"; do
+install_parents=("${service_home}/.local" "${service_home}/.local/share")
+[ "${role}" != agent ] || install_parents=("${install_root}")
+for dir in "${install_parents[@]}"; do
     [ -d "${dir}" ] || install -d -m 0755 -o "${service_user}" -g "${service_group}" "${dir}"
 done
 as_service_user env KIROSHI_PACKAGE_INTEGRITY="${package_integrity}" /usr/local/bin/kiroshi-update --no-restart "${version}"
 
-printf -v quoted_current '%q' "${service_home}/.local/share/kiroshi/current"
+printf 'KIROSHI_IMAGE_VERSION=%q\n' "$(basename "$(readlink "${install_root}/current")")" >>"${lib_dir}/config.env"
+
+printf -v quoted_current '%q' "${install_root}/current"
 cat >/usr/local/bin/kiroshi <<LAUNCHER
 #!/bin/sh
 exec ${quoted_current}/node ${quoted_current}/bin/kiroshi "\$@"
@@ -268,28 +281,36 @@ if [ -d /etc/s6-overlay/s6-rc.d/ansible-setup ]; then
 fi
 printf -v quoted_user '%q' "${service_user}"
 printf -v quoted_home '%q' "${service_home}"
-# The Dev Container CLI can change the user's UID when it creates the container, and the state volume
-# keeps the UID of an earlier one. The state belongs to Kiroshi alone, so all of it is handed over.
+# The Dev Container CLI can change the user's UID when it creates the container. The state volume keeps
+# the UID of an earlier one, and an Agent's installation is outside the home, whose files the CLI hands
+# over. Both trees belong to Kiroshi alone, so all of each is handed over, and a mount inside is refused.
 # The service user must not influence what root does here:
 # - s6 starts this script without the container's environment, which can name files and directories
 #   that the user can write. Only the unprivileged side loads it, with with-contenv.
 # - Root owns the state directory while it works inside, so the user cannot swap paths meanwhile. The
 #   directory is handed over last, so an incomplete repair is repeated at the next start.
+install_tree=""
+[ "${role}" != agent ] || install_tree="hand_over ${install_root} 0755"
 cat >"${service_dir}/run" <<RUN
 #!/bin/bash -p
 set -euo pipefail
 PATH=/command:/usr/sbin:/usr/bin:/sbin:/bin
 owner="\$(id -u ${quoted_user}):\$(id -g ${quoted_user})"
-if [ "\$(stat -c %u:%g ${state_dir})" != "\${owner}" ]; then
-    if chown root:root ${state_dir} && chmod 0700 ${state_dir} \\
-        && find ${state_dir} -xdev -mindepth 1 -depth -execdir chown -h "\${owner}" {} +; then
-        chown "\${owner}" ${state_dir}
+# The second argument is the mode the directory has afterwards.
+hand_over() {
+    [ -d "\$1" ] && [ ! -L "\$1" ] && [ "\$(stat -c %u:%g "\$1")" != "\${owner}" ] || return 0
+    if chown root:root "\$1" && chmod 0700 "\$1" \\
+        && ! awk -v tree="\$1/" 'index(\$5, tree) == 1 { found = 1 } END { exit !found }' /proc/self/mountinfo \\
+        && find "\$1" -xdev -mindepth 1 -depth -execdir chown -h "\${owner}" {} +; then
+        chmod "\$2" "\$1" && chown "\${owner}" "\$1"
     else
-        echo "[kiroshi] ERROR: Unable to give ${state_dir} to ${service_user}." >&2
+        echo "[kiroshi] ERROR: Unable to give \$1 to ${service_user}." >&2
         sleep 10
         exit 1
     fi
-fi
+}
+hand_over ${state_dir} 0700
+${install_tree}
 exec /command/s6-setuidgid ${quoted_user} /command/with-contenv env HOME=${quoted_home} USER=${quoted_user} /usr/local/bin/kiroshi-service
 RUN
 chmod 0755 "${service_dir}/run"
