@@ -38,6 +38,33 @@ export function codePointLength(text: string): number {
   return count;
 }
 
+/** Returns a wait until `ms` after now. It rejects with the abort reason when `lifetime` ends first. */
+export function restAfter(ms: number, lifetime: AbortSignal): () => Promise<void> {
+  const end = performance.now() + ms;
+  return () =>
+    new Promise((resolve, reject) => {
+      if (lifetime.aborted) return reject(lifetime.reason);
+      const left = end - performance.now();
+      if (left <= 0) return resolve();
+      const abort = () => {
+        clearTimeout(timer);
+        reject(lifetime.reason);
+      };
+      const timer = setTimeout(() => {
+        lifetime.removeEventListener("abort", abort);
+        resolve();
+      }, left);
+      lifetime.addEventListener("abort", abort, { once: true });
+    });
+}
+
+/** True for what a wait or an operation call rejects with when its signal aborts. */
+export function isAbort(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { name, code } = error as { name?: unknown; code?: unknown };
+  return name === "AbortError" || code === "cancelled";
+}
+
 /**
  * Lets a plugin's `listener` hear a host's changes until it stops listening or `lifetime` ends.
  * What the host or the listener throws goes to `raise`, never to its caller.

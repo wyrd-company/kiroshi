@@ -1,6 +1,6 @@
 // Hosts view contributions: mount, update, focus, disposal, failure and availability.
 // Contribution errors are contained here and never reach the stock code that calls the host.
-import { MOUNT_TIMEOUT_MS, REPORTED_MESSAGE_MAX_LENGTH } from "./contract.ts";
+import { HOVER_REST_MS, MOUNT_TIMEOUT_MS, REPORTED_MESSAGE_MAX_LENGTH } from "./contract.ts";
 import type {
   ActiveTarget,
   DataOf,
@@ -21,7 +21,7 @@ import type {
   ViewPointId,
   ViewParts,
 } from "./contract.ts";
-import { codePointLength, listenWhile, promiseOf } from "./internal.ts";
+import { codePointLength, isAbort, listenWhile, promiseOf, restAfter } from "./internal.ts";
 import type { RegisteredContribution } from "./registry.ts";
 
 export interface ContributionErrorEvent {
@@ -208,6 +208,7 @@ export function hostView<P extends ViewPointId>(
       },
     };
     if (registered.signInSignal) Object.assign(guarded, { signInSignal: registered.signInSignal });
+    if (registered.point === "thread-hover-widget") Object.assign(guarded, { afterRest: restAfter(HOVER_REST_MS, current.controller.signal) });
     for (const name of HOST_CALLS) {
       const call = host[name];
       if (typeof call !== "function") continue;
@@ -417,6 +418,8 @@ export function hostView<P extends ViewPointId>(
     pending.then(
       (instance) => settle(current, instance),
       (error: unknown) => {
+        // The view ended while its mount waited, which each pass over the sidebar does to hover widgets.
+        if (!current.live && isAbort(error)) return;
         raise("mount", error);
         fail(current, "mount-failed");
       },

@@ -56,6 +56,9 @@ export const VIEW_POINTS = [...VIEW_POINTS_THROUGH_13, ...INLINE_POINTS] as cons
 /** The contract version the current extension runtime implements. */
 export const CONTRACT_VERSION = "1.5" satisfies ContractVersion;
 
+/** How long the pointer rests on a thread before `afterRest` lets a hover widget ask its backend. */
+export const HOVER_REST_MS = 150;
+
 /** How long an asynchronous mount or observe may take to settle. */
 export const MOUNT_TIMEOUT_MS = 10_000;
 /** How long the checks of a message may take together. Then the message is sent. */
