@@ -370,3 +370,59 @@ test("the notes of a version are drawn as headings, lists, paragraphs, code and 
   assert.equal(drawn("### Fixes\n\n- One\n  goes on\n- **Two** with `code`\n\nA paragraph\nof two lines.\n1. Three"), "<h3>Fixes</h3><ul><li>One goes on</li><li><b>Two</b> with <code>code</code></li></ul><p>A paragraph of two lines.</p><ul><li>Three</li></ul>");
   assert.equal(drawn("```sh\n# not a heading\n- not a list\n```\n[Read more](https://example.com/a) [no](javascript:alert(1)) <img src=x>"), "<pre><code># not a heading\n- not a list</code></pre><p><a https://example.com/a>Read more</a> [no](javascript:alert(1)) <img src=x></p>");
 });
+
+test("a newer version that needs a newer Kiroshi is not offered as an ordinary update on Plugins or the plugin's pages, and explains why", async (t) => {
+  const setup = await withPlugin(t, { manifest: { configuration } });
+  const { here, npm, controller, owner, later } = setup;
+  const window = await openWindow(t, controller, owner);
+
+  const futureDir = writePlugin(here.scratch, "2.0.0", {
+    manifest: { configuration, futureField: true, frontend: { module: "ui.mjs", frontendContract: "1.5" } },
+    backend: { backendContract: "1.7" },
+  });
+  writeFileSync(join(futureDir, "ui.mjs"), "export default {};\n");
+  npm.publish(futureDir, { daysAgo: 1 });
+  later(HOUR);
+  await window.go("/controller");
+  await waitFor(async () => (await window.refresh(), window.text().includes("2.0.0 needs a newer Kiroshi")), { label: "Plugins list notes incompatible newer version" });
+  assert.equal(window.find("a", "Update"), undefined, "the list does not offer an ordinary Update button");
+  await window.says("Link Titles", "Working", "2.0.0 needs a newer Kiroshi");
+
+  await window.follow("Link Titles");
+  await window.says("2.0.0 needs a newer Kiroshi", "You have 1.0.0, which keeps working. Update Kiroshi before updating this plugin.");
+  assert.equal(window.find("a", "Update to"), undefined, "the detail page does not offer an ordinary Update button");
+
+  await window.follow("Versions");
+  await window.says("2.0.0", "Needs a newer Kiroshi", "Update Kiroshi first", "1.0.0", "Installed");
+  assert.equal(window.find("a", "Review update"), undefined, "Versions does not offer Review update");
+
+  await window.go(UPDATE);
+  await window.says("2.0.0 needs a newer Kiroshi", "You have 1.0.0, which keeps working. Update Kiroshi before updating this plugin.");
+  assert.doesNotMatch(window.text(), /damaged|has no update/u);
+
+  // Installing an incompatible version from a folder explains that it needs a newer Kiroshi instead of calling it damaged.
+  await window.go(`/controller/plugins/${PLUGIN}/versions`);
+  window.press("Install from a folder or registry");
+  window.byId("package-folder").value = futureDir;
+  window.press("Review package");
+  await window.says("This version needs a newer Kiroshi", "Update Kiroshi before installing this version. 1.0.0 keeps working. Nothing was changed.");
+  assert.doesNotMatch(window.text(), /damaged/u);
+
+  // A genuinely malformed package from a folder still reports that it cannot be installed.
+  const brokenDir = writePlugin(here.scratch, "2.1.0", { manifest: { configuration, places: ["nowhere"] } });
+  await window.go(`/controller/plugins/${PLUGIN}/versions`);
+  window.press("Install from a folder or registry");
+  window.byId("package-folder").value = brokenDir;
+  window.press("Review package");
+  await window.says("This version cannot be installed", "places", "1.0.0 keeps working. Nothing was changed.");
+
+  // Adding an incompatible plugin from a folder also says it needs a newer Kiroshi.
+  const otherFutureDir = writePlugin(here.scratch, "1.0.0", {
+    name: "@example/future-tool",
+    pluginId: "example.future",
+    manifest: { futureFeature: true },
+  });
+  await window.go("/controller/plugins/add/package", { from: { kind: "local", directory: otherFutureDir } });
+  await window.says("This plugin needs a newer Kiroshi", "Update Kiroshi before adding this plugin. Nothing was added.");
+  assert.doesNotMatch(window.text(), /damaged/u);
+});

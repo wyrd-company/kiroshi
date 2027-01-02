@@ -227,7 +227,9 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         about,
         h("div", {}, USES[plugin.use][0], h("span", { class: "muted" }, peopleOf(plugin))),
         h("div", {}, tone(kind, label), detail && h("span", { class: "muted" }, detail)),
-        plugin.update && h("a", { class: "btn", href: updateAddress(plugin.pluginId) }, h("span", {}, "Update ", h("span", { class: "visually-hidden" }, `${name} `), `to ${plugin.update.version}`)),
+        plugin.update
+          ? h("a", { class: "btn", href: updateAddress(plugin.pluginId) }, h("span", {}, "Update ", h("span", { class: "visually-hidden" }, `${name} `), `to ${plugin.update.version}`))
+          : plugin.incompatibleUpdate && h("span", { class: "muted item-update-note" }, `${plugin.incompatibleUpdate.version} needs a newer Kiroshi`),
         icon("next"),
       );
     };
@@ -403,14 +405,18 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
       unknown_source: () => box("warning", `${organization} is not in your list`, "Nothing was added. Add the organization first.", h("a", { class: "btn", href: ADD }, "Add a plugin")),
       unknown_version: () => box("warning", `This version is no longer on ${site}`, "Nothing was added. A newer one may be there.", retry()),
       invalid_package: () => box("error", "This plugin cannot be added", "Its package is damaged, or its code does not start. Nothing was added."),
-      incompatible_upgrade: ({ names }) => {
+      incompatible_upgrade: ({ names = [] }) => {
+        if (staged === null) return box("error", "This plugin needs a newer Kiroshi", "Update Kiroshi before adding this plugin. Nothing was added.", from && retry());
         const others = names.filter((name) => name !== plugin.pluginId);
-        return box("error", "This plugin does not fit here", others.length > 0 ? `It needs ${listed(others)} in a version that suits it. Add that first.` : "It needs another version of Kiroshi, or your team settings do not suit it. Nothing was added.");
+        return box("error", "This plugin does not fit here", others.length > 0 ? `It needs ${listed(others)} in a version that suits it. Add that first.` : "It needs a newer version of Kiroshi, or your team settings do not suit it. Nothing was added.");
       },
     };
     /** Only the person who chose a folder or a registry can put right what is wrong there, so they read what it is. */
     const refusedUnread = (error) => (error.reason === "unreachable" ? unreachable(again) : box("error", ...whyUnread(error, from, "This plugin cannot be added", "Nothing was added."), retry()));
-    const refused = (error) => from && plugin === null ? refusedUnread(error) : (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
+    const isVersionConflict = ({ names = [] }) => names.some((name) => name.includes("@"));
+    const refused = (error) => from && plugin === null && !(error.reason === "incompatible_upgrade" && !isVersionConflict(error))
+      ? refusedUnread(error)
+      : (REFUSED[error.reason] ?? (() => box("error", "This plugin was not added", error.message ?? "Kiroshi refused it.")))(error);
 
     const calls = (one) => `${nameOf(one)} ${one.version} (${one.pluginId})`;
 
@@ -710,6 +716,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
         updated === plugin.version && !busy && box("success", `${nameOf(plugin)} ${updated} is installed`, confirmation("The places below use it now. A server that is offline gets it when it is back.")),
         plugin.trust.revokedAt && box("error", `${nameOf(plugin)} is stopped`, `An owner no longer trusts this version. Remove it, or install a newer version from Versions.`),
         plugin.update && box("info", `${plugin.update.version} is available`, `You have ${plugin.version}.`, h("a", { class: "btn btn-primary", id: "open-update", href: updateAddress(pluginId) }, `Update to ${plugin.update.version}`), "update"),
+        !plugin.update && plugin.incompatibleUpdate && box("info", `${plugin.incompatibleUpdate.version} needs a newer Kiroshi`, `You have ${plugin.version}, which keeps working. Update Kiroshi before updating this plugin.`),
         where(plugin),
         view.form,
         usesPanel(plugin),
@@ -765,6 +772,7 @@ export function createPluginPages({ page, api, configuration, navigate, showToas
               "tbody",
               {},
               plugin.update && !plugin.newerVersions?.includes(plugin.update.version) && h("tr", {}, h("td", {}, plugin.update.version), h("td", {}, "Newest"), h("td", {}, h("a", { class: "btn", href: updateAddress(pluginId) }, "Review update"))),
+              !plugin.update && plugin.incompatibleUpdate && !plugin.newerVersions?.includes(plugin.incompatibleUpdate.version) && h("tr", {}, h("td", {}, plugin.incompatibleUpdate.version), h("td", {}, "Needs a newer Kiroshi"), h("td", { class: "muted" }, "Update Kiroshi first")),
               (plugin.newerVersions ?? []).map((version) =>
                 h("tr", {}, h("td", {}, version), h("td", {}, "On the Controller"), h("td", {}, h("button", { type: "button", class: "btn", onclick: () => packages.kept(plugin, version) }, `Use ${version}`)))),
               h("tr", {}, h("td", {}, plugin.version), h("td", {}, tone("success", "Installed")), h("td", {})),

@@ -40,16 +40,19 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     const source = sourceOf(origin) ?? "npm";
     const works = `${version} keeps working. Nothing was changed.`;
     const others = names.filter((name) => name !== pluginId && !name.startsWith(`${pluginId}@`));
+    const isVersionConflict = names.some((name) => name.includes("@"));
     const known = {
       unreachable: () => unreachable(again),
       source_unreachable: () => box("warning", `${siteOf(source)} is not available right now`, works, retry()),
       source_refused: () => box("warning", `GitHub needs another token for ${organizationOf(source)}`, `Enter it under Add a plugin, beside the organization's name. ${works}`, h("a", { class: "btn", href: ADD }, "Add a plugin")),
       unknown_version: () => box("warning", `This version is no longer on ${siteOf(source)}`, works, retry()),
       invalid_package: () => box("error", "This version cannot be installed", `${staged ? "Its code does not start. The Controller's log says why." : "Its package is damaged, or its code does not start."} ${works}`, staged && from && retry()),
-      incompatible_upgrade: () => box("error", "This version does not fit here", `${others.length > 0 ? `It does not suit ${listed(others)}, which it needs or which needs it.` : "It needs another version of Kiroshi."} ${works}`),
+      incompatible_upgrade: () => staged && others.length > 0
+        ? box("error", "This version does not fit here", `It does not suit ${listed(others)}, which it needs or which needs it. ${works}`)
+        : box("error", "This version needs a newer Kiroshi", `Update Kiroshi before installing this version. ${works}`, from && retry()),
     };
     // Only the person who chose a folder or a registry can put right what is wrong there, so they read what it is.
-    if (from && !staged && reason !== "unreachable") return box("error", ...whyUnread({ code, message }, from, "This version cannot be installed", works), retry());
+    if (from && !staged && reason !== "unreachable" && !(reason === "incompatible_upgrade" && !isVersionConflict)) return box("error", ...whyUnread({ code, message }, from, "This version cannot be installed", works), retry());
     return (known[reason] ?? (() => box("error", "The update was not installed", message ?? works)))();
   }
 
@@ -254,7 +257,18 @@ export function createUpdatePage({ installed, absent, placesOf, configuration, r
     if (!plugin) return fill("Update", back(HOME, "Plugins"), heading(pluginId), absent(hasRead));
     const name = nameOf(plugin);
     const link = back(pluginAddress(pluginId), name);
-    if (!from && !plugin.update) return fill(`Update ${name}`, link, heading(`Update ${name}`), isLost() ? unreachable() : box("success", `${name} has no update`, `You have ${plugin.version}, and Kiroshi knows no newer version.`));
+    if (!from && !plugin.update) {
+      return fill(
+        `Update ${name}`,
+        link,
+        heading(`Update ${name}`),
+        isLost()
+          ? unreachable()
+          : plugin.incompatibleUpdate
+            ? box("info", `${plugin.incompatibleUpdate.version} needs a newer Kiroshi`, `You have ${plugin.version}, which keeps working. Update Kiroshi before updating this plugin.`)
+            : box("success", `${name} has no update`, `You have ${plugin.version}, and Kiroshi knows no newer version.`),
+      );
+    }
     const version = staged?.plugin.version ?? (from ? undefined : plugin.update.version);
     fill(
       `Update ${name}`,
