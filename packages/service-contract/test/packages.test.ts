@@ -904,6 +904,17 @@ describe("plugin package schema and rules", () => {
       ["places", (backendContract) => usesManifest({ places: ["desktop"] }, { backendContract })],
       ["capability", (backendContract) => usesManifest({}, { backendContract, requires: ["project-host"] })],
       ["operation thread", (backendContract) => usesManifest({}, { backendContract, operations: [{ ...base.kiroshi.backend.operations[0], thread: "optional" }] })],
+      ["operation thread referenced by job, trigger, check, and sharedReads", (backendContract) => usesManifest({}, {
+        backendContract,
+        operations: [
+          { ...base.kiroshi.backend.operations[0], thread: "optional" },
+          { ...base.kiroshi.backend.operations[0], name: "example.notes/v1/health", access: [], thread: "optional" },
+        ],
+        jobs: [{ name: "sync", operation: "example.notes/v1/echo", schedule: { intervalMs: 60_000 }, scope: "shared", target: "controller" }],
+        triggers: [{ name: "on-new", event: "thread.created", operation: "example.notes/v1/echo", target: "controller" }],
+        check: "example.notes/v1/health",
+        sharedReads: ["example.notes/v1/echo"],
+      })],
       ["job scope and target", (backendContract) => usesManifest({}, { backendContract, jobs: [{ name: "sync", operation: "example.notes/v1/echo", schedule: { intervalMs: 60_000 }, scope: "project", target: "desktop" }] })],
       ["trigger event and target", (backendContract) => usesManifest({}, { backendContract, triggers: [{ name: "closed", event: "thread.closed", operation: "example.notes/v1/echo", target: "desktop" }] })],
     ];

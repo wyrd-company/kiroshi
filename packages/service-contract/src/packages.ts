@@ -639,10 +639,10 @@ export function validatePluginManifest(
       }
 
       const operations: OperationDescriptor[] = [];
+      const seenOps = new Set<string>();
       if (!Array.isArray(k.backend.operations)) {
         pushMalformed("kiroshi.backend.operations", "`kiroshi.backend.operations` must be an array.");
       } else {
-        const seenOps = new Set<string>();
         const seenTools = new Set<string>();
         for (let i = 0; i < k.backend.operations.length; i += 1) {
           const rawOp = k.backend.operations[i];
@@ -740,7 +740,7 @@ export function validatePluginManifest(
             else seenJobs.add(jobName);
 
             const jobOp = typeof rawJob.operation === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawJob.operation) ? (rawJob.operation as QualifiedOperationName) : "";
-            if (!jobOp || !opNames.has(jobOp)) {
+            if (!jobOp || !seenOps.has(jobOp)) {
               pushMalformed(`${prefix}.operation`, "Job `operation` must reference a declared operation of this plugin.");
             }
 
@@ -815,7 +815,7 @@ export function validatePluginManifest(
             }
 
             const triggerOp = typeof rawTrigger.operation === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawTrigger.operation) ? (rawTrigger.operation as QualifiedOperationName) : "";
-            if (!triggerOp || !opNames.has(triggerOp)) {
+            if (!triggerOp || !seenOps.has(triggerOp)) {
               pushMalformed(`${prefix}.operation`, "Trigger `operation` must reference a declared operation of this plugin.");
             }
 
@@ -840,8 +840,11 @@ export function validatePluginManifest(
       const { check: named } = k.backend;
       if (named !== undefined) {
         const operation = operations.find((candidate) => candidate.name === named);
-        if (operation === undefined) pushMalformed("kiroshi.backend.check", "`kiroshi.backend.check` must name a declared operation of this plugin.");
-        else {
+        if (operation === undefined) {
+          if (typeof named !== "string" || !seenOps.has(named)) {
+            pushMalformed("kiroshi.backend.check", "`kiroshi.backend.check` must name a declared operation of this plugin.");
+          }
+        } else {
           check = operation.name;
           if (operation.access.length > 0 || operation.thread !== "none" || jobs.some((job) => job.operation === check) || triggers.some((trigger) => trigger.operation === check)) {
             pushMalformed("kiroshi.backend.check", "The operation that checks a target must have no `access` and `thread` `none`, and no job or trigger can name it, because the Controller alone runs it.");
@@ -851,7 +854,7 @@ export function validatePluginManifest(
 
       const { sharedReads } = k.backend;
       if (sharedReads !== undefined) {
-        if (!Array.isArray(sharedReads) || new Set(sharedReads).size !== sharedReads.length || !sharedReads.every((name) => operations.some((operation) => operation.name === name))) {
+        if (!Array.isArray(sharedReads) || new Set(sharedReads).size !== sharedReads.length || !sharedReads.every((name) => typeof name === "string" && seenOps.has(name))) {
           pushMalformed("kiroshi.backend.sharedReads", "`kiroshi.backend.sharedReads` must list declared operations of this plugin, each once.");
         }
         if (backendContract && !atLeastVersion(backendContract, OWNED_CONTRACT_VERSION)) {
