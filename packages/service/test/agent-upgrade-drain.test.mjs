@@ -2,7 +2,7 @@
 // package directory on disk until its last in-flight invocation completes, reports the new
 // version active immediately for new calls, and deletes the old directory once draining ends.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -182,13 +182,13 @@ test("upgrading a plugin on a connected Agent keeps the old package until paused
   assert.deepEqual(afterDrainCall.body.result, { version: "2.0.0", bundled: "bundled-from-2.0.0", gate: "immediate" });
 });
 
-test("withdrawing a plugin while an Agent call is running interrupts the call and removes its package directory once the worker exits", async (t) => {
+test("withdrawing a plugin while an Agent call is running interrupts the call and keeps its package directory until the worker exits", async (t) => {
   const here = await world(t);
   const controller = await here.start();
   const owner = await here.session(controller, "owner-1", "Ana");
 
   const started = Promise.withResolvers();
-  const { agentId, stateDir } = await here.agent(controller, owner, "a", {
+  const { agent, agentId, stateDir } = await here.agent(controller, owner, "a", {
     connectionExecutor: async ({ signal }) => {
       started.resolve();
       await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
@@ -221,6 +221,16 @@ test("withdrawing a plugin while an Agent call is running interrupts the call an
   });
   await started.promise;
 
+  // Hold the Agent's worker termination behind a gate so we can assert the package directory
+  // stays on disk after syncAssignment([]) finishes and is deleted only once the worker exits.
+  const interruptRequested = Promise.withResolvers();
+  const allowWorkerStop = Promise.withResolvers();
+  const realInterrupt = agent.workerHost.interrupt;
+  agent.workerHost.interrupt = (invocationId, reason) => {
+    interruptRequested.resolve();
+    void allowWorkerStop.promise.then(() => realInterrupt(invocationId, reason));
+  };
+
   // Withdraw the plugin from the Agent while the call is in flight.
   const removed = await applyOwnerChange(controller, owner, { kind: "plugin.place", pluginId: PLUGIN, places: [] });
   assert.equal(removed.status, 200, JSON.stringify(removed.body));
@@ -231,5 +241,110 @@ test("withdrawing a plugin while an Agent call is running interrupts the call an
   assert.equal(callOutcome.body.error.reason, "withdrawn");
 
   const pluginCacheDir = join(stateDir, "agent-packages", PLUGIN);
+  await interruptRequested.promise;
+  await waitFor(() => agent.status().activePlugins.length === 0, { label: "Agent finishes empty assignment sync while worker is still running" });
+  assert.equal(existsSync(join(pluginCacheDir, "1.0.0")), true, "package directory stays on disk until the interrupted worker exits");
+
+  allowWorkerStop.resolve();
   await waitFor(() => !existsSync(pluginCacheDir), { label: "withdrawn package directory removed after worker exit" });
+});
+
+test("upgrading a plugin while an Agent check is running keeps the old package until the check reads bundled files and finishes", async (t) => {
+  const here = await world(t);
+  const controller = await here.start();
+  const owner = await here.session(controller, "owner-1", "Ana");
+  const { agent, agentId, stateDir } = await here.agent(controller, owner, "a");
+  assert.equal((await controller.api("pairings", { method: "POST", session: owner, body: { link: here.servers.link(SERVERS.a), environmentId: "env-a" } })).status, 201);
+
+  const checkStarted = join(here.scratch, "check-started");
+  const checkRelease = join(here.scratch, "check-release");
+  const checkBundled = join(here.scratch, "check-bundled");
+  const checkOp = `${PLUGIN}/v1/check`;
+
+  const writeCheckPlugin = (version, bundledText, { waitForRelease = false } = {}) =>
+    writePluginPackage(
+      join(here.scratch, `drain-check-${version}-${Math.random().toString(36).slice(2, 8)}`),
+      {
+        name: "@example/kiroshi-drain",
+        version,
+        type: "module",
+        kiroshi: {
+          pluginId: PLUGIN,
+          hostApi: "^1.0.0",
+          places: ["server"],
+          access: { required: [] },
+          backend: {
+            runtime: "javascript",
+            module: "backend.mjs",
+            backendContract: "1.4",
+            check: checkOp,
+            operations: [
+              {
+                name: checkOp,
+                input: { type: "object", additionalProperties: false },
+                result: { type: "object", properties: { state: { type: "string" } }, required: ["state"], additionalProperties: false },
+                access: [],
+                thread: "none",
+              },
+            ],
+          },
+        },
+      },
+      {
+        "bundled.txt": bundledText,
+        "backend.mjs": waitForRelease
+          ? `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const sab = new Int32Array(new SharedArrayBuffer(4));
+export function invoke() {
+  writeFileSync(${JSON.stringify(checkStarted)}, "started");
+  const deadline = Date.now() + 8_000;
+  while (!existsSync(${JSON.stringify(checkRelease)}) && Date.now() < deadline) {
+    Atomics.wait(sab, 0, 0, 10);
+  }
+  const bundled = readFileSync(new URL("./bundled.txt", import.meta.url), "utf8");
+  writeFileSync(${JSON.stringify(checkBundled)}, bundled);
+  return [0, { state: "ready" }];
+}
+export function resume(outcome) { return [0, outcome]; }
+`
+          : `import { readFileSync } from "node:fs";
+export function invoke() {
+  readFileSync(new URL("./bundled.txt", import.meta.url), "utf8");
+  return [0, { state: "ready" }];
+}
+export function resume(outcome) { return [0, outcome]; }
+`,
+      },
+    );
+
+  // Adding 1.0.0 automatically triggers the Agent's check on server-a.
+  const stagedV1 = await stage(controller, owner, { kind: "local", directory: writeCheckPlugin("1.0.0", "check-from-1.0.0", { waitForRelease: true }) });
+  const addedV1 = await add(controller, owner, requestFor(stagedV1, "add-drain-check-v1", [{ kind: "agent", agentId }]));
+  assert.equal(addedV1.status, 201, JSON.stringify(addedV1.body));
+  await waitFor(() => existsSync(checkStarted), { label: "1.0.0 check worker paused before reading bundled.txt" });
+
+  // Upgrade to 2.0.0 while the 1.0.0 check worker is still paused.
+  const stagedV2 = await stage(controller, owner, { kind: "local", directory: writeCheckPlugin("2.0.0", "check-from-2.0.0") });
+  const upgraded = await update(controller, owner, updateFor(stagedV2, "update-drain-check-v2"));
+  assert.equal(upgraded.status, 200, JSON.stringify(upgraded.body));
+
+  await waitFor(
+    async () => {
+      const res = await controller.v1("agents", { session: owner });
+      const target = res.body.agents.find((entry) => entry.agentId === agentId);
+      return target?.acknowledged?.active?.some((entry) => entry.pluginId === PLUGIN && entry.version === "2.0.0");
+    },
+    { label: "Agent acknowledges 2.0.0 while 1.0.0 check is running" },
+  );
+  assert.deepEqual(agent.status().activePlugins, [{ pluginId: PLUGIN, version: "2.0.0" }]);
+
+  const pluginCacheDir = join(stateDir, "agent-packages", PLUGIN);
+  assert.deepEqual(readdirSync(pluginCacheDir).sort(), ["1.0.0", "2.0.0"], "1.0.0 package directory stays on disk while its check worker runs");
+
+  // Release the paused 1.0.0 check worker so it reads 1.0.0's bundled file and exits.
+  writeFileSync(checkRelease, "go");
+  await waitFor(() => existsSync(checkBundled), { label: "1.0.0 check worker read bundled.txt" });
+  assert.equal(readFileSync(checkBundled, "utf8"), "check-from-1.0.0");
+  await waitFor(() => readdirSync(pluginCacheDir).length === 1, { label: "1.0.0 package directory removed after check worker exits" });
+  assert.deepEqual(readdirSync(pluginCacheDir), ["2.0.0"]);
 });

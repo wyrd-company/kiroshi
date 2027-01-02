@@ -22,9 +22,9 @@ export async function discoverTools(assignment, active, packages, workerHost, lo
     const { pluginId, version } = plugin;
     const settings = assignment.find((item) => item.pluginId === pluginId && item.version === version)?.toolSettings;
     if (settings === undefined) return [];
-    const backend = typeof packages.acquireBackend === "function" ? packages.acquireBackend(pluginId, version) : packages.resolveBackend(pluginId, version);
+    const backend = packages.acquireBackend(pluginId, version);
     if (backend?.runtime !== "javascript" || backend.manifest.backend.backendContract !== "1.6" || !backend.manifest.uses.includes("agent.tools")) {
-      backend?.release?.();
+      backend?.release();
       return [];
     }
     return [{ plugin, settings, backend, prefix: prefixFor(pluginId, active) }];
@@ -45,7 +45,7 @@ export async function discoverTools(assignment, active, packages, workerHost, lo
     } catch {
       check = { ok: false, reason: "backend_failed" };
     } finally {
-      backend.release?.();
+      backend.release();
     }
     if (signal?.aborted) return;
     for (const [name, entry] of entries) if (entry.plugin.pluginId === pluginId) entries.delete(name);

@@ -712,10 +712,6 @@ export async function startAgent(
             },
           });
 
-          // Release the package directory pin once the worker process has exited and before
-          // reporting completion so retired versions are cleaned up deterministically.
-          resolved.release();
-
           if (stopReason !== null) {
             sendTerminatedOnce(res?.progress === "not_started" ? "in_worker" : res?.progress ?? progress);
             return;
@@ -729,7 +725,6 @@ export async function startAgent(
             sendTerminatedOnce("result_unreported");
           }
         } catch {
-          resolved.release();
           if (stopReason !== null) sendTerminatedOnce(progress);
           else if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
             conn.completedInvocations.add(message.invocationId);
