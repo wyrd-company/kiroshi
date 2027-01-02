@@ -157,7 +157,8 @@ describe("an update from the Controller", { concurrency: true }, () => {
   });
 
   test("never restarts an Agent that lost its Controller", async (t) => {
-    const it = await open(t);
+    // A Controller that stops ends the call first. So often, the Agent would see that before the connection is gone.
+    const it = await open(t, { updateOptions: { idleCheckMs: 1 } });
     await it.call();
     await it.v17("controller/update-servers", "POST");
     await it.until("waiting_idle");

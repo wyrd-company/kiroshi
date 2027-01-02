@@ -300,6 +300,7 @@ export function createExtensions({
       else socket.destroy();
     },
     async close() {
+      agents.closeUpdates();
       unsubConfigAvailability?.();
       unsubBasePublish();
       unsubTrustAvailability?.();

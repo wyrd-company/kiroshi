@@ -2148,6 +2148,9 @@ export function createAgents({
     /** For tests: recorded transcripts for every Agent connection handled by this Controller. */
     transcripts: () => transcripts,
 
+    /** Calls off the updates that wait for an Agent's calls to end. Comes before anything ends those calls. */
+    closeUpdates: () => updates.close(),
+
     /** Closes all live Agent connections cleanly without revoking any Agent. */
     close() {
       updates.close();

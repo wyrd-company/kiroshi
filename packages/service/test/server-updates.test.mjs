@@ -198,6 +198,7 @@ test("a Controller that restarts ends the update it was in, and hears of the ser
   const attemptId = it.attempt("b");
   it.restarts("b");
   it.updates.close();
+  assert.deepEqual(it.sent.slice(-1).map(({ agentId, type }) => [agentId, type]), [["agent-c", "agent_update_cancel"]], "a server that waits is told to give up, and one that restarts is not");
   const next = it.open();
   next.recover();
   const rollout = next.rollout();

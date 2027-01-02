@@ -218,6 +218,7 @@ export function createServerUpdates({ dir, version, servers, send, changed, reco
 
     /** The Agent says where its attempt is. */
     onStatus(agentId, { attemptId, phase, reason }) {
+      if (closed) return;
       const entry = running(agentId, attemptId);
       if (phase === "succeeded") {
         if (!entry) return hearLate(agentId, attemptId, "succeeded");
@@ -259,8 +260,16 @@ export function createServerUpdates({ dir, version, servers, send, changed, reco
     rollout: () => (stored.rollout ? toRollout(stored.rollout) : undefined),
     stateOf: (agentId) => running(agentId)?.state ?? stored.states[agentId],
 
+    /**
+     * Calls off each update that waits. It comes before this Controller ends its calls: an Agent whose last
+     * call ends that way would be idle while still connected, and restart. The next start ends the rollout.
+     */
     close() {
+      if (closed) return;
       closed = true;
+      for (const { agentId, state } of isActive(stored.rollout) ? stored.rollout.agents : []) {
+        if (BEFORE_RESTART.has(state.phase)) send(agentId, { type: "agent_update_cancel", attemptId: state.attemptId });
+      }
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     },
