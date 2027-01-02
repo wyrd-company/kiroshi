@@ -3778,7 +3778,7 @@ export const API_SCHEMA: unknown = {
       "additionalProperties": false
     },
     "PluginUpdate": {
-      "description": "API 1.3. The `latest` version of an installed plugin's package at the source it came from, when it is higher than the pinned one: the `update` that a service owner gets with each plugin in `GET /plugins`, which is null when there is none. Nobody else is told of a newer version.",
+      "description": "API 1.3. A newer `latest` version of an installed plugin's package at the source it came from, higher than the pinned one. In `GET /plugins`, a service owner gets `update` when this Kiroshi can install that version, or `null`, and `incompatibleUpdate` when that version needs a newer Kiroshi, or `null`. Nobody else is told of a newer version.",
       "type": "object",
       "properties": {
         "version": {
