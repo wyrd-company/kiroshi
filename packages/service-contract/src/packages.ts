@@ -431,8 +431,11 @@ export function validatePluginManifest(
   }
   const rawBackendContract = isRecord(k.backend) && typeof k.backend.backendContract === "string" && API_VERSION_PATTERN.test(k.backend.backendContract) ? k.backend.backendContract : "";
   const newerBackendContract = Boolean(rawBackendContract && isNewerContractVersion(BACKEND_CONTRACT_VERSION, rawBackendContract));
+  const pushFutureValue = (field: string, message: string, wellFormed: boolean): void =>
+    (newerBackendContract && wellFormed ? pushNewer : pushMalformed)(field, message);
   const futureIdentifier = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]*$/u.test(value);
   const futureDottedName = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/u.test(value);
+  const futureCredential = (value: unknown): boolean => futureIdentifier(value) || (isRecord(value) && Object.keys(value).length > 0);
 
   const pluginId = typeof k.pluginId === "string" && k.pluginId.length <= 64 && PLUGIN_ID_PATTERN.test(k.pluginId) ? k.pluginId : "";
   if (!pluginId) pushMalformed("kiroshi.pluginId", "`kiroshi.pluginId` must be a valid plugin ID.");
@@ -501,8 +504,8 @@ export function validatePluginManifest(
   if (k.configuration !== undefined) {
     const problems = pluginConfigurationSchemaProblems(k.configuration);
     for (const problem of problems) {
-      if (problem.unknownMember) pushNewer(`kiroshi.configuration${problem.path}`, problem.message);
-      else pushMalformed(`kiroshi.configuration${problem.path}`, problem.message);
+      if (problem.newerKiroshi === "field") pushNewer(`kiroshi.configuration${problem.path}`, problem.message);
+      else pushFutureValue(`kiroshi.configuration${problem.path}`, problem.message, problem.newerKiroshi === "value");
     }
     if (problems.length === 0) configuration = k.configuration as unknown as PluginConfigurationSchema;
   }
@@ -511,9 +514,8 @@ export function validatePluginManifest(
   if (k.places !== undefined) {
     if (!Array.isArray(k.places) || k.places.length === 0 || new Set(k.places).size !== k.places.length || !k.places.every((kind) => PLACE_KIND_SET.has(kind as string))) {
       const onlyFuturePlaces =
-        newerBackendContract && Array.isArray(k.places) && k.places.length > 0 && new Set(k.places).size === k.places.length && k.places.every((kind) => futureIdentifier(kind));
-      if (onlyFuturePlaces) pushNewer("kiroshi.places", "`kiroshi.places` must list `controller`, `server` or both, each once.");
-      else pushMalformed("kiroshi.places", "`kiroshi.places` must list `controller`, `server` or both, each once.");
+        Array.isArray(k.places) && k.places.length > 0 && new Set(k.places).size === k.places.length && k.places.every((kind) => futureIdentifier(kind));
+      pushFutureValue("kiroshi.places", "`kiroshi.places` must list `controller`, `server` or both, each once.", onlyFuturePlaces);
     } else places = [...k.places] as PlaceKind[];
   }
 
@@ -540,7 +542,7 @@ export function validatePluginManifest(
         if (!Array.isArray(actions) || actions.length === 0 || new Set(actions).size !== actions.length || actions.some((action) => typeof action !== "string" || action.length === 0 || action.length > 128)) {
           refuse(".actions", "Connection `actions` must list the actions the plugin uses, each once.");
         }
-        if (typeof credential !== "boolean") refuse(".credential", "Connection `credential` must say whether the service needs one, true or false.");
+        if (typeof credential !== "boolean") pushFutureValue(`${prefix}.credential`, "Connection `credential` must say whether the service needs one, true or false.", futureCredential(credential));
         for (const rule of CALL_RULES) if (connection[rule] !== undefined && typeof connection[rule] !== "boolean") refuse(`.${rule}`, `Connection \`${rule}\` must be true or false.`);
       }
     }
@@ -564,17 +566,7 @@ export function validatePluginManifest(
       pushMalformed("kiroshi.frontend", "`kiroshi.frontend` must be an object.");
     } else {
       for (const key of Object.keys(k.frontend)) {
-        if (key !== "module") {
-          const isContractField = key === "frontendContract" || key === "contractVersion";
-          const value = k.frontend[key];
-          if (isContractField) {
-            const validVersion = typeof value === "string" && API_VERSION_PATTERN.test(value);
-            if (validVersion) pushNewer(`kiroshi.frontend.${key}`, `Frontend contract ${value} requires a newer version of Kiroshi.`);
-            else pushMalformed(`kiroshi.frontend.${key}`, `\`kiroshi.frontend.${key}\` must be \`MAJOR.MINOR\`.`);
-          } else {
-            pushNewer(`kiroshi.frontend.${key}`, `Unknown frontend field \`${key}\`.`);
-          }
-        }
+        if (key !== "module") pushNewer(`kiroshi.frontend.${key}`, `Unknown frontend field \`${key}\`.`);
       }
       if (!isSafePackageRelativePath(k.frontend.module)) {
         pushMalformed("kiroshi.frontend.module", "`kiroshi.frontend.module` must be a safe package-relative path.");
@@ -594,7 +586,7 @@ export function validatePluginManifest(
         if (!allowedBackendKeys.has(key)) pushNewer(`kiroshi.backend.${key}`, `Unknown backend field \`${key}\`.`);
       }
       const runtime = typeof k.backend.runtime === "string" && RUNTIME_SET.has(k.backend.runtime) ? (k.backend.runtime as BackendRuntime) : null;
-      if (!runtime) pushMalformed("kiroshi.backend.runtime", "`kiroshi.backend.runtime` must be `javascript` or `wasm`.");
+      if (!runtime) pushFutureValue("kiroshi.backend.runtime", "`kiroshi.backend.runtime` must be `javascript` or `wasm`.", futureIdentifier(k.backend.runtime));
 
       const modulePath = isSafePackageRelativePath(k.backend.module) ? k.backend.module : "";
       if (!modulePath) pushMalformed("kiroshi.backend.module", "`kiroshi.backend.module` must be a safe package-relative path.");
@@ -637,7 +629,7 @@ export function validatePluginManifest(
           for (let i = 0; i < k.backend.requires.length; i += 1) {
             const cap = k.backend.requires[i];
             if (typeof cap !== "string" || !CAPABILITY_SET.has(cap)) {
-              (newerBackendContract && futureIdentifier(cap) ? pushNewer : pushMalformed)(`kiroshi.backend.requires[${i}]`, `Unknown capability ${JSON.stringify(cap)}.`);
+              pushFutureValue(`kiroshi.backend.requires[${i}]`, `Unknown capability ${JSON.stringify(cap)}.`, futureIdentifier(cap));
             } else if (!seenCaps.has(cap)) {
               seenCaps.add(cap);
               requires.push(cap as Capability);
@@ -689,7 +681,7 @@ export function validatePluginManifest(
 
           const thread = rawOp.thread === "required" || rawOp.thread === "none" ? (rawOp.thread as ThreadRequirement) : null;
           if (!thread) {
-            (newerBackendContract && futureIdentifier(rawOp.thread) ? pushNewer : pushMalformed)(`${prefix}.thread`, "Operation `thread` must be `required` or `none`.");
+            pushFutureValue(`${prefix}.thread`, "Operation `thread` must be `required` or `none`.", futureIdentifier(rawOp.thread));
           }
 
           if (rawOp.tool !== undefined) {
@@ -703,7 +695,7 @@ export function validatePluginManifest(
               else if (seenTools.has(tName)) pushMalformed(`${prefix}.tool.name`, `Duplicate tool name \`${tName}\`.`);
               else seenTools.add(tName);
               places = placesWithTool(places, requires, tTarget);
-              if (!tTarget) pushMalformed(`${prefix}.tool.target`, "Tool target must be `controller` or `thread-server`.");
+              if (!tTarget) pushFutureValue(`${prefix}.tool.target`, "Tool target must be `controller` or `thread-server`.", futureIdentifier(rawOp.tool.target));
               if (!isRecord(rawOp.input) || rawOp.input.type !== "object") {
                 pushMalformed(`${prefix}.input`, "MCP tool `input` schema must declare `type: \"object\"` at its root.");
               }
@@ -769,12 +761,12 @@ export function validatePluginManifest(
 
             const scope = rawJob.scope === "shared" || rawJob.scope === "user" ? (rawJob.scope as JobScope) : null;
             if (!scope) {
-              (newerBackendContract && futureIdentifier(rawJob.scope) ? pushNewer : pushMalformed)(`${prefix}.scope`, "Job `scope` must be `shared` or `user`.");
+              pushFutureValue(`${prefix}.scope`, "Job `scope` must be `shared` or `user`.", futureIdentifier(rawJob.scope));
             }
 
             const target = rawJob.target === "controller" || rawJob.target === "server" || rawJob.target === "assigned-agents" ? (rawJob.target as JobTargetKind) : null;
             if (!target) {
-              (newerBackendContract && futureIdentifier(rawJob.target) ? pushNewer : pushMalformed)(`${prefix}.target`, "Job `target` must be `controller`, `server` or `assigned-agents`.");
+              pushFutureValue(`${prefix}.target`, "Job `target` must be `controller`, `server` or `assigned-agents`.", futureIdentifier(rawJob.target));
             }
 
             if (jobName && jobOp && opNames.has(jobOp) && intervalMs > 0 && scope && target) {
@@ -819,7 +811,7 @@ export function validatePluginManifest(
 
             const event = rawTrigger.event === "thread.created" ? ("thread.created" as TriggerEvent) : null;
             if (!event) {
-              (newerBackendContract && futureDottedName(rawTrigger.event) ? pushNewer : pushMalformed)(`${prefix}.event`, "Trigger `event` must be `thread.created`.");
+              pushFutureValue(`${prefix}.event`, "Trigger `event` must be `thread.created`.", futureDottedName(rawTrigger.event));
             }
 
             const triggerOp = typeof rawTrigger.operation === "string" && QUALIFIED_OPERATION_NAME_PATTERN.test(rawTrigger.operation) ? (rawTrigger.operation as QualifiedOperationName) : "";
@@ -829,7 +821,7 @@ export function validatePluginManifest(
 
             const target = rawTrigger.target === "controller" || rawTrigger.target === "thread-server" ? (rawTrigger.target as TriggerTarget) : null;
             if (!target) {
-              (newerBackendContract && futureIdentifier(rawTrigger.target) ? pushNewer : pushMalformed)(`${prefix}.target`, "Trigger `target` must be `controller` or `thread-server`.");
+              pushFutureValue(`${prefix}.target`, "Trigger `target` must be `controller` or `thread-server`.", futureIdentifier(rawTrigger.target));
             }
 
             if (triggerName && event && triggerOp && opNames.has(triggerOp) && target) {
@@ -924,7 +916,7 @@ export function validatePluginManifest(
  * Classifies a package's `package.json` against an optional Controller runtime:
  * - `compatible`: valid manifest compatible with `controllerRuntime` (when supplied);
  * - `requires_newer_kiroshi`: the only incompatibility is an unknown manifest field, an unsupported
- *   contract version (`hostApi`, `backendContract`, `frontendContract`), or a future-contract member;
+ *   `hostApi` or `backendContract` version, or a well-formed unknown value under a newer `backendContract`;
  * - `invalid`: genuinely malformed or missing required structure.
  */
 export function checkManifestCompatibility(
