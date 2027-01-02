@@ -25,4 +25,4 @@ expected-outcomes:
         Every plugin inside T3 Code follows both Stock and Kiroshi automatically through T3 Code's theme tokens, and semantic error, warning and update signals never collide with Kiroshi pink.
   negative:
     - >-
-        Adds one built-in theme definition to the derivation change set (`packages/shared/src/themePalettes.ts`, `apps/web/src/components/settings/ThemePreviewCircles.tsx` and the boot-time palette table in `apps/web/index.html`), which the release routine checks against each upstream T3 Code release.
+        Adds one built-in theme definition to the derivation change set (`packages/shared/src/themePalettes.ts`, `apps/web/src/components/settings/ThemePreviewCircles.tsx` and the boot-time palette table in `apps/web/index.html`), which the release routine checks against each upstream T3 Code release, and migrates any pre-existing user custom theme saved under the newly reserved `kiroshi` ID to `custom-kiroshi` on load so no custom theme is lost.
