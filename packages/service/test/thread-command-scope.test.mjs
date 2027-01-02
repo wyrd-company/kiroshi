@@ -116,6 +116,8 @@ async function checkCases(dispatched, send) {
     assert.equal(payload.type, command);
     assert.equal(payload[field], THREAD, `${command} acts in the verified thread`);
     if (field !== "threadId") assert.equal(payload.threadId, undefined, `${command} carries no other thread field`);
+    if (command === "thread.stop") assert.equal(payload.stopDelegatedTasks, false, "allowed thread.stop forwards stopDelegatedTasks: false");
+    if (command === "run.interrupt") assert.notEqual(payload.holdQueue, true, "allowed run.interrupt does not hold the queue");
   }
   for (const [command, args, at, kind] of SPOOFED) {
     await assert.rejects(send(command, args), { code: "invalid_input", reason: "target_conflict", message: `\`${command}\` names another ${kind} at \`${at}\`, and a plugin can only command the thread it runs in.` }, `${command} ${at}`);
