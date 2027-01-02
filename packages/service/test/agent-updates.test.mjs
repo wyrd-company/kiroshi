@@ -240,6 +240,9 @@ describe("an update from the Controller", { concurrency: true }, () => {
     await waitFor(async () => (await ask(it.root, { type: "handoff", attemptId: "by-hand" })).accepted, { label: "the handoff" });
     await waitFor(() => it.restarts() === 1, { label: "the restart" });
     assert.equal(has(it.root, "pending"), true);
+    await it.v17("controller/update-servers", "POST");
+    await it.until("failed");
+    assert.equal((await it.record()).updateState.reason, "update_in_progress");
   });
 });
 

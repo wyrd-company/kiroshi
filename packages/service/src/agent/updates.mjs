@@ -135,7 +135,8 @@ export function createAgentUpdates({ installation, version, busy, closeAdmission
       if (last?.attemptId === attemptId) return send(last);
       if (!installation) return send({ type: "agent_update_status", attemptId, phase: "failed", reason: "This Agent cannot be updated from the Controller." });
       if (active || handedOver) {
-        return send({ type: "agent_update_status", attemptId, phase: "failed", reason: "update_in_progress", activeAttemptId: active?.attemptId ?? last?.attemptId });
+        // An update that somebody began on the server itself is no attempt that the Controller knows.
+        return send({ type: "agent_update_status", attemptId, phase: "failed", reason: "update_in_progress", ...(active && { activeAttemptId: active.attemptId }) });
       }
       const attempt = { attemptId, deadlineAt: Date.parse(deadlineAt), waitUntil: null };
       active = attempt;
