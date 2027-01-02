@@ -54,6 +54,8 @@ The JSON Schemas of everything that a plugin, a program or a configuration file 
 | `POST /api/v1/calls` | Session + API version | Invoke an authorized plugin operation |
 | `GET /api/v1/operations`, `GET /api/v1/availability`, `GET /api/v1/assignment` | Session + API version | Discover usable operations, target availability, and effective assignments |
 | `GET /api/v1/agents`, `POST /api/v1/changes` | Session / Owner + API version | Inspect Agents and apply owner changes (`agent.approve`, `agent.revoke`, `agent.tags`, `reach.confirm`, `plugin.place`, `placement.confirm`, policy bindings) |
+| `POST /api/controller/update-servers`, `POST /api/controller/agents/<agentId>/update` | Owner + API version `1.7` | Send `{}` to update all servers that can be, one first, or one of them, to the Controller's version. Returns `ServerRollout`, which `GET /api/v1/agents` keeps showing |
+| `POST /api/controller/update-servers/cancel` | Owner + API version `1.7` | Stop the update before the servers that have not begun to restart, with `{ force: true }` without waiting for the others. Returns `ServerRollout` |
 | `GET /api/v1/sessions`, `POST /api/v1/sessions/mark-revoked` | Session + API version | Track ended T3 Code server pairings and mark revoked stock sessions |
 | `GET /api/v1/jobs/<instanceId>/records` | Session + API version | Inspect durable background job occurrence history |
 | `GET /api/v1/signing-key` | Public, API version `1.4` | The public key that outside services check [signed calls](signed-calls.md) with |

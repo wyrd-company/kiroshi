@@ -20,6 +20,8 @@ assets:
   - assets/controller-plugin.png
   - assets/controller-server-groups.png
   - assets/controller-server-retry.png
+  - assets/controller-server-updates.gif
+  - assets/controller-server-updates.png
   - assets/controller-servers.png
   - assets/controller-team-history.png
   - assets/controller-team-import.png

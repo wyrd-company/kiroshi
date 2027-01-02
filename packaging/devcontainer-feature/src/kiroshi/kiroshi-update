@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 #
-# Installs a Kiroshi release beside the running one, selects it, and restarts the s6 service.
+# Installs a Kiroshi release beside the running one and has the s6 service run it.
+#
+# An Agent hands over by itself: it stops when no call runs, and s6 starts launcher.mjs, which keeps
+# the new release once it has started and goes back to the one before otherwise. A Controller and a
+# combined installation are restarted, and going back is left to the person who ran this command.
 #
 # The Feature installer uses this command at build time, so a version installed later in a running
 # container is installed the same way. Everything it writes belongs to the service user. Only the
 # service's status and restart need root, through two fixed sudo commands.
 set -euo pipefail
 
+feature_env="${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
 # shellcheck source=/dev/null
-source "${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
+source "${feature_env}"
 package="@wyrd-company/kiroshi"
 # Resolved as kiroshi-service resolves it, because the running service is found by its path.
-root="$(readlink -m "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi")"
+root="$(readlink -m "${KIROSHI_INSTALL_ROOT}")"
 service_dir=/run/service/kiroshi
 
 log() { echo "[kiroshi-update] $*"; }
@@ -27,18 +32,33 @@ usage: kiroshi-update [--no-restart] [VERSION|latest]
 
 Installs Kiroshi VERSION (default: latest) and restarts the service on it.
 
-  --no-restart  Select the version without restarting; the next service start uses it.
-  --status      Show the selected, running, and installed versions.
+  --no-restart  Leave the running service alone; the next service start uses the version.
+  --status      Show the versions: of the image, selected, queued, running, to go back to, and installed.
+
+An Agent goes back to the version before by itself when the new one does not start. Exit codes:
+  0   the version runs, or is queued as asked
+  1   the version does not run
+  3   the version runs, and its Agent is not connected and ready yet
+  75  the version is installed and not running: the Agent is busy, or cannot tell. Try again later.
 USAGE
 }
 
 restart=true
 status=false
 requested=""
+# The Agent passes these two for an update that the Controller asked for, and hands over by itself.
+attempt=""
+stage_only=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-restart) restart=false ;;
         --status) status=true ;;
+        --stage-only) stage_only=true ;;
+        --attempt-id)
+            [[ "${2:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || { usage >&2; exit 2; }
+            attempt="$2"
+            shift
+            ;;
         -h|--help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;
         *)
@@ -90,12 +110,58 @@ link_version() {
     mv -T "${scratch}/$1" "${root}/$1"
 }
 
+agent_role=false
+[ "${KIROSHI_INSTALL_ROLE}" != agent ] || agent_role=true
+
+# One value of a record that the launcher, the Agent or this command wrote.
+record() {
+    [ ! -e "${root}/$1.json" ] || jq -r "$2 // empty" "${root}/$1.json"
+}
+
+package_of() {
+    echo "${root}/versions/$1/lib/node_modules/${package}/package.json"
+}
+
+# Asks the running Agent through its local socket, which only the service user can open.
+ask_agent() {
+    "${root}/current/node" "$(dirname "${feature_env}")/launcher.mjs" ask "${root}" "$1"
+}
+
+# What keeps the running Agent from being ready, from its own status, or nothing when it is.
+not_ready() {
+    jq -r '.agent
+        | if .revoked then "an owner removed this server on the Controller"
+          elif .protocolMismatch then "the Controller speaks Agent protocol \(.protocolMismatch.supported | join(", ")), and this release \(.protocolMismatch.received)"
+          elif .enrolled | not then "it has not reached the Controller to ask to join"
+          elif .lastAuthReason == "pending" then "an owner has not approved it on the Controller yet"
+          elif .lastAuthReason then "the Controller refused it (\(.lastAuthReason))"
+          elif .reconciled | not then "it is not connected to the Controller"
+          elif .server != "confirmed" then "its T3 Code server is not confirmed (\(.server))"
+          else empty end' <<<"$1"
+}
+
 if [ "${status}" = true ]; then
     running="$(running_version)"
+    printf 'service account: %s\n' "${KIROSHI_SERVICE_USER}"
+    printf 'image version: %s (requested: %s)\n' "${KIROSHI_IMAGE_VERSION:-unknown}" "${KIROSHI_REQUESTED_VERSION:-unknown}"
     printf 'selected version: %s\n' "$(selected_version)"
     printf 'running version: %s\n' "${running:-none}"
+    queued="$(record pending .targetVersion)"
+    printf 'queued version: %s\n' "${queued:-none}"
+    printf 'version to go back to: %s\n' "$(known_good_version)"
+    if [ "${agent_role}" = true ]; then
+        if answer="$(ask_agent '{"type":"status"}' 2>/dev/null)"; then
+            missing="$(not_ready "${answer}")"
+            printf 'agent: %s\n' "${missing:-ready}"
+            jq -r 'if .previousVersion then "last version on this state: \(.previousVersion)" else empty end' <<<"${answer}"
+        elif [ -n "${running}" ]; then
+            printf 'agent: starting, or of a release that does not tell\n'
+        fi
+        [ ! -e "${root}/outcome.json" ] || jq -r '"last update: \(.targetVersion) \(.result | gsub("_"; " "))\(if .reason then ". \(.reason)" else "" end)"' "${root}/outcome.json"
+    fi
     printf 'installed versions:\n'
     find "${root}/versions" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '  %f\n' | sort -V
+    printf 'A replacement container starts the version of its image.\n'
     exit 0
 fi
 
@@ -217,6 +283,147 @@ if [ -n "${integrity}" ] || [ ! -x "${root}/versions/${version}/node" ]; then
     new=true
 fi
 
+# Each version takes over 200 MB, so a new one replaces those that are no longer needed.
+discard_unused() {
+    [ "${new}" = true ] || return 0
+    local installed kept keep
+    for installed in "${root}/versions"/*; do
+        keep=false
+        for kept in "${version}" "$(selected_version)" "$(running_version)" "$@"; do
+            [ "${installed##*/}" != "${kept}" ] || keep=true
+        done
+        [ "${keep}" = true ] || discard "${installed##*/}"
+    done
+}
+
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi
+}
+
+# A service that is starting has no Kiroshi process yet, so only s6 knows whether it was stopped.
+read_wanted() {
+    wanted=false
+    if [ -d "${service_dir}" ]; then
+        wanted="$(as_root /command/s6-svstat -o wantedup "${service_dir}")" \
+            || err "Installed Kiroshi ${version}, but unable to read the service's status."
+    fi
+}
+
+update_agent() {
+    local previous running answer since outcome missing queue_note
+    previous="$(selected_version)"
+    if [ -z "${previous}" ]; then
+        link_version current "${version}"
+        log "Selected Kiroshi ${version}."
+        # Only a mount over the installation leaves a running container without a version. s6 keeps trying, and finds it.
+        [ ! -d "${service_dir}" ] || log "The service uses it when it next starts."
+        return 0
+    fi
+    [ ! -e "${root}/trial.json" ] || err "Kiroshi $(record trial .targetVersion) is being tried right now. Run this again in a minute."
+    discard_unused "$(known_good_version)" "$(record pending .targetVersion)"
+    running="$(running_version)"
+    if [ "${version}" = "${previous}" ] && { [ -z "${running}" ] || [ "${running}" = "${version}" ]; }; then
+        rm -f "${root}/staged.json" "${root}/pending.json"
+        log "Kiroshi ${version} is selected already${running:+ and runs}."
+        return 0
+    fi
+
+    # What this release writes, the one before must be able to read, or going back would not work.
+    since="$(jq -r '.kiroshiUpdate.stateReadableFrom // empty' "$(package_of "${version}")")"
+    if [ -n "${since}" ] && [ "$(printf '%s\n%s\n' "${since}" "${previous}" | sort -V | head -n 1)" != "${since}" ]; then
+        err "Kiroshi ${previous} cannot read what ${version} saves, so there would be no way back. Update to ${since} first."
+    fi
+    # With the service's own environment and settings, which those of this shell may not be.
+    if [ -x /command/with-contenv ] && [ -d /run/s6/container_environment ]; then
+        answer="$(env -i PATH=/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /command/with-contenv \
+            env HOME="${KIROSHI_SERVICE_HOME}" USER="${KIROSHI_SERVICE_USER}" KIROSHI_FEATURE_ENV="${feature_env}" \
+            /usr/local/bin/kiroshi-service --check "${version}" 2>&1)" \
+            || err "Kiroshi ${version} refuses the configuration of this service: ${answer}"
+    fi
+
+    jq -n --arg attempt "${attempt}" --arg target "${version}" --arg origin "${previous}" \
+        '{attemptId: $attempt, targetVersion: $target, originVersion: $origin}' >"${scratch}/staged.json"
+    mv "${scratch}/staged.json" "${root}/staged.json"
+    log "Kiroshi ${version} is ready to replace ${previous}."
+    [ "${stage_only}" = false ] || return 0
+
+    queue_note="Kiroshi ${version} has not run yet. The service tries it when it next starts."
+    if [ "${restart}" = false ]; then
+        mv "${root}/staged.json" "${root}/pending.json"
+        log "${queue_note}"
+        return 0
+    fi
+    read_wanted
+    if [ "${wanted}" != true ]; then
+        mv "${root}/staged.json" "${root}/pending.json"
+        log "The service is stopped. ${queue_note}"
+        return 0
+    fi
+    if [ -z "${running}" ]; then
+        # Nothing runs that a restart could interrupt, such as when the selected version does not start.
+        mv "${root}/staged.json" "${root}/pending.json"
+        as_root /command/s6-svc -r "${service_dir}" || err "Unable to restart the service. ${queue_note}"
+    else
+        # A process that has just started opens its socket once it is ready.
+        for _ in $(seq 1 10); do
+            answer="$(ask_agent "{\"type\":\"handoff\",\"attemptId\":\"${attempt}\"}" 2>/dev/null)" && break
+            sleep 1
+        done
+        if [ -z "${answer}" ]; then
+            mv "${root}/staged.json" "${root}/pending.json"
+            log "The running Kiroshi ${running} cannot tell whether a call runs on it. ${queue_note}"
+            log "To start it now, choose a moment when no plugin works here and run: sudo /command/s6-svc -r ${service_dir}"
+            exit 75
+        fi
+        if [ "$(jq -r .accepted <<<"${answer}")" != true ]; then
+            rm -f "${root}/staged.json"
+            log "Kiroshi ${running} keeps running: $(jq -r .reason <<<"${answer}") Kiroshi ${version} stays installed. Run this again later."
+            exit 75
+        fi
+    fi
+    # The launcher needs no lock, and another update is refused while the trial runs.
+    exec 9>&-
+
+    for _ in $(seq 1 120); do
+        outcome="$(record outcome "select(.attemptId == \"${attempt}\") | .result")"
+        [ -z "${outcome}" ] || break
+        sleep 1
+    done
+    [ -n "${outcome}" ] || err "Kiroshi ${version} did not report how its start went. See the container log and kiroshi-update --status."
+    if [ "${outcome}" != succeeded ]; then
+        previous="$(record outcome .runningVersion)"
+        for _ in $(seq 1 30); do
+            [ "$(working_version)" != "${previous}" ] || err "$(record outcome .reason) Kiroshi ${previous} runs again."
+            sleep 1
+        done
+        err "$(record outcome .reason) Kiroshi ${previous} is selected again and does not stay running either; see the container log."
+    fi
+    if [ "$(record outcome .unverified)" = true ]; then
+        log "The service runs Kiroshi ${version}. This release does not tell whether its Agent is ready, so look at Servers on the Controller."
+        return 0
+    fi
+    missing="it does not answer"
+    for _ in $(seq 1 30); do
+        if answer="$(ask_agent '{"type":"status"}' 2>/dev/null)"; then
+            missing="$(not_ready "${answer}")"
+            if [ -z "${missing}" ]; then
+                log "The service runs Kiroshi ${version}, and its Agent is ready."
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    echo "[kiroshi-update] The service runs Kiroshi ${version}. Its Agent is not ready yet: ${missing}." >&2
+    exit 3
+}
+
+if [ "${agent_role}" = true ]; then
+    [ -n "${attempt}" ] || attempt="$(cat /proc/sys/kernel/random/uuid)"
+    update_agent
+    exit 0
+fi
+[ "${stage_only}" = false ] || err "--stage-only is for an Agent. This installation has the role ${KIROSHI_INSTALL_ROLE}."
+
 working="$(working_version)"
 [ -z "${working}" ] || link_version known-good "${working}"
 previous="$(selected_version)"
@@ -226,27 +433,10 @@ known_good="$(known_good_version)"
 link_version current "${version}"
 log "Selected Kiroshi ${version}."
 
-# Each version takes over 200 MB, so a new one replaces those that are no longer needed.
-if [ "${new}" = true ]; then
-    running="$(running_version)"
-    for installed in "${root}/versions"/*; do
-        case "${installed##*/}" in
-            "${version}"|"${previous}"|"${known_good}"|"${running}") ;;
-            *) discard "${installed##*/}" ;;
-        esac
-    done
-fi
+discard_unused "${previous}" "${known_good}"
 
 [ "${restart}" = true ] || exit 0
-as_root() {
-    if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi
-}
-# A service that is starting has no Kiroshi process yet, so only s6 knows whether it was stopped.
-wanted=false
-if [ -d "${service_dir}" ]; then
-    wanted="$(as_root /command/s6-svstat -o wantedup "${service_dir}")" \
-        || err "Selected Kiroshi ${version}, but unable to read the service's status."
-fi
+read_wanted
 if [ "${wanted}" != true ]; then
     log "The service is stopped; it uses ${version} when it next starts."
     exit 0

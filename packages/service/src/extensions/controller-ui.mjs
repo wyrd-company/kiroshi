@@ -44,6 +44,7 @@ const ASSETS = new Map([
   ["/controller/choice-label.js", { file: "choice-label.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/setting-controls.js", { file: "setting-controls.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/management-pages.js", { file: "management-pages.js", type: "text/javascript; charset=utf-8" }],
+  ["/controller/server-updates.js", { file: "server-updates.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/plugin-uses.js", { file: "plugin-uses.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/words.js", { file: "words.js", type: "text/javascript; charset=utf-8" }],
   ["/controller/dom.js", { file: "dom.js", type: "text/javascript; charset=utf-8" }],
@@ -58,15 +59,15 @@ const SECURITY_HEADERS = {
     "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 
-export function createControllerUi({ origin, log = () => {} }) {
+export function createControllerUi({ origin, version = serviceVersion(), log = () => {} }) {
   const loaded = new Map();
   for (const [route, meta] of ASSETS.entries()) {
     const file = join(UI_DIR, meta.file);
     const body = route === CONTROLLER_UI_PREFIX
       ? Buffer.from(readFileSync(file, "utf8")
         .replace("{{logo}}", LOGO)
-        .replace("{{encodedVersion}}", encodeURIComponent(serviceVersion()))
-        .replace("{{version}}", serviceVersion()))
+        .replace("{{encodedVersion}}", encodeURIComponent(version))
+        .replace("{{version}}", version))
       : readFileSync(file);
     loaded.set(route, { type: meta.type, body });
   }

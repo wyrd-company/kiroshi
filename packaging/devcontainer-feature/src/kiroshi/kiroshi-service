@@ -2,15 +2,30 @@
 # Starts Kiroshi in the foreground for the kiroshi s6 service, as the service user.
 set -euo pipefail
 
+feature_env="${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
 # shellcheck source=/dev/null
-source "${KIROSHI_FEATURE_ENV:-/usr/local/lib/kiroshi/config.env}"
-# A volume or bind mount over the home hides what the image installed there.
-if [ ! -x "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi/current/node" ]; then
-    echo "[kiroshi] ERROR: No Kiroshi in ${KIROSHI_SERVICE_HOME}/.local/share/kiroshi. If a mount covers that directory, run kiroshi-update." >&2
+source "${feature_env}"
+root="${KIROSHI_INSTALL_ROOT}"
+launcher="$(dirname "${feature_env}")/launcher.mjs"
+
+# kiroshi-update checks a release with the settings it would start with: --check <version>.
+check=""
+[ "${1:-}" != --check ] || check="$2"
+
+# A volume or bind mount over the directory hides what the image installed there.
+if [ -z "${check}" ] && [ ! -x "${root}/current/node" ]; then
+    echo "[kiroshi] ERROR: No Kiroshi in ${root}. If a mount covers that directory, run kiroshi-update." >&2
     sleep 10
     exit 1
 fi
-version_dir="$(readlink -f "${KIROSHI_SERVICE_HOME}/.local/share/kiroshi/current")"
+
+# A queued release gets one trial start. When claiming it fails, the selected release starts.
+trial=""
+if [ -z "${check}" ] && [ "${KIROSHI_INSTALL_ROLE}" = agent ] && { [ -e "${root}/pending.json" ] || [ -e "${root}/trial.json" ]; }; then
+    trial="$("${root}/current/node" "${launcher}" claim "${root}")" || trial=""
+fi
+chosen="${check:-${trial}}"
+version_dir="$(readlink -f "${root}/${chosen:+versions/}${chosen:-current}")"
 kiroshi() { "${version_dir}/node" "${version_dir}/bin/kiroshi" "$@"; }
 
 args=()
@@ -41,4 +56,17 @@ if [ -z "${config_file}" ] && [ "${KIROSHI_FEATURE_ROLE}" = combined ]; then
     fi
 fi
 
-exec "${version_dir}/node" "${version_dir}/bin/kiroshi" run "${args[@]}" --retry-enroll
+if [ -n "${check}" ]; then
+    exec "${version_dir}/node" "${version_dir}/bin/kiroshi" config validate "${args[@]}"
+fi
+
+# Tells the Agent that s6 starts it again after it exits, so the Controller may update it.
+export KIROSHI_FEATURE_SERVICE=1
+start=("${version_dir}/node" "${version_dir}/bin/kiroshi" run "${args[@]}" --retry-enroll)
+if [ -n "${trial}" ]; then
+    # Only an Agent answers on the local socket.
+    process_only=()
+    settings_say '.config.role == "agent"' || process_only=(--process-only)
+    exec "${root}/current/node" "${launcher}" trial "${process_only[@]}" "${root}" -- "${start[@]}"
+fi
+exec "${start[@]}"

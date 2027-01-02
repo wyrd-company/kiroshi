@@ -61,6 +61,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
   const availabilitySubs = new Set();
   const configurationSubs = new Set();
   const pluginsSubs = new Set();
+  const serversSubs = new Set();
   const dataSubs = new Set();
   const dataChanges = new Map();
   let dataReader = null;
@@ -93,6 +94,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
       if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
       if (subscription.pluginsSub) pluginsSubs.delete(subscription.pluginsSub);
+      if (subscription.serversSub) serversSubs.delete(subscription.serversSub);
       if (subscription.dataSub) dataSubs.delete(subscription.dataSub);
       subscription.abort.abort();
       send({ type: "subscription_ended", subscriptionId: id, ...(error ? { error } : {}) });
@@ -311,8 +313,18 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         dataSubs.add(sub.dataSub);
         return send({ type: "subscribed", subscriptionId: message.subscriptionId });
       }
-      // Nothing updates servers from the Controller yet, so an owner who listens hears of nothing.
-      if (message.topic === "servers") return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      if (message.topic === "servers") {
+        sub.serversSub = {
+          push(event) {
+            const outbound = { type: "event", subscriptionId: message.subscriptionId, seq: sub.seq + 1, event: { topic: "servers", ...event } };
+            if (!isApiValue("EventMessage", outbound, entry.apiVersion)) return;
+            sub.seq = outbound.seq;
+            send(outbound);
+          },
+        };
+        serversSubs.add(sub.serversSub);
+        return send({ type: "subscribed", subscriptionId: message.subscriptionId });
+      }
       void subscribeThread(message);
     }
 
@@ -350,6 +362,7 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
         if (subscription.availabilitySub) availabilitySubs.delete(subscription.availabilitySub);
         if (subscription.configurationSub) configurationSubs.delete(subscription.configurationSub);
         if (subscription.pluginsSub) pluginsSubs.delete(subscription.pluginsSub);
+        if (subscription.serversSub) serversSubs.delete(subscription.serversSub);
         if (subscription.dataSub) dataSubs.delete(subscription.dataSub);
         subscription.abort.abort();
       }
@@ -387,6 +400,11 @@ export function createEvents({ origin, accounts, pairings, agents = null, log = 
       for (const sub of [...pluginsSubs]) {
         if (userId === undefined || sub.user.userId === userId || sub.user.owner) sub.push({ topic: "plugins", pluginId, change });
       }
+    },
+
+    /** Tells the service owners who watch the servers that one of them, or the update of all of them, went on. */
+    notifyServersChanged(event) {
+      for (const sub of [...serversSubs]) sub.push(event);
     },
 
     /** Registers a callback returning a user's pairings and `isOn(pluginId)`, which decide whose data their windows hear of. */

@@ -52,7 +52,7 @@ In combined mode, this also updated the local Agent. Now set `"version": "0.7.0"
 
 ## Next
 
-[Update the Agent on every server](manage-agents.md#update-an-agent) that runs one separately, one server at a time.
+[Update the Agent on every server](manage-agents.md#update-an-agent) that runs one separately. Agents of Kiroshi 0.8.0 or later in Dev Containers update [from the Controller's page](manage-agents.md#from-the-controller), and the others one server at a time.
 
 ## Go back to 0.6.1
 

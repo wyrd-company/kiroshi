@@ -175,6 +175,10 @@ async function runAgentCommand(loaded, env = process.env) {
     fail(2, error.message);
   }
   const { startAgent } = await import("../src/agent/runtime.mjs");
+  const { readInstallation } = await import("../src/agent/updates.mjs");
+  // The launcher sets it for the trial start of an update. A plugin's process does not need to know.
+  const trialAttemptId = env.KIROSHI_UPDATE_ATTEMPT || null;
+  delete process.env.KIROSHI_UPDATE_ATTEMPT;
   const retryInitialEnroll = Boolean(options["retry-enroll"] || env.KIROSHI_SUPERVISED === "1");
   let runningAgent = null;
   let keepAlive = null;
@@ -197,7 +201,7 @@ async function runAgentCommand(loaded, env = process.env) {
     });
   }
   try {
-    runningAgent = await startAgent(agentConfig, { log, retryInitialEnroll });
+    runningAgent = await startAgent(agentConfig, { log, retryInitialEnroll, installation: readInstallation({ role: loaded.config.role, env }), trialAttemptId, onRestart: () => shutdown("update") });
   } catch (error) {
     fail(3, error.message);
   }

@@ -63,7 +63,9 @@ import {
   verifyChallenge,
 } from "../agent/crypto.mjs";
 import { backendFailed, cancelledError, INVALID_INPUT_MESSAGES, interruptedError, invalidInputError, invalidReply, timeoutError } from "../runtime/errors.mjs";
+import { serviceVersion } from "../version.mjs";
 import { PairingError } from "./pairings.mjs";
+import { createServerUpdates } from "./server-updates.mjs";
 import { heldRecord, logFailure, readRecord } from "./store.mjs";
 
 export const AGENT_WS_PATH = "/ws/agent";
@@ -141,6 +143,8 @@ export function createAgents({
   clock = Date.now,
   log = () => {},
   recordTranscripts = false,
+  version = serviceVersion(),
+  updateStepMs,
 }) {
   const controllerIdentity = loadEd25519Identity(join(state, CONTROLLER_KEY_FILE));
   const agentsFile = join(dir, "agents.json");
@@ -235,7 +239,10 @@ export function createAgents({
     };
   };
 
-  const toAgentRecord = (agent, reportSession = false) => {
+  /** As a caller of `apiVersion` reads it. The state of an update is for a service owner. */
+  const toAgentRecord = (agent, { apiVersion = "1.0", owner = false } = {}) => {
+    const definesUpdates = acceptsVersion(apiVersion, "1.7");
+    const updateState = definesUpdates && owner ? updates.stateOf(agent.agentId) : undefined;
     const model = toAgentModel(agent);
     const reason = agentReadiness(model);
     return {
@@ -247,13 +254,43 @@ export function createAgents({
       tags: [...(agent.tags ?? [])],
       ...(agent.runtime ? { runtime: agent.runtime } : {}),
       connected: model.connected,
-      ...(reportSession && model.connected && typeof getRuntime(agent.agentId).ownSession === "boolean" && { ownSession: getRuntime(agent.agentId).ownSession }),
+      ...(acceptsVersion(apiVersion, "1.6") && model.connected && typeof getRuntime(agent.agentId).ownSession === "boolean" && { ownSession: getRuntime(agent.agentId).ownSession }),
       ready: reason === undefined,
       ...(reason !== undefined ? { reason } : {}),
+      ...(definesUpdates && agent.updateSupport ? { updateSupport: agent.updateSupport } : {}),
+      ...(updateState ? { updateState } : {}),
       ...(agent.acknowledged ? { acknowledged: { revision: agent.acknowledged.revision, active: [...agent.acknowledged.active] } } : {}),
       ...(agent.protocolMismatch ? { protocolMismatch: agent.protocolMismatch } : {}),
     };
   };
+
+  const updates = createServerUpdates({
+    dir,
+    version,
+    servers: () => stored.agents.filter(({ state }) => state === "approved").map((agent) => {
+      const model = toAgentModel(agent);
+      return {
+        agentId: agent.agentId,
+        name: agent.name,
+        connected: model.connected,
+        reconciled: model.reconciled,
+        ready: agentReadiness(model) === undefined,
+        protocol: connections.get(agent.agentId)?.protocol ?? "",
+        version: agent.runtime?.kiroshi,
+        updateSupport: agent.updateSupport,
+      };
+    }),
+    send: (agentId, message) => connections.get(agentId)?.sendFrame(message) === true,
+    changed: (event) => eventsBridge?.notifyServersChanged?.(event),
+    record(owner, rollout) {
+      stored.changeHistory.push({ kind: "agent.update", owner, at: new Date(clock()).toISOString(), exposure: [], rollout });
+      saveAgents();
+    },
+    ...(updateStepMs ? { stepMs: updateStepMs } : {}),
+    clock,
+    log,
+  });
+  updates.recover();
 
   const controllerModel = (owners) => {
     const activePairings = pairingsBridge ? pairingsBridge.allContractPairings() : [];
@@ -371,6 +408,7 @@ export function createAgents({
     if (!conn || conn.socket.readyState !== conn.socket.OPEN) {
       return refuse("agent_disconnected", "The server's Kiroshi Agent is disconnected.");
     }
+    if (conn.restarting) return refuse("agent_disconnected", "The server's Kiroshi Agent restarts for an update.");
     if (conn.phase !== "reconciled") {
       return refuse("reconciling", "The server's Kiroshi Agent is still reconciling.");
     }
@@ -480,6 +518,7 @@ export function createAgents({
       handshakeTimer: null,
       confirmWaiters: new Set(),
       revoking: false,
+      restarting: false, // for an update: the Agent starts nothing more and is about to close this connection
       closing: false,
     };
 
@@ -579,6 +618,7 @@ export function createAgents({
         if (!wasConfirmed) {
           eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
           activeChanged();
+          updates.onReady(agent.agentId);
         }
       }
     };
@@ -762,6 +802,7 @@ export function createAgents({
           if (previous && previous !== conn) {
             eventsBridge?.notifyHolderLost(agent.server.environmentId, "connection_lost");
             previous.closeNormally(1000, "replaced");
+            updates.onDisconnected(agent.agentId);
           }
 
           const signature = signChallenge(controllerIdentity.key, "controller", message.challenge);
@@ -801,6 +842,7 @@ export function createAgents({
 
         agent.runtime = message.runtime;
         agent.reach = [...message.reach];
+        agent.updateSupport = message.updateSupport;
         applyServerObservation(agent, message.server);
 
         // Record journal reports idempotently through the contract's recordReports.
@@ -865,6 +907,7 @@ export function createAgents({
             deletions: ackedDeletions,
           },
         });
+        updates.onReport(agent.agentId, message.lastUpdateOutcome);
         return;
       }
 
@@ -920,6 +963,7 @@ export function createAgents({
         // Forced so an owner's open Agents page shows a newly approved Agent connecting even before it runs any plugin.
         eventsBridge?.notifyAvailabilityChanged?.(null, { force: true });
         activeChanged();
+        updates.onReady(agent.agentId);
         log("agent-reconciled", { agentId: agent.agentId, revision: message.revision, serverState: rt.serverState, active: message.active.length });
         return;
       }
@@ -949,6 +993,10 @@ export function createAgents({
           log("agent-assignment-ack", { agentId: agent.agentId, revision: message.revision, active: message.active.length });
           return;
         }
+        case "agent_update_status":
+          if (message.phase === "restarting") conn.restarting = true;
+          updates.onStatus(agent.agentId, message);
+          return;
         case "tool_cancel":
           conn.toolRequests.get(message.requestId)?.abort();
           return;
@@ -1163,10 +1211,24 @@ export function createAgents({
         if (agent && !conn.revoking) {
           eventsBridge?.notifyHolderLost(agent.server.environmentId, "connection_lost");
         }
+        updates.onDisconnected(conn.agentId);
         eventsBridge?.notifyAvailabilityChanged?.();
         log("agent-disconnected", { agentId: conn.agentId, connectionId });
       }
     });
+  };
+
+  const assertUpdater = (user) => {
+    if (!user.owner) throw new AgentApiError(403, { code: "denied", message: "Only a service owner can update servers.", reason: "not_owner" });
+  };
+  const UPDATE_REFUSALS = {
+    update_in_progress: "Servers are being updated already.",
+    no_servers_to_update: "No server that can be updated from here is behind this Controller.",
+    no_update_in_progress: "No server is being updated.",
+  };
+  const rolloutOf = ({ refused, rollout }) => {
+    if (refused) throw new AgentApiError(409, { code: "refused", message: UPDATE_REFUSALS[refused], reason: refused, names: [] });
+    return rollout;
   };
 
   /** Ends every pairing that an Agent holds, and keeps for its next connection that it has to end them too. */
@@ -1374,7 +1436,7 @@ export function createAgents({
     },
 
     /** Contract `GET /v1/agents`: all Agents for an owner, paired Agents for other users. */
-    listForUser(user, callerKind = "user", reportSession = true) {
+    listForUser(user, callerKind = "user", apiVersion = API_VERSION) {
       const owners = user.owner ? [user.userId] : [];
       const model = controllerModel(owners);
       const callerPairings = pairingsBridge ? pairingsBridge.contractPairingsForUser(user.userId) : [];
@@ -1388,8 +1450,23 @@ export function createAgents({
       const visibleIds = new Set(visible.map((agent) => agent.agentId));
       return {
         revision: stored.revision,
-        agents: stored.agents.filter((agent) => visibleIds.has(agent.agentId)).map((agent) => toAgentRecord(agent, reportSession)),
+        ...(acceptsVersion(apiVersion, "1.7") && { controllerVersion: version, ...(user.owner && updates.rollout() && { rollout: updates.rollout() }) }),
+        agents: stored.agents.filter((agent) => visibleIds.has(agent.agentId)).map((agent) => toAgentRecord(agent, { apiVersion, owner: user.owner })),
       };
+    },
+
+    /** Updates every server that can be updated, or the one named, to the release of this Controller. */
+    updateServers(user, agentId) {
+      assertUpdater(user);
+      if (agentId !== undefined && !stored.agents.some((agent) => agent.agentId === agentId && agent.state !== "revoked")) {
+        throw new AgentApiError(409, { code: "refused", message: "No such server.", reason: "unknown_agent", names: [agentId] });
+      }
+      return rolloutOf(agentId === undefined ? updates.startAll(activityOwner(user)) : updates.startOne(activityOwner(user), agentId));
+    },
+
+    cancelServerUpdates(user, options) {
+      assertUpdater(user);
+      return rolloutOf(updates.cancel(options));
     },
 
     rejectedRequests(user) {
@@ -1694,6 +1771,11 @@ export function createAgents({
           finishCaller({ outcome: "error", error: interruptedError("agent_revoked", targetNamed), effects, progress: "in_worker" });
         },
         onConnectionLost() {
+          // An Agent accepts a call before it says that it restarts, so one that it did not accept never ran.
+          if (conn.restarting && answered === "none") {
+            finishCaller({ outcome: "error", error: { code: "unavailable", reason: "agent_disconnected", target: targetNamed, message: "The server's Kiroshi Agent restarts for an update." }, effects, progress: "not_started" });
+            return;
+          }
           finishCaller({ outcome: "error", error: interruptedError("connection_lost", targetNamed), effects, progress: "in_worker" });
         },
         onAccepted() {
@@ -2066,8 +2148,12 @@ export function createAgents({
     /** For tests: recorded transcripts for every Agent connection handled by this Controller. */
     transcripts: () => transcripts,
 
+    /** Calls off the updates that wait for an Agent's calls to end. Comes before anything ends those calls. */
+    closeUpdates: () => updates.close(),
+
     /** Closes all live Agent connections cleanly without revoking any Agent. */
     close() {
+      updates.close();
       for (const socket of allSockets) socket.terminate();
       for (const client of wsServer.clients) client.terminate();
       return new Promise((done) => wsServer.close(() => done()));

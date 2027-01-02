@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesOwnSession, protocolDefinesEnrollmentRequest, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
+import { AGENT_PROTOCOL_VERSION, isAgentValue, negotiateVersion, protocolDefinesAgentUpdate, protocolDefinesOwnSession, protocolDefinesEnrollmentRequest, protocolDefinesHostOperation } from "@wyrd-company/kiroshi-service-contract";
 import WebSocket from "ws";
 
 import { AGENT_HEARTBEAT_MS, AGENT_WS_PATH } from "../extensions/agents.mjs";
@@ -19,6 +19,7 @@ import { createWorkerHost } from "../runtime/worker-host.mjs";
 import { generateChallenge, localRuntime, signChallenge, verifyChallenge } from "./crypto.mjs";
 import { createAgentServerSessions } from "./server-sessions.mjs";
 import { createToolServer } from "./tool-server.mjs";
+import { createAgentUpdates } from "./updates.mjs";
 import { backendFailed, interruptedError, invalidInputError } from "../runtime/errors.mjs";
 import { logFailure } from "../extensions/store.mjs";
 import { openAgentStore } from "./store.mjs";
@@ -46,6 +47,9 @@ function defaultAgentWsUrl(controllerOrigin) {
  * - In combined mode, connects to the Controller's loopback address (`connectUrl`) with
  *   `Host: <controller.host>` and `reach: ["controller", "agent"]`, passing through the exact
  *   same enrollment, approval, authentication, reconciliation, and server-confirmation checks.
+ * - `installation` is the Dev Container Feature's installation that this process runs from, which lets a
+ *   Controller update it. `trialAttemptId` is set when this is the trial start of an update, and
+ *   `onRestart` stops the process so that the Feature starts the staged release.
  */
 export async function startAgent(
   configuration,
@@ -73,6 +77,11 @@ export async function startAgent(
     recordTranscripts = false,
     workerLimits = {},
     connectionExecutor = null,
+    installation = null,
+    trialAttemptId = null,
+    onRestart = () => {},
+    updateOptions = {},
+    version = serviceVersion(),
     log = () => {},
   } = {},
 ) {
@@ -115,6 +124,29 @@ export async function startAgent(
   const pendingSessionRejections = new Map();
   let heldCreations = []; // new threads seen while no Controller could hear of them: { pairingId, event, at }
   const transcripts = [];
+
+  // What a restart would interrupt, each with a sentence about it. Nothing new starts once `accepting` is false.
+  let accepting = true;
+  const work = new Set();
+  const begin = (sentence) => {
+    const entry = { sentence };
+    work.add(entry);
+    return () => work.delete(entry);
+  };
+  const updates = createAgentUpdates({
+    installation,
+    version,
+    trialAttemptId,
+    busy: () => [...work][0]?.sentence ?? (activeConn?.phase === "reconciling" ? "The Agent is taking over its plugins from the Controller." : null),
+    closeAdmission: () => (accepting = false),
+    restart: onRestart,
+    send: (message) => {
+      if (activeConn?.phase === "reconciled" && protocolDefinesAgentUpdate(activeConn.protocol)) activeConn.sendFrame(message);
+    },
+    log,
+    ...updateOptions,
+  });
+  let localSocket = null;
 
   const sendObservationHeartbeat = (observation) => {
     const wasConfirmed = lastServerState === "confirmed";
@@ -164,7 +196,7 @@ export async function startAgent(
     async call({ plugin, tool }, threadId, input, signal) {
       const conn = activeConn;
       const target = { kind: "controller" };
-      if (!conn || conn.phase !== "reconciled" || conn.ws.readyState !== WebSocket.OPEN || revoked) {
+      if (!accepting || !conn || conn.phase !== "reconciled" || conn.ws.readyState !== WebSocket.OPEN || revoked) {
         return { error: { code: "unavailable", reason: "server_unavailable", target, message: "The Kiroshi Controller is offline." } };
       }
       const server = serverSessions.observation();
@@ -177,6 +209,7 @@ export async function startAgent(
       if (!isAgentValue("ToolCall", message, conn.protocol) || Buffer.byteLength(JSON.stringify(input)) > workerHost.limits.maxMessageBytes) return { error: invalidInputError("malformed_request") };
       const pending = Promise.withResolvers();
       conn.toolCalls.set(requestId, pending.resolve);
+      const done = begin("A coding agent uses a plugin's tool.");
       const cancel = () => conn.sendFrame({ type: "tool_cancel", requestId });
       signal.addEventListener("abort", cancel, { once: true });
       try {
@@ -185,6 +218,7 @@ export async function startAgent(
       } finally {
         signal.removeEventListener("abort", cancel);
         conn.toolCalls.delete(requestId);
+        done();
       }
     },
   });
@@ -465,11 +499,12 @@ export async function startAgent(
       });
 
     const syncAssignment = (assignment) => {
+      const done = begin("Plugins are being installed or removed.");
       const syncing = assignmentQueue.then(() => {
         if (conn.phase === "closed" || ws.readyState !== WebSocket.OPEN) return null;
         return packageStore.syncAssignment(assignment, fetchTarballOverWs);
       });
-      assignmentQueue = syncing.catch(() => {});
+      assignmentQueue = syncing.catch(() => {}).finally(done);
       return syncing;
     };
 
@@ -619,6 +654,7 @@ export async function startAgent(
         },
       };
       conn.invocations.set(message.invocationId, invEntry);
+      const done = begin("A plugin works on a call.");
 
       void (async () => {
         try {
@@ -732,6 +768,7 @@ export async function startAgent(
           }
         } finally {
           conn.invocations.delete(message.invocationId);
+          done();
           resolved.release();
           resolveFinished();
         }
@@ -763,10 +800,12 @@ export async function startAgent(
           return answer({ error: { code: "unavailable", reason, target: { kind: "server", environmentId: message.environmentId }, message: `The Agent refused the check (${refused}).` } });
         }
         const target = { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId };
+        const done = begin("A plugin checks what is left to do on this server.");
         const running = runCheck(workerHost, { invocationId, pluginId: plugin.pluginId, backend, target })
           .catch(() => ({ error: backendFailed() }))
           .finally(() => {
             conn.invocations.delete(invocationId);
+            done();
             backend.release();
           });
         releasedByRunner = true;
@@ -912,16 +951,18 @@ export async function startAgent(
         lastServerState = serverObs.state;
         if (conn.phase !== "authenticated" || ws.readyState !== WebSocket.OPEN) return;
         conn.phase = "reconciling";
+        const lastUpdateOutcome = updates.lastOutcome();
         const journalReports = [...store.readJournalReports(), ...workerHost.pendingJournalReports()];
         conn.sendFrame({
           type: "report",
-          runtime: localRuntime(),
+          runtime: { ...localRuntime(), kiroshi: version },
           reach: [...reach],
           server: serverObs,
           installed: packageStore.activePlugins(),
           journal: journalReports,
           terminated: store.readTerminatedReports(),
           deletions: store.readPendingDeletions(),
+          ...(protocolDefinesAgentUpdate(conn.protocol) && { updateSupport: updates.support, ...(lastUpdateOutcome && { lastUpdateOutcome }) }),
         });
         return;
       }
@@ -1026,6 +1067,7 @@ export async function startAgent(
         });
         // Send initial heartbeat immediately after reconciled so Controller has live sequence 1.
         conn.sendHeartbeat(serverObs);
+        updates.reconciled();
         startHeartbeatLoop();
         retryIfFull(message, syncResult);
         tools.discover(message.assignment, syncResult.active, packageStore, workerHost);
@@ -1053,9 +1095,16 @@ export async function startAgent(
       }
 
       if (conn.phase !== "reconciled") return;
+      // This Agent restarts for an update. The Controller heard so before it can miss an answer, and the connection closes next.
+      if (!accepting && ["dispatch", "check", "pair", "end_pairing", "assignment", "thread_perform"].includes(message.type)) return;
 
       switch (message.type) {
+        case "agent_update":
+          return updates.request(message);
+        case "agent_update_cancel":
+          return updates.cancel(message.attemptId);
         case "pair": {
+          const done = begin("A person is being connected to this server.");
           suppressObservationSend = true;
           let outcome;
           try {
@@ -1067,6 +1116,7 @@ export async function startAgent(
             });
           } finally {
             suppressObservationSend = false;
+            done();
           }
           if (conn.phase !== "reconciled" || ws.readyState !== WebSocket.OPEN) {
             if (outcome.ok) {
@@ -1096,6 +1146,7 @@ export async function startAgent(
           return;
         }
         case "end_pairing": {
+          const done = begin("A person's connection to this server is being ended.");
           suppressObservationSend = true;
           let ack;
           try {
@@ -1103,6 +1154,7 @@ export async function startAgent(
             pendingSessionRejections.delete(message.pairingId);
           } finally {
             suppressObservationSend = false;
+            done();
           }
           if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
             conn.sendFrame({ type: "pairing_ended", deletion: ack });
@@ -1170,6 +1222,7 @@ export async function startAgent(
         case "thread_perform": {
           const ac = new AbortController();
           conn.pendingThreadOps.set(message.requestId, ac);
+          const done = begin("A plugin reads or changes a thread.");
           void (async () => {
             try {
               const outcome = await serverSessions.performThreadHostOp({
@@ -1186,6 +1239,7 @@ export async function startAgent(
               }
             } finally {
               conn.pendingThreadOps.delete(message.requestId);
+              done();
             }
           })();
           return;
@@ -1243,6 +1297,7 @@ export async function startAgent(
       }
       conn.pendingThreadOps.clear();
       if (activeConn === conn) activeConn = null;
+      updates.disconnected();
       if (!stopped && !revoked) scheduleReconnect();
     });
   }
@@ -1277,6 +1332,32 @@ export async function startAgent(
     }
   }
 
+  if (installation) {
+    const lastVersion = store.readLastVersion();
+    const previousVersion = lastVersion === version ? undefined : lastVersion;
+    const recordVersion = () => {
+      if (lastVersion === version) return;
+      if (previousVersion) log("agent-version-changed", { from: previousVersion, to: version, reason: updates.lastOutcome()?.runningVersion === version ? "update" : "the container starts another version" });
+      try {
+        store.writeLastVersion(version);
+      } catch (error) {
+        logFailure(log, "agent-version-not-stored", error);
+      }
+    };
+    const status = () => ({
+      ...(previousVersion && { previousVersion }),
+      agent: { enrolled: Boolean(enrollment), revoked, lastAuthReason, protocolMismatch, reconciled: activeConn?.phase === "reconciled", server: serverSessions.observation().state },
+    });
+    try {
+      localSocket = await updates.listen({ status, onKept: recordVersion });
+    } catch (error) {
+      // The launcher judges a trial by this socket. Any other start goes on, such as on a full disk.
+      if (trialAttemptId) throw error;
+      logFailure(log, "agent-local-socket-failed", error);
+    }
+    if (!trialAttemptId) recordVersion();
+  }
+
   let enrollAttemptActive = false;
   if (!enrollment && autoConnect) {
     if (retryInitialEnroll) {
@@ -1292,7 +1373,7 @@ export async function startAgent(
   }
   if (enrollment || enrollAttemptActive) {
     log("agent-ready", {
-      version: serviceVersion(),
+      version,
       enrolled: Boolean(enrollment),
       enrolling: !enrollment && enrollAttemptActive,
       agentId: enrollment?.agentId ?? null,
@@ -1335,6 +1416,8 @@ export async function startAgent(
     transcripts: () => transcripts,
     async stop() {
       stopped = true;
+      updates.close();
+      localSocket?.close();
       if (enrollTimer) {
         clearTimeout(enrollTimer);
         enrollTimer = null;

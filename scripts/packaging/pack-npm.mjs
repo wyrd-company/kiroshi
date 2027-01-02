@@ -313,6 +313,10 @@ export function packKiroshiNpm({
     engines: {
       node: `>=${releaseInput.toolchain?.node ?? "26.15.1"}`,
     },
+    // The Dev Container Feature reads it: this Agent answers on the local socket, so an update can wait
+    // for its calls and is kept only once it has started. Add `stateReadableFrom`, the oldest release that
+    // can read what this one saves, when an older one cannot: an update from before it is then refused.
+    kiroshiUpdate: { handoff: 1 },
     repository: {
       type: "git",
       url: "https://github.com/wyrd-company/kiroshi.git",

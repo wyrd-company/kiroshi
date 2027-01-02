@@ -20,6 +20,7 @@ export function openAgentStore(dir, { createKey = true } = {}) {
   const deletionsFile = join(root, "pending-deletions.json");
   const journalFile = join(root, "journal-reports.json");
   const terminatedFile = join(root, "terminated-reports.json");
+  const versionFile = join(root, "last-version.json");
 
   return {
     dir: root,
@@ -28,6 +29,10 @@ export function openAgentStore(dir, { createKey = true } = {}) {
 
     readEnrollment: () => readRecord(identityFile, null),
     writeEnrollment: (record) => writeRecord(identityFile, record),
+
+    /** The release that last started on this store. It only explains a change, and never selects a release. */
+    readLastVersion: () => readRecord(versionFile, null)?.version,
+    writeLastVersion: (version) => writeRecord(versionFile, { version }),
 
     readPairings: () => readRecord(pairingsFile, {}),
     holdPairings: (records) => heldRecord(pairingsFile, records),

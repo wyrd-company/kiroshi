@@ -50,8 +50,8 @@ test("Servers names a server that is still on an older Kiroshi, and an opened on
 
   const page = await open(t, controller, owner, "/controller/servers");
   const row = (name) => page.all().find(({ tagName, textContent }) => tagName === "li" && textContent.startsWith(name)).textContent;
-  assert.match(row("server-a"), /Still on Kiroshi 0\.1\.0/u);
-  assert.doesNotMatch(row("server-b"), /Still on/u);
+  assert.match(row("server-a"), /Kiroshi 0\.1\.0 when it was last here.*Update it once on the server itself/u);
+  assert.doesNotMatch(row("server-b"), /when it was last here/u);
   for (const { agentId } of [old, current]) assert.equal(count(page.text(), agentId), 0);
   assert.doesNotMatch(page.text(), /env-[ab]|example\.links/u);
   assert.equal(count(row("server-a"), "Link Titles"), 1);
