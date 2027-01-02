@@ -6,7 +6,7 @@ order: 10
 
 # Manage plugins from a program
 
-Everything that a service owner does on [the Controller's page](manage-plugins-and-policies.md) can also be done over HTTP. Each request needs the session of a service owner and the header `Kiroshi-Api-Version: 1.6`. [Contracts and JSON Schemas](contracts-and-schemas.md) has every route and the shape of each answer.
+Everything that a service owner does on [the Controller's page](manage-plugins-and-policies.md) can also be done over HTTP. Each request needs the session of a service owner and the header `Kiroshi-Api-Version: 1.7`. [Contracts and JSON Schemas](contracts-and-schemas.md) has every route and the shape of each answer.
 
 ## Add a plugin
 
@@ -16,7 +16,7 @@ Everything that a service owner does on [the Controller's page](manage-plugins-a
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/add \
-  -H "Kiroshi-Api-Version: 1.6" \
+  -H "Kiroshi-Api-Version: 1.7" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -55,14 +55,14 @@ A plugin that runs everywhere starts by itself on an Agent that it begins to fit
 
 ## Update a plugin
 
-`GET /api/plugins` gives a service owner the `update` of each plugin — the newer version that this Kiroshi can install and when it was published, or `null` — and, when you send `Kiroshi-Api-Version: 1.7`, `incompatibleUpdate`, the newer version that requires a newer Kiroshi and when it was published, or `null`. On the event WebSocket, a connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when either `update` or `incompatibleUpdate` changes.
+`GET /api/plugins` gives a service owner the `update` of each plugin — the newer version that this Kiroshi can install and when it was published, or `null` — and `incompatibleUpdate`, the newer version that requires a newer Kiroshi and when it was published, or `null`. A request that declares an earlier API version gets no `incompatibleUpdate`. On the event WebSocket, a connection that subscribes to the topic `plugins` hears when a plugin is installed, updated or removed. Service owners also hear `update_changed` when either `update` or `incompatibleUpdate` changes.
 
 1. **Stage the version (`POST /api/plugins/stage`):** send `{"pluginId":"<plugin-id>","version":"<version>"}`. Kiroshi fetches it from where the plugin came from and runs none of its code. The answer holds the notes from the package's changelog, the new version’s `plugin.uses` to compare with the installed list, what its code can read, the places it has to leave as `blocked`, and the team settings it does not accept as `conflicts`. Its `offer` holds the `places` and `confirm` to send when you leave everything as Kiroshi suggests, and names each place that the update starts the plugin on.
 2. **Install it (`POST /api/plugins/update`):** send the members of the table. The version is trusted and pinned with all its declared uses in one change.
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/update \
-  -H "Kiroshi-Api-Version: 1.6" \
+  -H "Kiroshi-Api-Version: 1.7" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -121,7 +121,7 @@ For a plugin that says what it needs on a server, `GET /api/plugins` gives a ser
 
 ```sh
 curl -sS -X POST https://kiroshi.lan:8443/api/plugins/example.notes/check \
-  -H "Kiroshi-Api-Version: 1.6" \
+  -H "Kiroshi-Api-Version: 1.7" \
   -H "Authorization: Bearer <owner-session>" \
   -H "Content-Type: application/json" \
   -d '{ "target": { "kind": "agent", "agentId": "<agent-id>", "environmentId": "<environment-id>" } }'
