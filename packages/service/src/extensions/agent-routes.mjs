@@ -1,10 +1,21 @@
 // Modular HTTP route definitions for Kiroshi Agents: contract endpoints `GET v1/agents` and
 // `POST v1/changes`, plus owner-only Agent display-name updates.
 // Imported by `api.mjs` to keep shared routing files minimal.
-import { API_VERSION, API_VERSION_HEADER, acceptsVersion, isApiValue } from "@wyrd-company/kiroshi-service-contract";
+import { API_VERSION, API_VERSION_HEADER, isApiValue } from "@wyrd-company/kiroshi-service-contract";
 
 export function createAgentRoutes({ agents, authenticate, contractCaller, readJson, malformed }) {
   if (!agents) return [];
+  /** The caller and body of a request about updating servers. Who asks is checked again once the body arrived, so an owner whose session ended meanwhile updates nothing. */
+  const readUpdate = async (request) => {
+    contractCaller(request, "1.7");
+    const body = await readJson(request);
+    return { user: contractCaller(request, "1.7").user, body };
+  };
+  const updateRoute = async (request, agentId) => {
+    const { user, body } = await readUpdate(request);
+    if (typeof body !== "object" || body === null || Array.isArray(body) || Object.keys(body).length > 0) throw malformed("Send {}.");
+    return [200, agents.updateServers(user, agentId)];
+  };
   return [
     [
       "PATCH",
@@ -64,11 +75,30 @@ export function createAgentRoutes({ agents, authenticate, contractCaller, readJs
       },
     ],
     [
+      "POST",
+      /^controller\/update-servers$/u,
+      (request) => updateRoute(request),
+    ],
+    [
+      "POST",
+      /^controller\/agents\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\/update$/u,
+      (request, [agentId]) => updateRoute(request, agentId),
+    ],
+    [
+      "POST",
+      /^controller\/update-servers\/cancel$/u,
+      async (request) => {
+        const { user, body } = await readUpdate(request);
+        if (!isApiValue("ServerRolloutCancel", body)) throw malformed("Send a ServerRolloutCancel: { force? }.");
+        return [200, agents.cancelServerUpdates(user, body)];
+      },
+    ],
+    [
       "GET",
       /^v1\/agents$/u,
       (request) => {
         const verified = contractCaller(request);
-        return [200, agents.listForUser(verified.user, verified.kind ?? "user", acceptsVersion(request.headers[API_VERSION_HEADER.toLowerCase()], "1.6"))];
+        return [200, agents.listForUser(verified.user, verified.kind ?? "user", request.headers[API_VERSION_HEADER.toLowerCase()])];
       },
     ],
     [
