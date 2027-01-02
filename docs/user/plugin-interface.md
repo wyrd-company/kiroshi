@@ -8,7 +8,7 @@ order: 12
 
 A plugin's frontend draws what it wants in the places that T3 Code gives it. Kiroshi adds ready-made parts that look like T3 Code's own. This page has the places, the parts and what makes a plugin look like it belongs. It assumes that you have written [your first plugin](first-plugin.md).
 
-The frontend is one ES module. Name it in `kiroshi.frontend.module` of `package.json`. Kiroshi loads this file alone, so bundle whatever it needs. Its default export names your plugin, `contractVersion: "1.4"` and its `contributions`, one for each place.
+The frontend is one ES module. Name it in `kiroshi.frontend.module` of `package.json`. Kiroshi loads this file alone, so bundle whatever it needs. Its default export names your plugin, `contractVersion: "1.4"` and its `contributions`, one for each place. A plugin with `contractVersion: "1.5"` also declares `"hostApi": "^1.1.0"` in `package.json`, and one with `1.4` or earlier keeps `"^1.0.0"`, because each Kiroshi release that raises the frontend contract [raises the host API minor version](author-plugins.md#choose-the-host-api).
 
 ## What makes it look right
 

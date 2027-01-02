@@ -433,7 +433,7 @@ test("Controller-level GitHub organization update checks classify newer-Kiroshi 
   assert.equal((await plugin()).update, null);
 
   // After a Controller restart, persisted organization catalogs also receive controllerRuntime.
-  publish("2.1.0", { manifest: { hostApi: "^1.1.0" } });
+  publish("2.1.0", { manifest: { hostApi: "^1.2.0" } });
   await restart();
   await waitFor(async () => (await plugin()).incompatibleUpdate?.version === "2.1.0", { label: "restarted GitHub org classifies 2.1.0 as incompatibleUpdate" });
   assert.equal((await plugin()).update, null);

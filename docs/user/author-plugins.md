@@ -8,14 +8,14 @@ order: 10
 
 A plugin is an npm package with a `kiroshi` manifest in its `package.json`. The manifest names a frontend that T3 Code loads, a backend that Kiroshi runs, or both. This page has the manifest, what a backend can do and how to publish. It assumes that you have written [your first plugin](first-plugin.md).
 
-A plugin that uses what these pages describe needs Kiroshi 0.7.0. Kiroshi refuses it on an older Controller or Agent and tells the owner why.
+A plugin that uses what these pages describe needs Kiroshi 0.7.0, and one whose frontend declares `contractVersion: "1.5"` needs Kiroshi 0.8.0. Kiroshi refuses it on an older Controller or Agent and tells the owner why.
 
 ## The manifest
 
 | Member of `kiroshi` | What it says |
 | --- | --- |
 | `pluginId` | Your name for the plugin, such as `acme.releases`. It never changes |
-| `hostApi` | `"^1.0.0"` |
+| `hostApi` | `"^1.0.0"`, or `"^1.1.0"` for a frontend with `contractVersion: "1.5"`, as [Choose the host API](#choose-the-host-api) says |
 | `uses` | [What your plugin uses](#say-what-it-uses) |
 | `configuration` | `title` and `description`, which people read in the lists of plugins, and [`settings`](plugin-settings.md), or `{}` without any. Without a `title`, people see the ID |
 | `icon` | An SVG in its own colors, up to 8 KB. Without one, people see a letter |
@@ -25,6 +25,17 @@ A plugin that uses what these pages describe needs Kiroshi 0.7.0. Kiroshi refuse
 | `places` | [Where it is meant to run](#say-where-it-runs), when Kiroshi should not work that out |
 
 **Kiroshi installs no npm packages for yours.** Bundle what your backend imports, apart from what Node.js has built in. The published [JSON Schema](contracts-and-schemas.md) has every member.
+
+### Choose the host API
+
+`hostApi` is how your package says which Kiroshi it needs. Each Kiroshi release that raises the frontend contract raises the minor version of its host API too, so the `contractVersion` of your frontend decides the range:
+
+| `contractVersion` of your frontend | `hostApi` | Runs on |
+| --- | --- | --- |
+| `1.4` or earlier, or no frontend | `"^1.0.0"` | Kiroshi 0.7.0 and later for `1.4` |
+| `1.5` | `"^1.1.0"` | Kiroshi 0.8.0 and later |
+
+With the right range, an owner of an older Kiroshi reads that your new version needs a newer Kiroshi, and the version they have keeps working. With `"^1.0.0"` and a frontend of contract 1.5, that Kiroshi installs the version and T3 Code then refuses to load its frontend. Raise the two together, and only when your frontend uses something that the later contract added.
 
 ### Say what it uses
 

@@ -471,7 +471,7 @@ test("a newer version that needs a newer Kiroshi is not offered as an ordinary u
     ["2.0.0", { manifest: { commands: [{ name: "open" }] } }, "commands"],
     ["2.1.0", { backend: { backendContract: "1.7" } }, "1.7"],
     ["2.2.0", { manifest: { access: undefined, uses: ["config.read"] }, backend: { backendContract: "2.0" } }, "2.0"],
-    ["2.3.0", { manifest: { hostApi: "^1.1.0" } }, "^1.1.0"],
+    ["2.3.0", { manifest: { hostApi: "^1.2.0" } }, "^1.2.0"],
     ["2.4.0", { manifest: { hostApi: "^2.0.0" } }, "^2.0.0"],
   ];
   let expectedEvents = 0;
