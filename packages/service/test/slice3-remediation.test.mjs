@@ -559,6 +559,34 @@ test("Findings 2, 3, 6, 7, 8: session sign-out/expiry interruption, Controller->
     }
     assert.equal(fakeServers.commands(serverA).length, sentToA, "no refused command reached Agent A's server");
 
+    // A plugin running on Agent A asks the Controller first (`authorizeForAgent`), and the Controller
+    // sends `host_perform` only for a command confined to the thread, so an older Agent never sees one.
+    const hostPerforms = () =>
+      controller.extensions.agents.transcripts().filter((t) => t.agentId === agentAId).flatMap((t) => t.frames).filter((f) => f.message.type === "host_perform").length;
+    const onAgent = (callId, command, args) =>
+      controller.v1("calls", {
+        method: "POST",
+        session: aliceSession1,
+        body: { thread: { environmentId: "env-a", threadId: "th-agent-a" }, callId, operation: "rem.alpha/v1/thread-op", target: { kind: "thread-server" }, input: { mode: "thread-cmd", command, args } },
+      });
+    const performedBefore = hostPerforms();
+    const confined = await onAgent("f3-agent-cmd", "thread.pin", { orderKey: "k2" });
+    assert.equal(confined.status, 200, JSON.stringify(confined.body));
+    assert.equal(confined.body.target.agentId, agentAId);
+    assert.equal(confined.body.result.command.threadId, "th-agent-a", JSON.stringify(confined.body));
+    assert.equal(hostPerforms(), performedBefore + 1, "the confined command went to Agent A as host_perform");
+    const sentBeforeRefusals = fakeServers.commands(serverA).length;
+    for (const [callId, command, args, message] of [
+      ["f3-agent-stop", "thread.stop", {}, "`thread.stop` also stops the threads of the tasks this thread delegated unless `stopDelegatedTasks` is `false`, and a plugin can only command the thread it runs in."],
+      ["f3-agent-nested", "message.dispatch", { text: "Hi", sourcePlanRef: { threadId: "th-other", planId: "plan-1" } }, "`message.dispatch` names another thread at `sourcePlanRef.threadId`, and a plugin can only command the thread it runs in."],
+    ]) {
+      const refused = await onAgent(callId, command, args);
+      assert.equal(refused.status, 200, JSON.stringify(refused.body));
+      assert.deepEqual(refused.body.result.hostError, { code: "invalid_input", reason: "target_conflict", message }, callId);
+    }
+    assert.equal(hostPerforms(), performedBefore + 1, "no host_perform for a refused command");
+    assert.equal(fakeServers.commands(serverA).length, sentBeforeRefusals, "no refused command reached Agent A's server");
+
     // Verify Agent A's Controller transcript passes strict checkTranscript with 0 violations!
     const agentATraces = controller.extensions.agents.transcripts().filter((t) => t.agentId === agentAId && t.frames.some((f) => f.message.type === "thread_perform"));
     assert.ok(agentATraces.length >= 1, "Expected thread_perform frames on Agent A");
