@@ -962,6 +962,27 @@ img.mark {
   overflow-wrap: anywhere;
 }
 
+.update-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.update-bar > :first-child {
+  flex: 1 1 16rem;
+}
+
+.update-bar :is(h2, p) {
+  margin: 0;
+}
+
+.update-bar p {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
 .server-details > summary {
   display: block;
   cursor: pointer;

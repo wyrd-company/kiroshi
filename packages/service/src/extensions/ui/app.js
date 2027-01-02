@@ -185,7 +185,7 @@ function closeEvents() {
   socket?.close();
 }
 
-/** Follows this user's `configuration`, `availability` and `plugins` events, reconnecting after an interruption. */
+/** Follows this user's `configuration`, `availability`, `plugins` and, for an owner, `servers` events, reconnecting after an interruption. */
 function followEvents() {
   closeEvents();
   const session = state.session;
@@ -194,13 +194,15 @@ function followEvents() {
   const socket = new WebSocket(url);
   state.events = socket;
   const send = (message) => socket.send(JSON.stringify(message));
-  socket.addEventListener("open", () => send({ type: "hello", apiVersion: "1.3", session }));
+  socket.addEventListener("open", () => send({ type: "hello", apiVersion: "1.7", session }));
   socket.addEventListener("message", ({ data }) => {
     if (state.events !== socket) return;
     const message = JSON.parse(data);
     if (message.type === "welcome") {
       send({ type: "subscribe", subscriptionId: "agents", topic: "availability" });
       send({ type: "subscribe", subscriptionId: "plugins", topic: "plugins" });
+      // Only service owners hear of server updates.
+      if (state.latest.user.owner) send({ type: "subscribe", subscriptionId: "servers", topic: "servers" });
       send({ type: "subscribe", subscriptionId: "configuration", topic: "configuration" });
       if (state.shown !== "/controller/servers" && state.shown !== "/controller/activity") void managementPages.readAgents();
     }
@@ -208,6 +210,9 @@ function followEvents() {
     else if (message.subscriptionId === "agents") {
       if (state.shown !== "/controller/servers" && state.shown !== "/controller/activity") void managementPages.readAgents();
       refreshShownPage();
+    }
+    else if (message.subscriptionId === "servers") {
+      if (state.shown === "/controller/servers" || state.shown === "/controller/activity") refreshShownPage();
     }
     // Such as a newer version that the Controller found.
     else if (message.subscriptionId === "plugins") refreshShownPage();
