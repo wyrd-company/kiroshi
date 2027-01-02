@@ -133,11 +133,25 @@ Choose the place where a person is when they need the thing. Use as few places a
 | Under a message | `message-action` | An action on that message, shown only when it applies to it |
 | Beside the panel buttons | `thread-header` | Quick access to what a person opens many times a day |
 | Menus of a thread and a group | `thread-menu`, `group-menu` | An action that is needed now and then |
+| Popup of a thread in the sidebar | `thread-hover-widget` | What a person wants to know before opening a thread. It is for reading only |
+| Menu of a link | `link-menu` | An action on that link |
 | Settings | `settings-section` | What a person sets once |
 
-![T3 Code with a number at each of nine places that a plugin can use](docs/user/assets/plugin-places-map.png)
+![T3 Code with a number at each of ten places that a plugin can use](docs/user/assets/plugin-places-map.png)
 
-Two neighbours are easy to confuse. `composer-above` shows something and never holds a message back. `message-check` can hold one, and shows itself only then.
+Two pairs of neighbours are easy to confuse. `composer-above` shows something and never holds a message back. `message-check` can hold one, and shows itself only then. `thread-hover-widget` repeats in one line what the thread details have in full, because a popup that follows the pointer cannot be reached by touch and its content cannot be pressed.
+
+### The popup of a thread
+
+People pass over many threads on the way to one, so the popup never waits for a plugin and never moves under the pointer.
+
+- **Draw at once what is known,** and ask for the rest only when the pointer stays. Show nothing meanwhile: no spinner and no placeholder.
+- **For reading only.** Put every button and link into the thread details or the side panel.
+- **The ready-made row** has an icon, a muted label and its value at the end. Kiroshi draws one line above all plugins together.
+
+### The menu of a link
+
+T3 Code's own entries come first. A plugin adds an entry only for a link that it can do something with, and decides that without waiting. An entry says what it does, such as **Add bookmark**.
 
 ### The side panel
 

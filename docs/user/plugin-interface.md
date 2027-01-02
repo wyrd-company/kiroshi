@@ -8,7 +8,7 @@ order: 12
 
 A plugin's frontend draws what it wants in the places that T3 Code gives it. Kiroshi adds ready-made parts that look like T3 Code's own. This page has the places, the parts and what makes a plugin look like it belongs. It assumes that you have written [your first plugin](first-plugin.md).
 
-The frontend is one ES module. Name it in `kiroshi.frontend.module` of `package.json`. Kiroshi loads this file alone, so bundle whatever it needs. Its default export names your plugin, `contractVersion: "1.4"` and its `contributions`, one for each place. A plugin with `contractVersion: "1.5"` also declares `"hostApi": "^1.1.0"` in `package.json`, and one with `1.4` or earlier keeps `"^1.0.0"`, because each Kiroshi release that raises the frontend contract [raises the host API minor version](author-plugins.md#choose-the-host-api).
+The frontend is one ES module. Name it in `kiroshi.frontend.module` of `package.json`. Kiroshi loads this file alone, so bundle whatever it needs. Its default export names your plugin, `contractVersion: "1.4"` and its `contributions`, one for each place. [The popup of a thread](#in-the-popup-of-a-thread) and [the menu of a link](#in-the-menu-of-a-link) need `contractVersion: "1.5"`. A plugin with `contractVersion: "1.5"` also declares `"hostApi": "^1.1.0"` in `package.json`, and one with `1.4` or earlier keeps `"^1.0.0"`, because each Kiroshi release that raises the frontend contract [raises the host API minor version](author-plugins.md#choose-the-host-api).
 
 ## What makes it look right
 
@@ -40,8 +40,10 @@ Pick the place where a person is when they need the thing, and as few places as 
 | 7 | Above the message box | `composer-above` | Something about the conversation that cannot wait. It never holds a message |
 | 8 | Under a message | `message-action` | An action on that message, shown only when it applies |
 | 9 | Beside the panel buttons | `thread-header` | What a person opens many times a day |
+| 10 | Popup of a thread in the sidebar | `thread-hover-widget` | What a person wants to know before opening a thread. For reading only |
 | | Comment on a cited text | `cite-button` | The same help as in the message box |
 | | Menu of a thread or a group | `thread-menu`, `group-menu` | An action that is needed now and then |
+| | Menu of a link | `link-menu` | An action on that link |
 | | Before a message is sent | `message-check` | A reason to hold this message, as [Check a message before it is sent](check-messages.md) describes |
 | | Settings | `settings-section` | What a person sets once, when [declared settings](plugin-settings.md) are not enough |
 
@@ -257,6 +259,69 @@ A `composer-button` and a `cite-button` have an `icon`, and their `mount` fills 
   ```
 
   Kiroshi asks for the entries when the menu opens and does not wait, so answer from what you know already. A group's scope has the `groupId` and its `threads`.
+
+## In the popup of a thread
+
+When the pointer rests on a thread in the sidebar, T3 Code shows a popup with its project, branch and model. A `thread-hover-widget` adds lines below them:
+
+```js
+{
+  point: "thread-hover-widget",
+  id: "hover",
+  title: "Budget",
+  async mount({ element, scope, signal, host }) {
+    const budgets = cacheOf(host);
+    const { threadId } = scope.thread;
+    if (!budgets.has(threadId)) {
+      await host.afterRest();
+      /** @type {{ result: { budget?: { name: string, used: string } } }} */
+      const { result } = await host.callOperation("example.budget/v1/read", { target: { kind: "controller" }, thread: scope.thread, input: {}, signal });
+      budgets.set(threadId, result.budget);
+    }
+    const budget = budgets.get(threadId);
+    if (budget) element.append(host.parts.hoverRow({ icon, label: budget.name, value: budget.used }));
+  },
+}
+```
+
+- **Draw what you know before the first `await`.** It is then there when the popup opens, and nothing moves. `cacheOf` is from [Keep what you know apart for each person](#keep-what-you-know-apart-for-each-person). Drop an entry of your cache when `host.onDataChange` says that the thread's data changed, in a place that is always open, such as a `thread-field`.
+- **`await host.afterRest()` before you ask your backend.** It goes on once the pointer has been on the thread for 150 milliseconds, and ends `mount` when the pointer leaves first. Somebody who moves over twenty threads then causes one call, not twenty. Do not catch what it throws.
+- **Show nothing while you wait,** and nothing when there is nothing to say. Kiroshi draws the line above your row only when there is one.
+- **Nothing to press.** The popup goes when the pointer does, and touch does not open it. Show the same in the [thread details](#draw-in-a-place), with what a person can do about it.
+
+`hoverRow` takes an `icon`, a `label`, a `value` and a `tone`, `"warning"` or `"error"`. It looks like the lines above it.
+
+## In the menu of a link
+
+A `link-menu` has `items`, as the menu of a thread does. Its entries stand after T3 Code's own when somebody right-clicks a link:
+
+```js
+{
+  point: "link-menu",
+  id: "link",
+  title: "Link menu",
+  items({ scope: { link, thread }, host }) {
+    if (link.kind !== "web" || !thread) return [];
+    return [{
+      title: "Add bookmark",
+      async run() {
+        await host.callOperation("example.bookmarks/v1/add", { target: { kind: "controller" }, thread, input: { url: link.url, title: link.text } });
+        host.notify({ type: "success", title: "Bookmark added" });
+      },
+    }];
+  },
+}
+```
+
+| `link.kind` | Which links | What `link` has |
+| --- | --- | --- |
+| `"web"` | `http` and `https` addresses, also those of pull requests and issues, and the links that plugins draw with a `row` | `url`, `text` |
+| `"file"` | Files of the thread's workspace, never one outside it | `path`, `line` and `column` when the link names them, `text` |
+
+- **Look at `link.kind` first,** and return `[]` for a link that you do nothing with. The menu is then T3 Code's own.
+- **`thread` and `project` are `null`** for a link outside a conversation, such as on a plugin's page or in the list of pull requests.
+- **Answer at once.** Kiroshi does not wait for a promise. What takes time belongs into `run`.
+- **`text`** is what the link shows, which can be empty for a picture. Entries have no icons here.
 
 ## Keep what you know apart for each person
 
