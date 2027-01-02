@@ -218,6 +218,14 @@ The [conversation edits](conversation-changes.mjs) supply the active chat to [th
 
 To check the placements, run `VITE_KIROSHI_PICTURES=1 pnpm exec vp test run --maxWorkers=1 src/kiroshi/host/conversation.browser.test.tsx` in the applied checkout's `apps/web`. The fixture turns on thread groups and the context strip, and enables the microphone for comparison in the citation editor. The pictures in `src/kiroshi/host/pictures` include each place with and without the plugin.
 
+### The popup of a thread and the menu of a link
+
+The [hover and link edits](hover-and-link-changes.mjs) place both, and the [runtime design](../docs/technical-designs/frontend-extension-runtime.yml) gives the rules in its `places-in-1-5` section. [`HoverWidgets.tsx`](web/kiroshi/HoverWidgets.tsx) stands in the stock `SidebarThreadTooltip`, which all rows of the sidebar share. The views mount with the popup and end when it begins to close, which the host reads from the `data-closed` attribute of the stock popup. Check that attribute, and the line above T3 Code's pull requests in the popup, when a new release changes its tooltips.
+
+Every right-click menu of a link goes through [`link-menu.ts`](web/kiroshi/link-menu.ts), a React context that `LinkMenus` in [`ConversationMenus.tsx`](web/kiroshi/ConversationMenus.tsx) fills: once for the whole window, where a link has no thread, and again in each conversation. Without a plugin it returns the stock menu untouched. When a new release adds a link with a menu of its own, pass that menu through the context too.
+
+[`web/kiroshi/hover-and-links.browser.test.tsx`](web/kiroshi/hover-and-links.browser.test.tsx) checks both, and runs with upstream's `browser` suite. With `VITE_KIROSHI_PICTURES=1` it also takes pictures in dark and light, with and without plugins, in `src/kiroshi/host/pictures`.
+
 ### Checking a message
 
 [`message-check-changes.mjs`](message-check-changes.mjs) asks plugins about a message in the stock send, and the [runtime design](../docs/technical-designs/frontend-extension-runtime.yml) gives the rules in its `message-checks` section. The check stands in `useComposerSend.ts` after everything that can refuse the message and before `declinePendingApprovals` and the dispatch, so look at that order when a new release changes the file. Then go through the table in its `ways-out-of-the-composer` section: a release that adds a way to send, or changes what decides the turn or the thread, needs a row and a test there. The other edits carry the ID and the model of a choice into a side chat and a send to several models, hold the composer as the stock app does while images are being prepared, and leave the stock limit notice out while a plugin stands in for it. Without a registered check, none of them waits or draws.

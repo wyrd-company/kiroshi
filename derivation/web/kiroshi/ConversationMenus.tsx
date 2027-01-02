@@ -1,14 +1,15 @@
 import type { ContextMenuItem, ContextMenuSource, LocalApi } from "@t3tools/contracts/ipc";
 import { useRouter } from "@tanstack/react-router";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MenuSeparator } from "../../components/ui/menu";
 import { readThreadShells } from "../../state/entities";
-import { createComposerButtonScope, createThreadRef, type ContributionHost, type MenuAction, type MenuItem as Entry, type MenuPoint, type RegisteredMenu, type ScopeByPoint, type ThreadRef } from "../frontend-extensions/index.ts";
+import { createComposerButtonScope, createThreadRef, type ContributionHost, type MenuAction, type MenuItem as Entry, type MenuPoint, type RegisteredMenu, type ScopeByPoint, type ThreadRef, type ThreadScope } from "../frontend-extensions/index.ts";
 import { useContributionHostFactory, useVisibleContributions } from "./activation-react.ts";
 import { MenuEntries } from "./view-parts.tsx";
 import { getKiroshiRegistry } from "./registry-store.ts";
 import { getKiroshiActivation } from "./activation.ts";
 import { viewNavigation } from "./ThreadContributions.tsx";
+import { LinkMenu, type ShowLinkMenu } from "./link-menu.ts";
 import { useWebLinks } from "./web-links.ts";
 
 // Capture both the subject and the actions at opening. Closing abandons unchosen entries.
@@ -68,6 +69,41 @@ function useMenuHost() {
   };
 }
 
+type Opened = ReturnType<typeof entriesFor>;
+
+/**
+ * Shows T3 Code's context menu with the plugins' entries at `at`, and runs the one chosen. Without any, the
+ * menu is the stock one. Both of its forms, on the web and on Desktop, have text only.
+ */
+async function showWithEntries<T extends string>(
+  opened: readonly Opened[],
+  stock: readonly ContextMenuItem<T>[],
+  at: number,
+  show: <Id extends string>(items: readonly ContextMenuItem<Id>[]) => Promise<Id | null>,
+): Promise<T | null> {
+  const actions = new Map<string, MenuAction>();
+  let next = 0;
+  function native(item: Entry): ContextMenuItem {
+    const id = "kiroshi:" + next++;
+    const entry = { id, label: item.title };
+    if (item.items) return { ...entry, children: item.items.map(native) };
+    actions.set(id, item);
+    return item.checked === undefined ? entry : { ...entry, checked: item.checked };
+  }
+  try {
+    const extra = opened.flatMap(({ entries }) => entries.map(native));
+    if (!extra.length) return await show(stock);
+    extra[0]!.separatorBefore = true;
+    const pick = await show<string>([...stock.slice(0, at), ...extra, ...stock.slice(at)]);
+    const action = pick === null ? undefined : actions.get(pick);
+    if (!action) return pick as T | null;
+    await action.run();
+    return null;
+  } finally {
+    for (const item of opened) item.dismiss();
+  }
+}
+
 export function useThreadMenu() {
   const menus = useVisibleContributions("thread-menu");
   const host = useMenuHost();
@@ -83,33 +119,31 @@ export function useThreadMenu() {
     const { environmentId, id: threadId, projectId } = thread;
     const scope = createComposerButtonScope({ thread: { environmentId, threadId }, project: { environmentId, projectId }, isServerThread: true });
     const opened = menus.map((item) => entriesFor(item, scope, host(item.pluginId, scope.thread)));
-    const actions = new Map<string, MenuAction>();
-    let next = 0;
-    function native(item: Entry): ContextMenuItem {
-      const id = "kiroshi:" + next++;
-      // T3 Code's thread menu is text-only, both here and on Desktop.
-      const entry = { id, label: item.title };
-      if (item.items) return { ...entry, children: item.items.map(native) };
-      actions.set(id, item);
-      return item.checked === undefined ? entry : { ...entry, checked: item.checked };
-    }
-    async function choose(): Promise<T | null> {
-      const extra = opened.flatMap(({ entries }) => entries.map(native));
-      if (!extra.length) return menu.show(stock, position, source, options);
-      extra[0]!.separatorBefore = true;
-      const items: ContextMenuItem[] = [...stock];
-      items.splice(items.findIndex((item) => item.id === "archive"), 0, ...extra);
-      const pick = await menu.show(items, position, source, options);
-      if (!pick) return null;
-      const action = actions.get(pick);
-      if (!action) return pick as T;
-      await action.run();
-      return null;
-    }
-    return choose().finally(() => {
-      for (const item of opened) item.dismiss();
-    });
+    return showWithEntries(opened, stock, stock.findIndex((item) => item.id === "archive"), (items) => menu.show(items, position, source, options));
   };
+}
+
+/** Gives the links in `children` their plugin entries. A link outside a conversation has no thread. */
+export function LinkMenus({ scope, children }: { scope: ThreadScope | null; children: ReactNode }) {
+  const menus = useVisibleContributions("link-menu");
+  const host = useMenuHost();
+  const now: ShowLinkMenu = (menu, link) => {
+    if (!menus.length || !link) return menu;
+    return {
+      show(stock, position, source, options) {
+        const about = Object.freeze({ link: Object.freeze(link), thread: scope?.thread ?? null, project: scope?.project ?? null, isServerThread: scope?.isServerThread ?? false });
+        const opened = menus.map((item) => entriesFor(item, about, host(item.pluginId, scope?.thread)));
+        return showWithEntries(opened, stock, stock.length, (items) => menu.show(items, position, source, options));
+      },
+    };
+  };
+  // A conversation has many links. What they get stays the same, so that they do not draw again with the plugins.
+  const latest = useRef(now);
+  useLayoutEffect(() => {
+    latest.current = now;
+  });
+  const [open] = useState(() => (...args: Parameters<ShowLinkMenu>) => latest.current(...args));
+  return <LinkMenu value={open}>{children}</LinkMenu>;
 }
 
 export function GroupMenuItems({ groupId, close }: { groupId: string; close: () => void }) {

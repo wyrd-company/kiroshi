@@ -7,6 +7,7 @@
 
 import { conversationChanges } from "./conversation-changes.mjs";
 import { composerEdits } from "./composer-changes.mjs";
+import { hoverAndLinkChanges } from "./hover-and-link-changes.mjs";
 import { messageCheckChanges } from "./message-check-changes.mjs";
 import { threadContributionEdits } from "./thread-contributions.mjs";
 import { settingsChanges } from "./settings-changes.mjs";
@@ -260,6 +261,7 @@ export default {
     ...composerEdits,
     ...messageCheckChanges,
     ...conversationChanges,
+    ...hoverAndLinkChanges,
     ...sidebarChanges,
     ...settingsChanges,
     ...signInChanges,

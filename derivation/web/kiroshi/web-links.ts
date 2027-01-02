@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { use, useLayoutEffect, useRef, useState } from "react";
 import { useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -21,6 +21,7 @@ import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ThreadRef } from "../frontend-extensions/index.ts";
 import { stockThreadRef } from "./activation-react.ts";
+import { LinkMenu, webLink } from "./link-menu.ts";
 
 export { isWebUrl };
 
@@ -38,6 +39,7 @@ export function useWebLinks(viewThread?: ThreadRef): WebLinks {
   const m = useMessages();
   const threadRef = viewThread && stockThreadRef(viewThread);
   const openLink = useOpenLink(threadRef);
+  const linkMenu = use(LinkMenu);
   const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
   const openChangeRequest = useOpenChangeRequestLink(threadRef);
   const openIssue = useOpenIssueLink(threadRef);
@@ -75,17 +77,18 @@ export function useWebLinks(viewThread?: ThreadRef): WebLinks {
       event.preventDefault();
       openInSystemBrowser(href).catch(failed);
     },
-    menu(event: MouseEvent, href: string) {
+    menu(event: MouseEvent, href: string, text: string) {
       const api = readLocalApi();
       if (!api) return;
       event.preventDefault();
       event.stopPropagation();
+      const menu = linkMenu(api.contextMenu, webLink(href, text));
       const source = contextMenuSourceOf({ type: event.type, button: event.button, detail: event.detail, nativeEvent: event });
       void showExternalLinkContextMenu({
         href,
         canOpenInPreview: canOpenLinksInApp(threadRef),
         position: { x: event.clientX, y: event.clientY },
-        showContextMenu: (items, position) => api.contextMenu.show(items, position, source),
+        showContextMenu: (items, position) => menu.show(items, position, source),
         async openInPreview(url) {
           if (!threadRef) return;
           const result = await openUrlInPreview({ threadRef, url, openPreview });
@@ -119,7 +122,7 @@ export function useWebLinks(viewThread?: ThreadRef): WebLinks {
       link.rel = "noopener noreferrer";
       link.addEventListener("click", (event) => latest.current.click(event, href), { signal });
       link.addEventListener("auxclick", (event) => latest.current.middleClick(event, href), { signal });
-      link.addEventListener("contextmenu", (event) => latest.current.menu(event, href), { signal });
+      link.addEventListener("contextmenu", (event) => latest.current.menu(event, href, link.textContent), { signal });
       // On macOS no key opens a context menu by itself.
       link.addEventListener("keydown", (event) => openContextMenuFromKeyboard(event as KeyboardEvent & { currentTarget: Element }), { signal });
       return link;
