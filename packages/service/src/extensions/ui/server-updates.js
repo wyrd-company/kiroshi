@@ -47,7 +47,8 @@ export function updateTitle({ targetVersion, agents }) {
  */
 export function serverUpdates({ controllerVersion: version, rollout, agents }, { isOwner, start, stop }) {
   const approved = agents.filter(({ state, runtime }) => state === "approved" && runtime);
-  const behind = (agent) => agent.runtime !== undefined && isOlder(agent.runtime.kiroshi, version);
+  // The Controller names its version only to a caller of API 1.7.
+  const behind = (agent) => version !== undefined && agent.runtime !== undefined && isOlder(agent.runtime.kiroshi, version);
   const canUpdate = (agent) => behind(agent) && agent.updateSupport === "devcontainer-feature";
   const isThere = (agent) => agent.connected && agent.reason !== "reconciling";
   const names = new Map(agents.map(({ agentId, name }) => [agentId, name]));
