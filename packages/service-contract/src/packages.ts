@@ -639,7 +639,8 @@ export function validatePluginManifest(
       }
 
       const operations: OperationDescriptor[] = [];
-      const seenOps = new Set<string>();
+      /** Each operation by its name, also one with a value that only a later contract knows, and whether Kiroshi could run it as a check. */
+      const seenOps = new Map<string, { readonly checks: boolean }>();
       if (!Array.isArray(k.backend.operations)) {
         pushMalformed("kiroshi.backend.operations", "`kiroshi.backend.operations` must be an array.");
       } else {
@@ -664,7 +665,8 @@ export function validatePluginManifest(
           } else if (seenOps.has(opName)) {
             pushMalformed(`${prefix}.name`, `Duplicate operation \`${opName}\`.`);
           } else {
-            seenOps.add(opName);
+            const hasAccess = Array.isArray(rawOp.access) && rawOp.access.length > 0;
+            seenOps.set(opName, { checks: !hasAccess && rawOp.thread !== "required" });
           }
 
           if (!isRecord(rawOp.input)) pushMalformed(`${prefix}.input`, "Operation `input` must be a JSON Schema object.");
@@ -839,14 +841,14 @@ export function validatePluginManifest(
       let check: QualifiedOperationName | undefined;
       const { check: named } = k.backend;
       if (named !== undefined) {
-        const operation = operations.find((candidate) => candidate.name === named);
+        const operation = typeof named === "string" ? seenOps.get(named) : undefined;
         if (operation === undefined) {
-          if (typeof named !== "string" || !seenOps.has(named)) {
-            pushMalformed("kiroshi.backend.check", "`kiroshi.backend.check` must name a declared operation of this plugin.");
-          }
+          pushMalformed("kiroshi.backend.check", "`kiroshi.backend.check` must name a declared operation of this plugin.");
         } else {
-          check = operation.name;
-          if (operation.access.length > 0 || operation.thread !== "none" || jobs.some((job) => job.operation === check) || triggers.some((trigger) => trigger.operation === check)) {
+          check = named as QualifiedOperationName;
+          // The declarations themselves, because one with a value of a later contract is in no list above.
+          const startsIt = (declared: unknown): boolean => Array.isArray(declared) && declared.some((entry) => isRecord(entry) && entry.operation === named);
+          if (!operation.checks || startsIt(k.backend.jobs) || startsIt(k.backend.triggers)) {
             pushMalformed("kiroshi.backend.check", "The operation that checks a target must have no `access` and `thread` `none`, and no job or trigger can name it, because the Controller alone runs it.");
           }
         }

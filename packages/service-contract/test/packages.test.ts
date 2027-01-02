@@ -926,6 +926,17 @@ describe("plugin package schema and rules", () => {
       assert.equal(current.status, "invalid", `${label} under 1.6 must stay invalid: ${JSON.stringify(current)}`);
     }
 
+    // A check that Kiroshi could not run stays damaged when its operation, or what else starts it, has a value of a later contract.
+    const health = { ...base.kiroshi.backend.operations[0], name: "example.notes/v1/health", access: [], thread: "none" };
+    const withCheck = (operation: object, more: object = {}) => usesManifest({}, { backendContract: "1.7", operations: [base.kiroshi.backend.operations[0], { ...health, ...operation }], check: health.name, ...more });
+    assert.equal(checkManifestCompatibility(withCheck({ thread: "optional" }), currentRuntime).status, "requires_newer_kiroshi");
+    const checkCases: readonly [string, unknown][] = [
+      ["a check with access under newer backendContract", withCheck({ access: ["state.read"], thread: "optional" })],
+      ["a check that a job with a future target starts", withCheck({ thread: "optional" }, { jobs: [{ name: "sync", operation: health.name, schedule: { intervalMs: 60_000 }, scope: "shared", target: "desktop" }] })],
+      ["a check that a trigger with a future event starts", withCheck({}, { triggers: [{ name: "closed", event: "thread.closed", operation: health.name, target: "controller" }] })],
+      ["a check that names no operation under newer backendContract", withCheck({}, { check: "example.notes/v1/other" })],
+    ];
+
     const malformedCases: readonly [string, unknown][] = [
       ["non-object package", null],
       ["missing kiroshi object", { name: "@example/notes", version: "1.0.0" }],
@@ -944,6 +955,7 @@ describe("plugin package schema and rules", () => {
       ["malformed operation access list alongside unknown field", usesManifest({ futureField: true }, { operations: [{ ...base.kiroshi.backend.operations[0], access: ["BAD ACCESS"] }] })],
       ["non-identifier runtime under newer backendContract", usesManifest({}, { backendContract: "1.7", runtime: 123 })],
       ["empty credential object under newer backendContract", usesManifest({ connections: [{ name: "issues", title: "Issues", actions: ["read"], credential: {} }] }, { backendContract: "1.7" })],
+      ...checkCases,
       ["non-identifier setting type under newer backendContract", usesManifest({ configuration: { settings: { bad: { type: "BAD TYPE" } } } }, { backendContract: "1.7" })],
     ];
     for (const [label, pkg] of malformedCases) {
