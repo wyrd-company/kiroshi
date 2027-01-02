@@ -470,12 +470,11 @@ test("a newer version that needs a newer Kiroshi is not offered as an ordinary u
     ["2.0.0", { manifest: { commands: [{ name: "open" }] } }],
     ["2.1.0", { backend: { backendContract: "1.7" } }],
     ["2.2.0", { manifest: { access: undefined, uses: ["config.read"] }, backend: { backendContract: "2.0" } }],
-    ["2.3.0", { manifest: { frontend: { module: "ui.mjs", frontendContract: "1.5" } }, files: { "ui.mjs": "export default {};\n" } }],
+    ["2.3.0", { manifest: { hostApi: "^1.1.0" } }],
     ["2.4.0", { manifest: { hostApi: "^2.0.0" } }],
   ];
   for (const [version, options] of cases) {
     const dir = writePlugin(here.scratch, version, options);
-    for (const [file, content] of Object.entries(options.files ?? {})) writeFileSync(join(dir, file), content);
     npm.publish(dir, { daysAgo: 1 });
     later(HOUR);
     await waitFor(async () => (await installedView()).incompatibleUpdate?.version === version, { label: `incompatibleUpdate ${version}` });
@@ -500,7 +499,7 @@ test("a newer version that needs a newer Kiroshi is not offered as an ordinary u
   }
 
   // A genuinely malformed package is still refused as invalid_package (and invalid_input locally), never as requiring a newer Kiroshi.
-  const malformedDir = writePlugin(here.scratch, "2.5.0", { manifest: { frontend: { module: "../escape.mjs", frontendContract: "1.5" } } });
+  const malformedDir = writePlugin(here.scratch, "2.5.0", { manifest: { futureField: true, frontend: { module: "../escape.mjs" } } });
   npm.publish(malformedDir, { daysAgo: 1 });
   later(HOUR);
   await waitFor(async () => (await installedView()).incompatibleUpdate === null, { label: "malformed package clears incompatibleUpdate" });

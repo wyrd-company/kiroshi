@@ -417,3 +417,24 @@ test("a source that wants no more requests for now does not stop the look at ano
   assert.deepEqual(await look(1), ["github:acme-robotics @acme-robotics/links", "github:acme-robotics @acme-robotics/more"]);
   assert.deepEqual(all.map((plugin) => updates.updateOf(plugin)?.version), ["2.0.0", "3.0.0", "2.0.0", "3.0.0"]);
 });
+
+test("Controller-level GitHub organization update checks classify newer-Kiroshi versions before and after restart", async (t) => {
+  const { controller, owner, publish, addSource, send, later, restart } = await start(t);
+  publish("1.0.0");
+  await addSource();
+  const staged = await stage(controller(), owner, { source: GITHUB, packageName: NAME, version: "1.0.0" });
+  assert.equal((await add(controller(), owner, requestFor(staged, "add-gh-1"))).status, 201);
+  const plugin = async () => (await send("plugins")).body.plugins[0];
+
+  // Newly added organization catalog receives controllerRuntime and classifies 2.0.0 as incompatibleUpdate.
+  publish("2.0.0", { backend: { backendContract: "1.7" } });
+  later(HOUR);
+  await waitFor(async () => (await plugin()).incompatibleUpdate?.version === "2.0.0", { label: "GitHub org classifies 2.0.0 as incompatibleUpdate" });
+  assert.equal((await plugin()).update, null);
+
+  // After a Controller restart, persisted organization catalogs also receive controllerRuntime.
+  publish("2.1.0", { manifest: { hostApi: "^1.1.0" } });
+  await restart();
+  await waitFor(async () => (await plugin()).incompatibleUpdate?.version === "2.1.0", { label: "restarted GitHub org classifies 2.1.0 as incompatibleUpdate" });
+  assert.equal((await plugin()).update, null);
+});

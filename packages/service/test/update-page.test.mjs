@@ -377,10 +377,9 @@ test("a newer version that needs a newer Kiroshi is not offered as an ordinary u
   const window = await openWindow(t, controller, owner);
 
   const futureDir = writePlugin(here.scratch, "2.0.0", {
-    manifest: { configuration, futureField: true, frontend: { module: "ui.mjs", frontendContract: "1.5" } },
+    manifest: { configuration, futureField: true },
     backend: { backendContract: "1.7" },
   });
-  writeFileSync(join(futureDir, "ui.mjs"), "export default {};\n");
   npm.publish(futureDir, { daysAgo: 1 });
   later(HOUR);
   await window.go("/controller");
