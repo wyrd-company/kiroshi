@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  TRUSTED_ALERT_AUTHOR,
+  createGitHubClient,
   extractStalledKey,
   parseMaintainerList,
   reconcileStalledReleases,
   stalledKeyMarker,
   stalledRunMarker,
 } from "./notify-stalled-release.mjs";
+
+const BOT_USER = { login: TRUSTED_ALERT_AUTHOR };
 
 function makeFakeClient({
   inFlightSha = null,
@@ -16,6 +20,7 @@ function makeFakeClient({
   abandonRuns = [],
   jobsByRunId = {},
   openIssues = [],
+  closedIssues = [],
   commentsByIssue = {},
   envReviewers = { assignees: ["maintainer-a"], mentions: ["@maintainer-a"] },
 } = {}) {
@@ -38,6 +43,9 @@ function makeFakeClient({
     async listOpenStalledIssues() {
       return openIssues;
     },
+    async listClosedStalledIssues() {
+      return closedIssues;
+    },
     async listIssueComments(issueNumber) {
       return commentsByIssue[issueNumber] ?? [];
     },
@@ -45,14 +53,14 @@ function makeFakeClient({
       return envReviewers;
     },
     async createIssue(payload) {
-      const issue = { number: 100 + created.length + 1, ...payload };
+      const issue = { number: 100 + created.length + 1, user: BOT_USER, ...payload };
       created.push(issue);
       openIssues.push(issue);
       return issue;
     },
     async commentOnIssue(issueNumber, body) {
       commented.push({ issueNumber, body });
-      commentsByIssue[issueNumber] = [...(commentsByIssue[issueNumber] ?? []), { body }];
+      commentsByIssue[issueNumber] = [...(commentsByIssue[issueNumber] ?? []), { user: BOT_USER, body }];
       return { issueNumber, body };
     },
     async closeIssue(issueNumber) {
@@ -161,6 +169,7 @@ test("repeated Release failure on a new attempt comments once with maintainer me
     openIssues: [
       {
         number: 42,
+        user: BOT_USER,
         title: "Release stalled: 0.6.1 (failure)",
         body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker(`commit:${sha}`)}\n${stalledRunMarker("52998466604:1")}`,
       },
@@ -223,6 +232,7 @@ test("abandoned release alert closes even if a newer release already moved the i
     openIssues: [
       {
         number: 55,
+        user: BOT_USER,
         title: "Release stalled: 0.6.1 (failure)",
         body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker(`commit:${commitA}`)}\n${stalledRunMarker("100:1")}`,
       },
@@ -277,6 +287,7 @@ test("failed Release after clearing in-flight still alerts, and closes once a re
     openIssues: [
       {
         number: 101,
+        user: BOT_USER,
         title: "Release stalled: 0.7.0 (failure)",
         body: failedState.created[0].body,
       },
@@ -346,7 +357,17 @@ test("failed Version and Abandon release alerts open with maintainer mentions an
         updated_at: "2026-12-31T19:11:00Z",
         html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/301",
       },
-      ...failedBoth.created.length ? [{ id: 300, name: "Version", conclusion: "failure", created_at: "2026-12-31T19:00:00Z" }] : [],
+      {
+        id: 300,
+        name: "Version",
+        conclusion: "failure",
+        run_attempt: 1,
+        head_branch: "main",
+        head_sha: sha1,
+        created_at: "2026-12-31T19:00:00Z",
+        updated_at: "2026-12-31T19:01:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/300",
+      },
     ],
     abandonRuns: [
       {
@@ -362,8 +383,8 @@ test("failed Version and Abandon release alerts open with maintainer mentions an
       },
     ],
     openIssues: [
-      { number: 101, title: failedBoth.created[0].title, body: failedBoth.created[0].body },
-      { number: 102, title: failedBoth.created[1].title, body: failedBoth.created[1].body },
+      { number: 101, user: BOT_USER, title: failedBoth.created[0].title, body: failedBoth.created[0].body },
+      { number: 102, user: BOT_USER, title: failedBoth.created[1].title, body: failedBoth.created[1].body },
     ],
   });
 
@@ -375,4 +396,250 @@ test("failed Version and Abandon release alerts open with maintainer mentions an
   assert.deepEqual(recovered.closed, [101, 102]);
   assert.match(recovered.commented[0].body, /actions\/runs\/301/u);
   assert.match(recovered.commented[1].body, /actions\/runs\/401/u);
+});
+
+test("later no-op Version success does not suppress or close Version alert while in-flight mark has no Release run", async () => {
+  const markedSha = "dddddddddddddddddddddddddddddddddddddddd";
+  const nextSha = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  const versionRuns = [
+    {
+      id: 502,
+      name: "Version",
+      conclusion: "success",
+      run_attempt: 1,
+      head_branch: "main",
+      head_sha: nextSha,
+      created_at: "2026-12-31T20:10:00Z",
+      updated_at: "2026-12-31T20:11:00Z",
+      html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/502",
+    },
+    {
+      id: 501,
+      name: "Version",
+      conclusion: "failure",
+      run_attempt: 1,
+      head_branch: "main",
+      head_sha: markedSha,
+      created_at: "2026-12-31T20:00:00Z",
+      updated_at: "2026-12-31T20:01:00Z",
+      html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/501",
+    },
+  ];
+
+  // Even when both the failed Version and a later no-op Version success land before the check,
+  // the alert opens for run 501 because intentional-release/in-flight is set with no Release run.
+  const freshCheck = makeFakeClient({
+    inFlightSha: markedSha,
+    releaseRuns: [],
+    versionRuns,
+  });
+  const opened = await reconcileStalledReleases({ client: freshCheck.client });
+  assert.equal(opened.created.length, 1);
+  assert.equal(opened.created[0].key, "workflow:version.yml");
+  assert.equal(opened.created[0].run, "501:1");
+  assert.equal(opened.closed.length, 0);
+
+  // On a subsequent pass with the alert already open, it remains open (never falsely closed).
+  const secondPass = await reconcileStalledReleases({ client: freshCheck.client });
+  assert.deepEqual(secondPass, { created: [], commented: [], closed: [] });
+  assert.equal(freshCheck.closed.length, 0);
+});
+
+test("listWorkflowRuns pages past more than 20 skipped runs to find a failed Version run", async () => {
+  const skippedPage1 = Array.from({ length: 100 }, (_, index) => ({
+    id: 9000 - index,
+    name: "Version",
+    conclusion: "skipped",
+    created_at: "2026-12-31T21:00:00Z",
+  }));
+  const page2 = [
+    {
+      id: 8000,
+      name: "Version",
+      conclusion: "failure",
+      run_attempt: 1,
+      head_branch: "main",
+      head_sha: "ffffffffffffffffffffffffffffffffffffffff",
+      created_at: "2026-12-31T20:00:00Z",
+      updated_at: "2026-12-31T20:01:00Z",
+      html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/8000",
+    },
+  ];
+  const requestedUrls = [];
+  const client = createGitHubClient({
+    token: "test-token",
+    repository: "wyrd-company/kiroshi",
+    fetchImpl: async (url) => {
+      requestedUrls.push(String(url));
+      const page = new URL(String(url)).searchParams.get("page");
+      if (page === "1") {
+        return new Response(JSON.stringify({ workflow_runs: skippedPage1 }), { status: 200 });
+      }
+      if (page === "2") {
+        return new Response(JSON.stringify({ workflow_runs: page2 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
+    },
+  });
+
+  const runs = await client.listWorkflowRuns("version.yml");
+  assert.equal(requestedUrls.length, 2);
+  assert.match(requestedUrls[0], /per_page=100&page=1/u);
+  assert.match(requestedUrls[1], /per_page=100&page=2/u);
+  assert.equal(runs.length, 101);
+  assert.equal(runs[100].id, 8000);
+});
+
+test("manually closing an alert suppresses duplicate alerts for the same run but alerts on a new failed run", async () => {
+  const sha = "1234567890abcdef1234567890abcdef12345678";
+  const closedAlert = {
+    number: 77,
+    user: BOT_USER,
+    title: "Release workflow failed: Version (failure)",
+    body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker("workflow:version.yml")}\n${stalledRunMarker("600:1")}`,
+  };
+
+  const sameRun = makeFakeClient({
+    inFlightSha: null,
+    versionRuns: [
+      {
+        id: 600,
+        name: "Version",
+        conclusion: "failure",
+        run_attempt: 1,
+        head_branch: "main",
+        head_sha: sha,
+        created_at: "2026-12-31T21:00:00Z",
+        updated_at: "2026-12-31T21:01:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/600",
+      },
+    ],
+    closedIssues: [closedAlert],
+  });
+  const suppressed = await reconcileStalledReleases({ client: sameRun.client });
+  assert.deepEqual(suppressed, { created: [], commented: [], closed: [] });
+  assert.equal(sameRun.created.length, 0);
+
+  // A new failed attempt (600:2) opens a fresh alert.
+  const newAttempt = makeFakeClient({
+    inFlightSha: null,
+    versionRuns: [
+      {
+        id: 600,
+        name: "Version",
+        conclusion: "failure",
+        run_attempt: 2,
+        head_branch: "main",
+        head_sha: sha,
+        created_at: "2026-12-31T21:00:00Z",
+        updated_at: "2026-12-31T21:15:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/600",
+      },
+    ],
+    closedIssues: [closedAlert],
+  });
+  const reopened = await reconcileStalledReleases({ client: newAttempt.client });
+  assert.equal(reopened.created.length, 1);
+  assert.equal(reopened.created[0].run, "600:2");
+});
+
+test("untrusted marker issues and comments from outside users are ignored", async () => {
+  const sha = "abcdef1234567890abcdef1234567890abcdef12";
+  const spoofedIssue = {
+    number: 88,
+    user: { login: "outside-user" },
+    title: "Spoofed alert",
+    body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker(`commit:${sha}`)}\n${stalledRunMarker("700:1")}`,
+  };
+
+  // Spoofed open and closed issues must not suppress creating a real alert.
+  const withSpoofedIssue = makeFakeClient({
+    inFlightSha: sha,
+    releaseRuns: [
+      {
+        id: 700,
+        name: "Release",
+        conclusion: "failure",
+        run_attempt: 1,
+        head_branch: "0.8.0",
+        head_sha: sha,
+        created_at: "2026-12-31T22:00:00Z",
+        updated_at: "2026-12-31T22:05:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/700",
+      },
+    ],
+    openIssues: [spoofedIssue],
+    closedIssues: [spoofedIssue],
+  });
+  const opened = await reconcileStalledReleases({ client: withSpoofedIssue.client });
+  assert.equal(opened.created.length, 1);
+  assert.equal(opened.created[0].run, "700:1");
+
+  // A spoofed comment from an outside user on a real bot issue must not suppress the real attempt-2 comment.
+  const realOpenIssue = {
+    number: 89,
+    user: BOT_USER,
+    title: "Release stalled: 0.8.0 (failure)",
+    body: `<!-- kiroshi-stalled-release -->\n${stalledKeyMarker(`commit:${sha}`)}\n${stalledRunMarker("700:1")}`,
+  };
+  const withSpoofedComment = makeFakeClient({
+    inFlightSha: sha,
+    releaseRuns: [
+      {
+        id: 700,
+        name: "Release",
+        conclusion: "failure",
+        run_attempt: 2,
+        head_branch: "0.8.0",
+        head_sha: sha,
+        created_at: "2026-12-31T22:00:00Z",
+        updated_at: "2026-12-31T22:20:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/700",
+      },
+    ],
+    openIssues: [realOpenIssue],
+    commentsByIssue: {
+      89: [{ user: { login: "outside-user" }, body: stalledRunMarker("700:2") }],
+    },
+  });
+  const updated = await reconcileStalledReleases({ client: withSpoofedComment.client });
+  assert.equal(updated.commented.length, 1);
+  assert.equal(updated.commented[0].issueNumber, 89);
+  assert.equal(updated.commented[0].run, "700:2");
+});
+
+test("duplicate Release dispatch succeeding while in-flight mark stays set does not hide an earlier failed Release run", async () => {
+  const sha = "9999999999999999999999999999999999999999";
+  const { client, created } = makeFakeClient({
+    inFlightSha: sha,
+    releaseRuns: [
+      {
+        id: 802,
+        name: "Release",
+        conclusion: "success",
+        run_attempt: 1,
+        head_branch: "0.8.0",
+        head_sha: sha,
+        created_at: "2026-12-31T23:05:00Z",
+        updated_at: "2026-12-31T23:06:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/802",
+      },
+      {
+        id: 801,
+        name: "Release",
+        conclusion: "failure",
+        run_attempt: 1,
+        head_branch: "0.8.0",
+        head_sha: sha,
+        created_at: "2026-12-31T23:00:00Z",
+        updated_at: "2026-12-31T23:04:00Z",
+        html_url: "https://github.com/wyrd-company/kiroshi/actions/runs/801",
+      },
+    ],
+  });
+
+  const result = await reconcileStalledReleases({ client });
+  assert.equal(result.created.length, 1);
+  assert.equal(result.created[0].run, "801:1");
+  assert.match(created[0].body, /actions\/runs\/801/u);
 });

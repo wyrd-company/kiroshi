@@ -10,6 +10,11 @@ import { fileURLToPath } from "node:url";
 const MARKER_BASE = "<!-- kiroshi-stalled-release -->";
 const IN_FLIGHT_BRANCH = "intentional-release/in-flight";
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "stale"]);
+export const TRUSTED_ALERT_AUTHOR = "github-actions[bot]";
+
+export function isTrustedAlertAuthor(login) {
+  return String(login ?? "").toLowerCase() === TRUSTED_ALERT_AUTHOR;
+}
 
 export function stalledKeyMarker(key) {
   return `<!-- kiroshi-stalled-release:key=${key} -->`;
@@ -84,12 +89,19 @@ export function createGitHubClient({ token, repository, apiBase = "https://api.g
   }
 
   async function listWorkflowRuns(workflowFile) {
-    const data = await request(
-      "GET",
-      `/repos/${repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?status=completed&per_page=20`,
-      { allow404: true },
-    );
-    return data?.workflow_runs ?? [];
+    const runs = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const data = await request(
+        "GET",
+        `/repos/${repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?status=completed&per_page=100&page=${page}`,
+        { allow404: true },
+      );
+      const batch = data?.workflow_runs ?? [];
+      runs.push(...batch);
+      const nonSkippedCount = runs.filter((run) => run?.conclusion && run.conclusion !== "skipped").length;
+      if (batch.length < 100 || nonSkippedCount >= 2) break;
+    }
+    return runs;
   }
 
   async function listRunJobs(runId) {
@@ -106,15 +118,16 @@ export function createGitHubClient({ token, repository, apiBase = "https://api.g
     return jobs;
   }
 
-  async function listOpenStalledIssues() {
+  async function listStalledIssuesByState(state, maxPages) {
     const issues = [];
-    for (let page = 1; page <= 10; page += 1) {
+    for (let page = 1; page <= maxPages; page += 1) {
       const batch = await request(
         "GET",
-        `/repos/${repository}/issues?state=open&per_page=100&page=${page}`,
+        `/repos/${repository}/issues?state=${state}&creator=${encodeURIComponent(TRUSTED_ALERT_AUTHOR)}&sort=updated&direction=desc&per_page=100&page=${page}`,
       );
       for (const issue of batch ?? []) {
         if (issue.pull_request) continue;
+        if (!isTrustedAlertAuthor(issue?.user?.login)) continue;
         if (typeof issue.body === "string" && issue.body.includes(MARKER_BASE)) {
           issues.push(issue);
         }
@@ -122,6 +135,14 @@ export function createGitHubClient({ token, repository, apiBase = "https://api.g
       if (!batch || batch.length < 100) break;
     }
     return issues;
+  }
+
+  async function listOpenStalledIssues() {
+    return listStalledIssuesByState("open", 10);
+  }
+
+  async function listClosedStalledIssues() {
+    return listStalledIssuesByState("closed", 2);
   }
 
   async function listIssueComments(issueNumber) {
@@ -189,6 +210,7 @@ export function createGitHubClient({ token, repository, apiBase = "https://api.g
     listWorkflowRuns,
     listRunJobs,
     listOpenStalledIssues,
+    listClosedStalledIssues,
     listIssueComments,
     listEnvironmentReviewers,
     createIssue,
@@ -226,10 +248,25 @@ function runFingerprint(run) {
   return `${run.id}:${run.run_attempt ?? 1}`;
 }
 
+function isTrustedAlertIssue(issue) {
+  return (
+    Boolean(issue) &&
+    !issue.pull_request &&
+    isTrustedAlertAuthor(issue?.user?.login) &&
+    typeof issue.body === "string" &&
+    issue.body.includes(MARKER_BASE)
+  );
+}
+
 function isRunAlreadyReported(issue, comments, fingerprint) {
   const marker = stalledRunMarker(fingerprint);
-  if (typeof issue?.body === "string" && issue.body.includes(marker)) return true;
-  return (comments ?? []).some((comment) => typeof comment?.body === "string" && comment.body.includes(marker));
+  if (isTrustedAlertIssue(issue) && issue.body.includes(marker)) return true;
+  return (comments ?? []).some(
+    (comment) =>
+      isTrustedAlertAuthor(comment?.user?.login) &&
+      typeof comment?.body === "string" &&
+      comment.body.includes(marker),
+  );
 }
 
 function formatFailedJobs(jobs) {
@@ -337,26 +374,44 @@ export async function reconcileStalledReleases({
   configuredMaintainers = "",
   approvalEnvironment = "production",
 }) {
-  const [inFlightSha, releaseRuns, versionRuns, abandonRuns, openIssues] = await Promise.all([
+  const [inFlightSha, releaseRuns, versionRuns, abandonRuns, rawOpenIssues, rawClosedIssues] = await Promise.all([
     client.getInFlightSha(),
     client.listWorkflowRuns("release.yml"),
     client.listWorkflowRuns("version.yml"),
     client.listWorkflowRuns("abandon.yml"),
     client.listOpenStalledIssues(),
+    typeof client.listClosedStalledIssues === "function" ? client.listClosedStalledIssues() : Promise.resolve([]),
   ]);
+
+  const openIssues = (rawOpenIssues ?? []).filter(isTrustedAlertIssue);
+  const closedIssues = (rawClosedIssues ?? []).filter(isTrustedAlertIssue);
 
   const latestVersion = latestNonSkippedRun(versionRuns);
   const latestAbandon = latestNonSkippedRun(abandonRuns);
+  const inFlightHasReleaseRun = Boolean(
+    inFlightSha &&
+      (releaseRuns ?? []).some((run) => run?.conclusion && run.conclusion !== "skipped" && run.head_sha === inFlightSha),
+  );
+  const lastResolutionMs = Math.max(
+    runTimestampMs(latestNonSkippedRun(releaseRuns, (run) => run.conclusion === "success")),
+    runTimestampMs(latestNonSkippedRun(abandonRuns, (run) => run.conclusion === "success")),
+  );
 
   const activeAlerts = [];
 
   if (inFlightSha) {
-    const releaseRun = latestNonSkippedRun(releaseRuns, (run) => run.head_sha === inFlightSha);
-    if (isFailedRun(releaseRun)) {
+    // While the in-flight mark is still set, ignore duplicate-dispatch Release runs
+    // that saw the release already claimed and exited successfully; a real success
+    // removes the mark first.
+    const failedReleaseRun = latestNonSkippedRun(
+      releaseRuns,
+      (run) => run.head_sha === inFlightSha && isFailedRun(run),
+    );
+    if (failedReleaseRun) {
       activeAlerts.push({
         key: `commit:${inFlightSha}`,
-        workflowName: releaseRun.name || "Release",
-        run: releaseRun,
+        workflowName: failedReleaseRun.name || "Release",
+        run: failedReleaseRun,
       });
     }
   } else {
@@ -376,11 +431,20 @@ export async function reconcileStalledReleases({
     }
   }
 
-  if (isFailedRun(latestVersion)) {
+  let activeVersionFailure = isFailedRun(latestVersion) ? latestVersion : null;
+  if (!activeVersionFailure && inFlightSha && !inFlightHasReleaseRun) {
+    // If Version set intentional-release/in-flight and failed before starting Release,
+    // later Version runs see the mark and exit successfully without recovering the release.
+    activeVersionFailure = latestNonSkippedRun(
+      versionRuns,
+      (run) => isFailedRun(run) && runTimestampMs(run) >= lastResolutionMs,
+    );
+  }
+  if (activeVersionFailure) {
     activeAlerts.push({
       key: "workflow:version.yml",
-      workflowName: latestVersion.name || "Version",
-      run: latestVersion,
+      workflowName: activeVersionFailure.name || "Version",
+      run: activeVersionFailure,
     });
   }
 
@@ -424,6 +488,24 @@ export async function reconcileStalledReleases({
       });
       await client.commentOnIssue(existing.number, commentBody);
       commented.push({ issueNumber: existing.number, key: alert.key, run: fingerprint });
+      continue;
+    }
+
+    // Do not reopen a duplicate alert if a trusted closed issue already reported this exact run.
+    let previouslyReportedAndClosed = false;
+    for (const closedIssue of closedIssues) {
+      if (extractStalledKey(closedIssue.body) !== alert.key) continue;
+      if (isRunAlreadyReported(closedIssue, [], fingerprint)) {
+        previouslyReportedAndClosed = true;
+        break;
+      }
+      const closedComments = await client.listIssueComments(closedIssue.number);
+      if (isRunAlreadyReported(closedIssue, closedComments, fingerprint)) {
+        previouslyReportedAndClosed = true;
+        break;
+      }
+    }
+    if (previouslyReportedAndClosed) {
       continue;
     }
 
@@ -483,6 +565,7 @@ export async function reconcileStalledReleases({
     }
 
     if (key === "workflow:version.yml" || key.startsWith("workflow:Version:")) {
+      if (inFlightSha && !inFlightHasReleaseRun) continue;
       if (latestVersion && latestVersion.conclusion === "success") {
         await client.commentOnIssue(
           issue.number,
