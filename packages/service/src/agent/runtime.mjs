@@ -549,7 +549,7 @@ export async function startAgent(
     };
 
     const runDispatchedInvocation = (message) => {
-      const resolved = packageStore.resolveBackend(message.plugin.pluginId, message.plugin.version);
+      const resolved = packageStore.acquireBackend(message.plugin.pluginId, message.plugin.version);
       if (!resolved) {
         conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason: "not_assigned" });
         return;
@@ -560,6 +560,7 @@ export async function startAgent(
           { pluginId: message.plugin.pluginId, name: message.tool, input: exported.descriptor.inputSchema, result: {} }
         : resolved.manifest.backend.operations.find((op) => op.name === message.operation);
       if (!operation) {
+        resolved.release();
         conn.sendFrame({ type: "dispatch_refused", invocationId: message.invocationId, reason: "not_assigned" });
         return;
       }
@@ -711,6 +712,10 @@ export async function startAgent(
             },
           });
 
+          // Release the package directory pin once the worker process has exited and before
+          // reporting completion so retired versions are cleaned up deterministically.
+          resolved.release();
+
           if (stopReason !== null) {
             sendTerminatedOnce(res?.progress === "not_started" ? "in_worker" : res?.progress ?? progress);
             return;
@@ -724,6 +729,7 @@ export async function startAgent(
             sendTerminatedOnce("result_unreported");
           }
         } catch {
+          resolved.release();
           if (stopReason !== null) sendTerminatedOnce(progress);
           else if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) {
             conn.completedInvocations.add(message.invocationId);
@@ -731,6 +737,7 @@ export async function startAgent(
           }
         } finally {
           conn.invocations.delete(message.invocationId);
+          resolved.release();
           resolveFinished();
         }
       })();
@@ -749,22 +756,32 @@ export async function startAgent(
     /** Answers what is left to do on this host for a plugin. Only the operation that its manifest names as its check runs. */
     const answerCheck = async (message) => {
       const { invocationId, plugin, operation } = message;
-      const backend = packageStore.resolveBackend(plugin.pluginId, plugin.version);
-      const refused = whyRefused(message) ?? (backend?.manifest.backend.check === operation ? null : "not_assigned");
-      const answer = (outcome) => {
-        if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) conn.sendFrame({ type: "check_result", invocationId, outcome });
-      };
-      if (refused !== null) {
-        const reason = refused === "server_not_confirmed" ? "server_unconfirmed" : "not_assigned";
-        return answer({ error: { code: "unavailable", reason, target: { kind: "server", environmentId: message.environmentId }, message: `The Agent refused the check (${refused}).` } });
+      const backend = packageStore.acquireBackend(plugin.pluginId, plugin.version);
+      let releasedByRunner = false;
+      try {
+        const refused = whyRefused(message) ?? (backend?.manifest.backend.check === operation ? null : "not_assigned");
+        const answer = (outcome) => {
+          if (conn.phase === "reconciled" && ws.readyState === WebSocket.OPEN) conn.sendFrame({ type: "check_result", invocationId, outcome });
+        };
+        if (refused !== null) {
+          const reason = refused === "server_not_confirmed" ? "server_unconfirmed" : "not_assigned";
+          return answer({ error: { code: "unavailable", reason, target: { kind: "server", environmentId: message.environmentId }, message: `The Agent refused the check (${refused}).` } });
+        }
+        const target = { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId };
+        const running = runCheck(workerHost, { invocationId, pluginId: plugin.pluginId, backend, target })
+          .catch(() => ({ error: backendFailed() }))
+          .finally(() => {
+            conn.invocations.delete(invocationId);
+            backend.release();
+          });
+        releasedByRunner = true;
+        // It stops with every other worker when the Agent is revoked, or loses its server or the connection.
+        conn.invocations.set(invocationId, { finishedPromise: running, triggerStop: (reason) => workerHost.interrupt(invocationId, reason) });
+        const outcome = await running;
+        answer(outcome);
+      } finally {
+        if (!releasedByRunner) backend?.release();
       }
-      const target = { kind: "agent", agentId: enrollment.agentId, environmentId: enrollment.approvedEnvironmentId };
-      const running = runCheck(workerHost, { invocationId, pluginId: plugin.pluginId, backend, target }).catch(() => ({ error: backendFailed() }));
-      // It stops with every other worker when the Agent is revoked, or loses its server or the connection.
-      conn.invocations.set(invocationId, { finishedPromise: running, triggerStop: (reason) => workerHost.interrupt(invocationId, reason) });
-      const outcome = await running;
-      conn.invocations.delete(invocationId);
-      answer(outcome);
     };
 
     conn.handshakeTimer = setTimeout(() => {

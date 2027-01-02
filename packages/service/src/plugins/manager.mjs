@@ -1210,12 +1210,52 @@ function assignmentFingerprint(assigned) {
  * by the Controller, verifying every SHA-512 integrity hash before extraction, disabling lifecycle
  * scripts, enforcing JavaScript `reachConfirmed` holds before cache reuse or validation, comparing
  * full package identities (hashes + runtime) before reusing cache, validating backends in the
- * Agent's disposable worker host, and removing withdrawn or held plugins.
+ * Agent's disposable worker host, and removing withdrawn or replaced packages once no in-flight
+ * invocation still uses their package directory.
  */
 export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }) {
   const root = privateDirectory(resolve(storeDir));
   const packagesRoot = privateDirectory(join(root, "agent-packages"));
   const installed = new Map(); // key: `${pluginId}@${version}` -> { pluginId, version, fingerprint, packageDir, manifest }
+  const inUse = new Map(); // packageDir -> active invocation hold count
+
+  const isInUse = (packageDir) => (inUse.get(packageDir) ?? 0) > 0;
+  const isInstalledDir = (packageDir) => {
+    for (const entry of installed.values()) {
+      if (entry.packageDir === packageDir) return true;
+    }
+    return false;
+  };
+  const removeRetiredDir = (packageDir) => {
+    try {
+      rmSync(packageDir, { recursive: true, force: true });
+      const pluginDir = resolve(packageDir, "..");
+      if (pluginDir !== packagesRoot && existsSync(pluginDir) && readdirSync(pluginDir).length === 0) {
+        rmdirSync(pluginDir);
+      }
+    } catch (error) {
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTEMPTY") {
+        log("agent-package-cleanup-failed", { packageDir, message: error?.message });
+      }
+    }
+  };
+  const retainPackageDir = (packageDir) => {
+    inUse.set(packageDir, (inUse.get(packageDir) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (inUse.get(packageDir) ?? 0) - 1;
+      if (next > 0) {
+        inUse.set(packageDir, next);
+        return;
+      }
+      inUse.delete(packageDir);
+      if (!isInstalledDir(packageDir)) {
+        removeRetiredDir(packageDir);
+      }
+    };
+  };
 
   return {
     storeDir: root,
@@ -1299,15 +1339,17 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
               continue;
             }
           }
-          rmSync(pkgDir, { recursive: true, force: true });
-          mkdirSync(resolve(pkgDir, ".."), { recursive: true, mode: 0o700 });
-          renameSync(stageDir, pkgDir);
+          // Keep any still-draining directory at `pkgDir` intact if the same version is reinstalled.
+          const targetDir = isInUse(pkgDir) ? `${pkgDir}.active-${randomUUID()}` : pkgDir;
+          if (targetDir === pkgDir) rmSync(pkgDir, { recursive: true, force: true });
+          mkdirSync(resolve(targetDir, ".."), { recursive: true, mode: 0o700 });
+          renameSync(stageDir, targetDir);
           desiredKeys.add(key);
           installed.set(key, {
             pluginId: assigned.pluginId,
             version: assigned.version,
             fingerprint,
-            packageDir: pkgDir,
+            packageDir: targetDir,
             manifest: validated.manifest,
           });
           active.push({ pluginId: assigned.pluginId, version: assigned.version });
@@ -1322,7 +1364,10 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
         if (!desiredKeys.has(key)) installed.delete(key);
       }
 
-      // Reconcile the on-disk cache too, including files left by an earlier Agent process.
+      const keptDirs = new Set([...installed.values()].map((entry) => entry.packageDir));
+
+      // Reconcile the on-disk cache too, including files left by an earlier Agent process,
+      // while retaining directories still pinned by running invocations until those drain.
       for (const plugin of readdirSync(packagesRoot, { withFileTypes: true })) {
         const pluginDir = join(packagesRoot, plugin.name);
         if (!plugin.isDirectory()) {
@@ -1332,10 +1377,11 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
 
         let retained = false;
         for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
-          if (version.isDirectory() && desiredKeys.has(`${plugin.name}@${version.name}`)) {
+          const versionDir = join(pluginDir, version.name);
+          if (version.isDirectory() && (keptDirs.has(versionDir) || isInUse(versionDir))) {
             retained = true;
           } else {
-            rmSync(join(pluginDir, version.name), { recursive: true, force: true });
+            rmSync(versionDir, { recursive: true, force: true });
           }
         }
         if (!retained) rmdirSync(pluginDir);
@@ -1353,6 +1399,15 @@ export function createAgentPackageStore({ storeDir, workerHost, log = () => {} }
         modulePath: entry.manifest.backend.module,
         runtime: entry.manifest.backend.runtime,
         manifest: entry.manifest,
+      };
+    },
+
+    acquireBackend(pluginId, version) {
+      const backend = this.resolveBackend(pluginId, version);
+      if (!backend) return null;
+      return {
+        ...backend,
+        release: retainPackageDir(backend.packageDir),
       };
     },
 

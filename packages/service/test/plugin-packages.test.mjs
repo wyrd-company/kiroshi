@@ -740,3 +740,132 @@ export function resume(outcome) {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Agent package store keeps retired package directories until in-flight holds release and cleans them up immediately after", async () => {
+  const dir = scratch();
+  const reg = await startSyntheticRegistry();
+  const ctrlHost = createWorkerHost({ role: "controller", storeDir: join(dir, "ctrl-worker") });
+  const agentHost = createWorkerHost({ role: "agent", storeDir: join(dir, "agent-worker"), target: { kind: "server", environmentId: "env-a" } });
+
+  try {
+    await ctrlHost.recover();
+    await agentHost.recover();
+
+    const manager = createPluginManager({
+      storeDir: join(dir, "controller-plugins"),
+      controllerRuntime: CONTROLLER_RUNTIME,
+      workerHost: ctrlHost,
+    });
+
+    const publishVersion = (version, marker) => {
+      const files = makeJsPluginFiles({
+        name: "@ex/drain",
+        version,
+        pluginId: "ex.drain",
+        backendCode: `import { readFileSync } from "node:fs";
+export function invoke() {
+  return [0, { echoed: readFileSync(new URL("./bundled.txt", import.meta.url), "utf8") }];
+}
+export function resume(outcome) { return [0, outcome]; }`,
+      });
+      files.push({ path: "bundled.txt", content: marker });
+      reg.publish("@ex/drain", version, packTarball(files));
+    };
+
+    publishVersion("1.0.0", "marker-1.0.0");
+    publishVersion("2.0.0", "marker-2.0.0");
+
+    const stage1 = await manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: reg.registryUrl, packageName: "@ex/drain", version: "1.0.0" });
+    await manager.trustAndPin(OWNER, { stagedId: stage1.stagedId });
+    const assign1 = manager.buildAgentAssignmentEntry("ex.drain");
+
+    const agentStore = createAgentPackageStore({ storeDir: join(dir, "agent-store"), workerHost: agentHost });
+    const fetchBytes = async (integrity) => manager.getTarballBytes(integrity);
+
+    const sync1 = await agentStore.syncAssignment([assign1], fetchBytes);
+    assert.deepEqual(sync1.active, [{ pluginId: "ex.drain", version: "1.0.0" }]);
+
+    // Hold two concurrent leases on 1.0.0 while upgrading to 2.0.0.
+    const holdA = agentStore.acquireBackend("ex.drain", "1.0.0");
+    const holdB = agentStore.acquireBackend("ex.drain", "1.0.0");
+    assert.ok(holdA && holdB);
+    const dirV1 = holdA.packageDir;
+    assert.equal(readFileSync(join(dirV1, "bundled.txt"), "utf8"), "marker-1.0.0");
+
+    const stage2 = await manager.stagePackage(OWNER, { kind: "public-registry", registryUrl: reg.registryUrl, packageName: "@ex/drain", version: "2.0.0" });
+    await manager.trustAndPin(OWNER, { stagedId: stage2.stagedId });
+    const assign2 = manager.buildAgentAssignmentEntry("ex.drain");
+
+    const sync2 = await agentStore.syncAssignment([assign2], fetchBytes);
+    assert.deepEqual(sync2.active, [{ pluginId: "ex.drain", version: "2.0.0" }]);
+    assert.deepEqual(agentStore.activePlugins(), [{ pluginId: "ex.drain", version: "2.0.0" }]);
+    assert.equal(agentStore.resolveBackend("ex.drain", "1.0.0"), null, "retired version is no longer resolvable for new calls");
+    assert.equal(agentStore.acquireBackend("ex.drain", "1.0.0"), null);
+
+    // Both directories exist on disk while 1.0.0 holds remain active.
+    const backendV2 = agentStore.acquireBackend("ex.drain", "2.0.0");
+    assert.ok(backendV2);
+    assert.equal(readFileSync(join(dirV1, "bundled.txt"), "utf8"), "marker-1.0.0");
+    assert.equal(readFileSync(join(backendV2.packageDir, "bundled.txt"), "utf8"), "marker-2.0.0");
+
+    // Releasing the first hold (even twice) must keep 1.0.0 until the second hold finishes.
+    holdA.release();
+    holdA.release();
+    assert.equal(existsSync(dirV1), true);
+    assert.equal(readFileSync(join(dirV1, "bundled.txt"), "utf8"), "marker-1.0.0");
+
+    // Releasing the last 1.0.0 hold removes 1.0.0 immediately while keeping 2.0.0 intact.
+    holdB.release();
+    assert.equal(existsSync(dirV1), false);
+    assert.equal(existsSync(backendV2.packageDir), true);
+
+    // Withdrawing 2.0.0 while held retains 2.0.0 until released, then removes both version and plugin dirs.
+    const syncEmpty = await agentStore.syncAssignment([], fetchBytes);
+    assert.deepEqual(syncEmpty.active, []);
+    assert.deepEqual(agentStore.activePlugins(), []);
+    assert.equal(existsSync(backendV2.packageDir), true);
+
+    // Same-version reinstall with a different fingerprint while 2.0.0 is still held installs beside it.
+    const altFiles = makeJsPluginFiles({
+      name: "@ex/drain",
+      version: "2.0.0",
+      pluginId: "ex.drain",
+      backendCode: `import { readFileSync } from "node:fs";
+export function invoke() {
+  return [0, { echoed: readFileSync(new URL("./bundled.txt", import.meta.url), "utf8") }];
+}
+export function resume(outcome) { return [0, outcome]; }`,
+    });
+    altFiles.push({ path: "bundled.txt", content: "marker-2.0.0-reinstalled" });
+    const altTar = packTarball(altFiles);
+    const altIntegrity = sha512Integrity(altTar);
+    const assign2Alt = { ...assign2, packages: [{ ...assign2.packages[0], integrity: altIntegrity }] };
+
+    const sync2Alt = await agentStore.syncAssignment([assign2Alt], async (integrity) => (integrity === altIntegrity ? altTar : null));
+    assert.deepEqual(sync2Alt.active, [{ pluginId: "ex.drain", version: "2.0.0" }]);
+    const backendV2Alt = agentStore.resolveBackend("ex.drain", "2.0.0");
+    assert.ok(backendV2Alt);
+    assert.notEqual(backendV2Alt.packageDir, backendV2.packageDir);
+    assert.equal(readFileSync(join(backendV2.packageDir, "bundled.txt"), "utf8"), "marker-2.0.0");
+    assert.equal(readFileSync(join(backendV2Alt.packageDir, "bundled.txt"), "utf8"), "marker-2.0.0-reinstalled");
+
+    // Releasing the original 2.0.0 hold removes only the original directory, leaving the new one intact.
+    backendV2.release();
+    assert.equal(existsSync(backendV2.packageDir), false);
+    assert.equal(existsSync(backendV2Alt.packageDir), true);
+
+    // Final withdrawal with a held lease cleans up both the version directory and the empty plugin directory.
+    const holdAlt = agentStore.acquireBackend("ex.drain", "2.0.0");
+    assert.ok(holdAlt);
+    await agentStore.syncAssignment([], fetchBytes);
+    assert.equal(existsSync(holdAlt.packageDir), true);
+    holdAlt.release();
+    assert.equal(existsSync(holdAlt.packageDir), false);
+    assert.equal(existsSync(join(dir, "agent-store", "agent-packages", "ex.drain")), false);
+  } finally {
+    await agentHost.close();
+    await ctrlHost.close();
+    await reg.close().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

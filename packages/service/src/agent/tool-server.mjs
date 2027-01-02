@@ -22,8 +22,11 @@ export async function discoverTools(assignment, active, packages, workerHost, lo
     const { pluginId, version } = plugin;
     const settings = assignment.find((item) => item.pluginId === pluginId && item.version === version)?.toolSettings;
     if (settings === undefined) return [];
-    const backend = packages.resolveBackend(pluginId, version);
-    if (backend?.runtime !== "javascript" || backend.manifest.backend.backendContract !== "1.6" || !backend.manifest.uses.includes("agent.tools")) return [];
+    const backend = typeof packages.acquireBackend === "function" ? packages.acquireBackend(pluginId, version) : packages.resolveBackend(pluginId, version);
+    if (backend?.runtime !== "javascript" || backend.manifest.backend.backendContract !== "1.6" || !backend.manifest.uses.includes("agent.tools")) {
+      backend?.release?.();
+      return [];
+    }
     return [{ plugin, settings, backend, prefix: prefixFor(pluginId, active) }];
   });
   // Keep unchanged tools callable while checking again. Withdraw old pins, names and settings immediately.
@@ -41,6 +44,8 @@ export async function discoverTools(assignment, active, packages, workerHost, lo
       check = await workerHost.validateBackend({ pluginId, backend: backend.manifest.backend, packageDir: backend.packageDir, toolSettings: settings, deadlineMs: 5_000, signal });
     } catch {
       check = { ok: false, reason: "backend_failed" };
+    } finally {
+      backend.release?.();
     }
     if (signal?.aborted) return;
     for (const [name, entry] of entries) if (entry.plugin.pluginId === pluginId) entries.delete(name);
