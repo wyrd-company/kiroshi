@@ -15,6 +15,7 @@ const DEFAULT_MAX_ATTEMPTS = 8;
 const DEFAULT_INITIAL_DELAY_MS = 1000;
 const DEFAULT_MAX_DELAY_MS = 16000;
 const DEFAULT_MAX_WAIT_MS = 60000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/u;
 
@@ -43,17 +44,36 @@ export function parsePushedDigest(output, tag) {
   return null;
 }
 
-/** Returns true when a manifest lookup error indicates the tag is not visible yet. */
+/** Returns true when a manifest lookup error indicates the tag is not visible yet or timed out. */
 export function isMissingManifestError(message) {
   const text = String(message ?? "");
-  return /\bnot found\b|\bmanifest[_\s]+unknown\b|\b404\b/iu.test(text);
+  return /\bnot found\b|\bmanifest[_\s]+unknown\b|\b404\b|\btimed out\b/iu.test(text);
 }
 
-function runCommand(command, args, { streamOutput = false } = {}) {
+function runCommand(command, args, { streamOutput = false, timeoutMs = null } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     const stdoutChunks = [];
     const stderrChunks = [];
+    let timedOut = false;
+    let killTimer = null;
+    let timeoutTimer = null;
+
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGTERM");
+        killTimer = setTimeout(() => child.kill("SIGKILL"), 2000);
+        killTimer.unref?.();
+      }, timeoutMs);
+      timeoutTimer.unref?.();
+    }
+
+    const clearTimers = () => {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+    };
+
     child.stdout.on("data", (chunk) => {
       stdoutChunks.push(chunk);
       if (streamOutput) process.stdout.write(chunk);
@@ -62,10 +82,18 @@ function runCommand(command, args, { streamOutput = false } = {}) {
       stderrChunks.push(chunk);
       if (streamOutput) process.stderr.write(chunk);
     });
-    child.on("error", (error) => rejectPromise(error));
+    child.on("error", (error) => {
+      clearTimers();
+      rejectPromise(error);
+    });
     child.on("close", (code, signal) => {
+      clearTimers();
       const stdout = Buffer.concat(stdoutChunks);
       const stderr = Buffer.concat(stderrChunks);
+      if (timedOut) {
+        rejectPromise(new Error(`${command} ${args.join(" ")} timed out after ${timeoutMs}ms`));
+        return;
+      }
       if (code === 0) {
         resolvePromise({ stdout, stderr });
         return;
@@ -87,8 +115,10 @@ async function defaultPushImage(ref, tag) {
   return digest;
 }
 
-async function defaultInspectManifest(ref) {
-  const { stdout } = await runCommand("docker", ["buildx", "imagetools", "inspect", "--raw", ref]);
+async function defaultInspectManifest(ref, { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = {}) {
+  const { stdout } = await runCommand("docker", ["buildx", "imagetools", "inspect", "--raw", ref], {
+    timeoutMs,
+  });
   return stdout;
 }
 
@@ -107,6 +137,7 @@ export async function waitForCandidateManifest({
   initialDelayMs = DEFAULT_INITIAL_DELAY_MS,
   maxDelayMs = DEFAULT_MAX_DELAY_MS,
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
+  requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   log = (message) => process.stderr.write(`${message}\n`),
 }) {
   if (!ref) throw new Error("Candidate image reference is required.");
@@ -125,13 +156,19 @@ export async function waitForCandidateManifest({
   if (!Number.isFinite(maxWaitMs) || maxWaitMs < 0) {
     throw new Error(`maxWaitMs must be non-negative, got ${maxWaitMs}.`);
   }
+  if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) {
+    throw new Error(`requestTimeoutMs must be positive, got ${requestTimeoutMs}.`);
+  }
 
   const startedAt = now();
   let lastError = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const elapsedBeforeAttempt = Math.max(0, now() - startedAt);
+    const remainingBeforeAttempt = maxWaitMs > 0 ? Math.max(1, maxWaitMs - elapsedBeforeAttempt) : requestTimeoutMs;
+    const attemptTimeoutMs = Math.min(requestTimeoutMs, remainingBeforeAttempt);
     try {
-      const raw = await inspectManifest(ref);
+      const raw = await inspectManifest(ref, { timeoutMs: attemptTimeoutMs });
       const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw ?? "");
       if (bytes.length === 0) {
         throw new Error(`Candidate manifest ${ref} returned an empty response.`);

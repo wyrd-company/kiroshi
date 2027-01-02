@@ -176,6 +176,38 @@ test("waitForCandidateManifest fails immediately on non-missing errors and empty
   );
 });
 
+test("waitForCandidateManifest bounds each single lookup timeout to the remaining wait budget", async () => {
+  const manifestBytes = Buffer.from(JSON.stringify({ schemaVersion: 2, ok: true }), "utf8");
+  const expectedDigest = sha256Digest(manifestBytes);
+  let clockMs = 0;
+  const observedTimeouts = [];
+
+  await waitForCandidateManifest({
+    ref: "ghcr.io/wyrd-company/kiroshi:candidate-timeout-bound",
+    expectedDigest,
+    inspectManifest: async (_ref, options) => {
+      observedTimeouts.push(options.timeoutMs);
+      if (observedTimeouts.length === 1) {
+        clockMs += 2000;
+        throw new Error("docker buildx imagetools inspect timed out after 3000ms");
+      }
+      return manifestBytes;
+    },
+    sleep: async (ms) => {
+      clockMs += ms;
+    },
+    now: () => clockMs,
+    maxAttempts: 4,
+    initialDelayMs: 1000,
+    maxDelayMs: 2000,
+    maxWaitMs: 4500,
+    requestTimeoutMs: 3000,
+    log: () => {},
+  });
+
+  assert.deepEqual(observedTimeouts, [3000, 1500]);
+});
+
 test("pushAndVerifyCandidateImage writes digest file only after verified visibility and rejects non-candidate tags", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "kiroshi-push-candidate-"));
   const digestFile = join(scratch, "digest.txt");
