@@ -11,6 +11,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 
 import {
   assessTrustChange,
+  checkManifestCompatibility,
   checkPinCompatibility,
   checkPluginRemoval,
   describeBackendExposure,
@@ -843,6 +844,62 @@ describe("plugin package schema and rules", () => {
     assert.equal(unknownOp.ok, false);
     if (!unknownOp.ok) {
       assert.ok(unknownOp.issues.some((issue) => issue.field === "kiroshi.backend.triggers[0].operation"));
+    }
+  });
+
+  it("classifies unknown manifest fields and newer backend or frontend contract versions as requiring a newer Kiroshi without weakening malformed checks", () => {
+    const base = validPkg();
+    const currentRuntime: Runtime = { ...controllerRuntime, hostApi: "1.0.0", backendContracts: ["1.6"] };
+    const { access: _oldAccess, ...baseKiroshi } = base.kiroshi;
+    const usesManifest = (extra: Record<string, unknown> = {}, backendExtra: Record<string, unknown> = {}) => ({
+      ...base,
+      kiroshi: {
+        ...baseKiroshi,
+        uses: ["state.read"],
+        backend: { ...base.kiroshi.backend, backendContract: "1.6", ...backendExtra },
+        ...extra,
+      },
+    });
+
+    const newerCases: readonly [string, unknown][] = [
+      ["unknown top-level manifest field", usesManifest({ commands: [{ name: "open" }] })],
+      ["unknown backend field", usesManifest({}, { sandbox: "strict" })],
+      ["unknown frontend field", usesManifest({ frontend: { module: "ui.mjs", extensionPoints: ["link-menu"] } })],
+      ["newer frontendContract field", usesManifest({ frontend: { module: "ui.mjs", frontendContract: "1.5" } })],
+      ["newer frontend contractVersion field", usesManifest({ frontend: { module: "ui.mjs", contractVersion: "2.0" } })],
+      ["unknown configuration schema member", usesManifest({ configuration: { title: "Notes", settings: { limit: { type: "integer", futureHint: "x" } } } })],
+      ["unknown operation field", usesManifest({}, { operations: [{ ...base.kiroshi.backend.operations[0], streaming: true }] })],
+      ["unknown connection field", usesManifest({ connections: [{ name: "issues", title: "Issues", actions: ["read"], credential: false, retries: 2 }] })],
+      ["newer hostApi range", usesManifest({ hostApi: "^2.0.0" })],
+      ["newer minor backendContract", usesManifest({}, { backendContract: "1.7" })],
+      ["newer major backendContract with 1.6 members", usesManifest({ places: ["controller"] }, { backendContract: "2.0", sharedReads: ["example.notes/v1/echo"] })],
+      ["newer backendContract with future trigger event and capability", usesManifest({}, { backendContract: "1.7", requires: ["project-host"], triggers: [{ name: "closed", event: "thread.closed", operation: "example.notes/v1/echo", target: "controller" }] })],
+      ["unknown top-level access replacement", { ...base, kiroshi: { ...baseKiroshi, permissions: ["state.read"], backend: { ...base.kiroshi.backend, backendContract: "2.0" } } }],
+    ];
+    for (const [label, pkg] of newerCases) {
+      const compat = checkManifestCompatibility(pkg, currentRuntime);
+      assert.equal(compat.status, "requires_newer_kiroshi", `${label}: ${JSON.stringify(compat)}`);
+      assert.equal(compat.pluginId, "example.notes", label);
+    }
+
+    const malformedCases: readonly [string, unknown][] = [
+      ["non-object package", null],
+      ["missing kiroshi object", { name: "@example/notes", version: "1.0.0" }],
+      ["typo hiding missing entry point", { name: "@example/notes", version: "1.0.0", kiroshi: { pluginId: "example.notes", hostApi: "^1.0.0", bakcend: {} } }],
+      ["invalid pluginId with unknown field", usesManifest({ pluginId: "INVALID ID", futureField: true })],
+      ["path traversal in frontend module alongside frontendContract", usesManifest({ frontend: { module: "../escape.mjs", frontendContract: "1.5" } })],
+      ["path traversal in backend module alongside newer backendContract", usesManifest({}, { module: "../escape.mjs", backendContract: "2.0" })],
+      ["malformed frontendContract value", usesManifest({ frontend: { module: "ui.mjs", frontendContract: "not-a-version" } })],
+      ["unknown field combined with invalid backendContract", usesManifest({ futureField: true }, { backendContract: "invalid" })],
+      ["uses with older backendContract 1.5", usesManifest({}, { backendContract: "1.5" })],
+      ["unknown capability on current backendContract 1.6", usesManifest({}, { backendContract: "1.6", requires: ["project-host"] })],
+      ["unknown trigger event on current backendContract 1.6", usesManifest({}, { backendContract: "1.6", triggers: [{ name: "closed", event: "thread.closed", operation: "example.notes/v1/echo", target: "controller" }] })],
+      ["undeclared operation access when uses is present", usesManifest({ uses: [] })],
+      ["unknown configuration member combined with invalid type", usesManifest({ configuration: { settings: { bad: { type: "not-a-type", futureHint: "x" } } } })],
+    ];
+    for (const [label, pkg] of malformedCases) {
+      const compat = checkManifestCompatibility(pkg, currentRuntime);
+      assert.equal(compat.status, "invalid", `${label}: ${JSON.stringify(compat)}`);
     }
   });
 });

@@ -30,6 +30,20 @@ export function acceptsVersion(implemented: string, declared: string): boolean {
   return mine !== undefined && theirs !== undefined && mine[0] === theirs[0] && theirs[1] <= mine[1];
 }
 
+/** Whether `declared` is at least `required` (a higher major version, or the same major with minor >= required). */
+export function atLeastVersion(declared: string, required: string): boolean {
+  const theirs = parse(declared);
+  const min = parse(required);
+  return theirs !== undefined && min !== undefined && (theirs[0] > min[0] || (theirs[0] === min[0] && theirs[1] >= min[1]));
+}
+
+/** Whether `declared` is a newer contract version than `implemented` (higher major, or same major and higher minor). */
+export function isNewerContractVersion(implemented: string, declared: string): boolean {
+  const mine = parse(implemented);
+  const theirs = parse(declared);
+  return mine !== undefined && theirs !== undefined && (theirs[0] > mine[0] || (theirs[0] === mine[0] && theirs[1] > mine[1]));
+}
+
 /**
  * The version two peers speak on one connection: the earlier of the offered version and the
  * implementation's own of the same major version, or undefined when no version shares the

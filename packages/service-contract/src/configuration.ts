@@ -534,6 +534,8 @@ export interface ConfigurationSchemaProblem {
   readonly path: string;
   readonly setting?: string;
   readonly message: string;
+  /** True when the problem is an unrecognized object member that a newer Kiroshi may define. */
+  readonly unknownMember?: true;
 }
 
 const MAX_SCHEMA_TITLE_LENGTH = 100;
@@ -603,12 +605,12 @@ function unsatisfiable(schema: SettingSchema): string | undefined {
  */
 export function pluginConfigurationSchemaProblems(schema: unknown): readonly ConfigurationSchemaProblem[] {
   const problems: ConfigurationSchemaProblem[] = [];
-  const add = (path: string, message: string, setting?: string): void => {
-    problems.push({ path, message, ...(setting !== undefined ? { setting } : {}) });
+  const add = (path: string, message: string, setting?: string, unknownMember?: true): void => {
+    problems.push({ path, message, ...(setting !== undefined ? { setting } : {}), ...(unknownMember ? { unknownMember: true } : {}) });
   };
   const unknownMembers = (value: Readonly<Record<string, unknown>>, allowed: readonly string[], path: string, setting?: string): void => {
     for (const member of Object.keys(value)) {
-      if (!allowed.includes(member)) add(`${path}.${member}`, `Unknown configuration schema member "${member}".`, setting);
+      if (!allowed.includes(member)) add(`${path}.${member}`, `Unknown configuration schema member "${member}".`, setting, true);
     }
   };
   const text = (value: unknown, path: string, min: number, max: number, setting?: string): void => {
