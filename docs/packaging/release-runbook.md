@@ -55,7 +55,7 @@ When `check-upstream-freshness.mjs` confirms upstream has not moved, **Re-run fa
 
 To cancel any release that should not publish, run `abandon.yml`.
 
-If a `Release`, `Version`, or `Abandon release` run fails, times out, or is cancelled and leaves a release needing maintainer intervention, `.github/workflows/notify-stalled-release.yml` opens (or comments on) a GitHub issue with the failed run link, failed job links, and `intentional-release/in-flight` status without bypassing any approval or publication gate. Once the release later succeeds or is abandoned and the in-flight mark clears, the workflow comments on and closes that alert issue automatically.
+If a `Release`, `Version`, or `Abandon release` run fails, times out, or is cancelled and leaves a release needing maintainer intervention, `.github/workflows/notify-stalled-release.yml` (running every 15 minutes on a schedule and on manual dispatch, without modifying any approval or publication gate) opens or comments on a deduplicated GitHub issue with the failed run link, failed job links, and `intentional-release/in-flight` status, assigning and `@`-mentioning the handles in the `RELEASE_ALERT_MAINTAINERS` repository variable or, by default, the `production` environment's required reviewers. Once the release later succeeds or is abandoned (even if a newer release has already started) or a subsequent `Version` / `Abandon release` run succeeds, the workflow comments on and closes that alert issue automatically.
 
 ## 4. Local staging and isolated test-registry rehearsal
 

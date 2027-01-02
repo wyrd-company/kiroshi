@@ -1,29 +1,20 @@
 name: Notify stalled release
 
 on:
-  workflow_run:
-    workflows:
-      - Release
-      - Version
-      - Abandon release
-    types:
-      - completed
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
 
 concurrency:
   group: notify-stalled-release
   cancel-in-progress: false
+  queue: max
 
 permissions: {}
 
 jobs:
   notify:
-    name: Notify maintainers on stalled release
-    if: >-
-      github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion != 'skipped' && (
-        github.event.workflow_run.conclusion != 'success' ||
-        github.event.workflow_run.name == 'Release' ||
-        github.event.workflow_run.name == 'Abandon release'
-      )
+    name: Check for stalled releases
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -39,7 +30,9 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
-      - name: Update stalled-release issue
+      - name: Reconcile stalled-release alerts
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          APPROVAL_ENVIRONMENT: production
+          RELEASE_ALERT_MAINTAINERS: ${{ vars.RELEASE_ALERT_MAINTAINERS }}
         run: node scripts/packaging/notify-stalled-release.mjs
