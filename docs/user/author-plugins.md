@@ -182,7 +182,14 @@ A job starts off, and no page has a switch for it. Somebody sends `POST /api/job
 
 `thread.command` sends one of T3 Code's own thread commands, as `{ command, args }`. These commands are T3 Code's and can change with it.
 
-The command always acts in the thread the call runs in: Kiroshi sets its thread for you. It refuses as `invalid_input` with reason `target_conflict` a command that creates or acts on another thread (`thread.create`, `thread.fork`, `thread.merge_back`, `delegated_task.request` and `thread.created.record`), and `args` that name another thread or server anywhere, such as another thread attached to a message as context. A command that T3 Code does not define is `invalid_input` with `malformed_request`.
+The command always acts in the thread the call runs in: Kiroshi sets its thread for you, and refuses as `invalid_input` with reason `target_conflict` anything that would reach another thread:
+
+- a command that creates or acts on another thread: `thread.create`, `thread.fork`, `thread.merge_back`, `delegated_task.request` and `thread.created.record`;
+- a command that T3 Code carries over to other threads: `thread.archive`, `thread.unarchive` and `thread.delete` also change the thread's side chats, and `thread.delete` the threads of its delegated tasks;
+- `thread.stop` without `stopDelegatedTasks: false`, and `run.interrupt` with `holdQueue: true`, which also stop the threads of the tasks this thread delegated;
+- `args` that name another thread or server anywhere, such as another thread attached to a message as context. Free-form data such as the JSON Schema in `outputSchema` can use any field names.
+
+A command that T3 Code does not define is `invalid_input` with `malformed_request`.
 
 Both work with the access of the person who began the call to that server, or without a person with that of the server's Agent. They answer `unavailable` when the Agent is away or lacks [local access](manage-agents.md#let-plugins-work-without-a-person). T3 Code refuses what would change the server for everyone, such as signing out its account at the provider, as `backend_failed`.
 
