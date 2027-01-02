@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Walks the Controller's pages about plugins in Chromium, as the README beside it describes:
 //
-//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only places|plugins|updates|settings|people|checks|sources|source-failures] [--docs]
+//   node scripts/controller-page-check/check.mjs --out <new evidence folder> [--only places|plugins|updates|settings|people|checks|sources|source-failures|servers] [--docs]
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,7 +13,7 @@ import { waitFor } from "../../packages/service/test/support/policy-helpers.mjs"
 import { PEOPLE, startWorld } from "./world.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, docs: { type: "boolean", default: false }, only: { type: "string" } } });
-if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only places|plugins|updates|settings|people|checks|sources|source-failures] [--docs]");
+if (!values.out) throw new Error("usage: check.mjs --out <new evidence folder> [--only places|plugins|updates|settings|people|checks|sources|source-failures|servers] [--docs]");
 const out = resolve(values.out);
 const assets = fileURLToPath(new URL("../../docs/user/assets/", import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -1020,7 +1020,68 @@ async function places(world, ana) {
   record("changing and deleting an existing rule leaves the plugin’s own places intact", await evaluate('document.querySelector(".places").innerText.includes("studio")'));
 }
 
-const WALKS = { places: [places, {}], plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }], checks: [checks, { servers: [] }], sources: [sources, {}], "source-failures": [sourceFailures, { servers: [], openBao: true }] };
+/** Updates the servers of a team from the Controller: one goes first and fails, goes first again and works, and the rest follow. */
+async function serverUpdates(world, ana) {
+  const { origin } = world;
+  const { ab, evaluate, settled, shoot, press } = ana;
+  const click = (selector) => ab("click", selector);
+  const names = ["atelier", "bakery", "build box", "render farm", "studio"];
+  const servers = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await world.addDevContainer(name, "0.8.0")])));
+  await (await world.addDevContainer("test rig", "0.8.0")).stop();
+  await world.addDevContainer("lab-pc", "0.8.1");
+  await world.addServer("old mill");
+  for (const id of ["northwind.issue-links", "acme.host-monitor"]) await world.install(id);
+
+  await ab("open", `${origin}/controller/servers`);
+  await settled("Update 5 servers");
+  const row = (name) => evaluate(`[...document.querySelectorAll(".item-server")].find(item => item.querySelector("strong").textContent === ${JSON.stringify(name)}).innerText`);
+  record("an offline server and one that cannot be updated from here are named and not counted", /1 offline\. 1 needs an update on the server itself\./u.test(await evaluate('document.querySelector(".update-bar").innerText')), await evaluate('document.querySelector(".update-bar").innerText'));
+  record("the server to update by hand says how", (await row("old mill")).includes("How to update a server"), await row("old mill"));
+  await shoot("server-updates");
+  await click("#server-agent-1");
+  await click("#more-agent-1");
+  await settled("Update to 0.8.1");
+  await ab("screenshot", join(out, "server-updates-menu.png"));
+  await ab("press", "Escape");
+
+  servers.atelier.ends("Kiroshi 0.8.1 exited with code 3 while it started. See the container log.");
+  await press("button", "Update 5 servers", "atelier could not be updated to 0.8.1");
+  record("a first server that fails stops the rest, and says what it does now", /Went back to 0\.8\.0/u.test(await row("atelier")) && /Still on Kiroshi 0\.8\.0/u.test(await row("bakery")), [await row("atelier"), await row("bakery")]);
+  record("an opened row stays open while the page follows the update", await evaluate('document.querySelector("#server-agent-1").parentElement.open'));
+  await shoot("server-updates-failed");
+
+  servers.atelier.ends("succeeded");
+  const finishWork = servers.atelier.holdWork();
+  const downloads = servers.bakery.holdDownload();
+  const buildWork = servers["build box"].holdWork();
+  const farmDownload = servers["render farm"].holdDownload();
+  await press("button", "Update 5 servers again", "Waiting for a plugin to finish");
+  record("the others wait for the first", (await row("studio")).includes("Waits its turn"), await row("studio"));
+  await shoot("server-updates-waiting");
+  finishWork();
+  await settled("atelier works on 0.8.1");
+  await waitFor(async () => (await row("build box")).includes("Waiting for a plugin to finish"), { label: "build box waits" });
+  await shoot("server-updates-rest");
+  await click("#stop-updates");
+  await settled("Update 3 servers");
+  record("stopping leaves servers that had not restarted on their release", (await row("bakery")).includes("Still on Kiroshi 0.8.0") && !(await row("studio")).includes("Still on"), [await row("bakery"), await row("studio")]);
+  downloads();
+  farmDownload();
+  buildWork();
+  await pause(300);
+  await recordWalk(ana, "updating-servers", [`${origin}/controller/servers`, "Update 3 servers"], async (pressAt) => {
+    await pressAt("#update-servers", "bakery works on 0.8.1");
+    await waitFor(() => evaluate('document.getElementById("update-servers") === null && document.getElementById("stop-updates") === null'), { timeoutMs: 20_000, label: "every server is updated" });
+  });
+  await shoot("server-updates-done");
+  await ab("open", `${origin}/controller/activity`);
+  await settled("Tried to update 5 servers to 0.8.1");
+  await click(".activity-row summary");
+  await settled("bakery: updated");
+  await shoot("server-updates-activity");
+}
+
+const WALKS = { places: [places, {}], plugins: [main, { servers: [] }], updates: [updates, {}], people: [people, { servers: [], owners: ["ana", "ben"] }], settings: [settings, { servers: [], owners: ["ana", "ben"], openBao: true }], checks: [checks, { servers: [] }], sources: [sources, {}], "source-failures": [sourceFailures, { servers: [], openBao: true }], servers: [serverUpdates, { servers: [], version: "0.8.1" }] };
 let world = null;
 const browsers = [openBrowser("ana"), openBrowser("ben")];
 try {
@@ -1055,6 +1116,8 @@ try {
       ["sources.gif", "controller-add-organization.gif"],
       ["sources-token-refused-closer.png", "controller-organization-token.png"],
       ["servers-computer-light.png", "controller-servers.png"],
+      ["server-updates-computer-light.png", "controller-server-updates.png"],
+      ["updating-servers.gif", "controller-server-updates.gif"],
       ["people-computer-light.png", "controller-people.png"],
       ["plugin-people-computer-light.png", "controller-plugin-people.png"],
       ["requiring.gif", "controller-plugin-people.gif"],

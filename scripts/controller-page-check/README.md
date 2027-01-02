@@ -6,7 +6,7 @@
 - Nothing is wider than a phone.
 - The words policy, binding, pin, layer and revision stay off the page.
 
-It takes about seven minutes. Install the service dependencies first, then run it with an output folder outside the Git worktree. `--only places`, `--only plugins`, `--only updates`, `--only settings`, `--only people`, `--only checks`, `--only sources` and `--only source-failures` each run a single walk, and can run at the same time with an output folder each:
+It takes about seven minutes. Install the service dependencies first, then run it with an output folder outside the Git worktree. `--only places`, `--only plugins`, `--only updates`, `--only settings`, `--only people`, `--only checks`, `--only sources`, `--only source-failures` and `--only servers` each run a single walk, and can run at the same time with an output folder each:
 
 ```sh
 pnpm --dir packages/service install --frozen-lockfile
@@ -20,5 +20,7 @@ Add `--docs` to also replace the images of the walk in `docs/user/assets/`: thos
 The `places` walk imports and restores team settings, inspects a setting’s source, adds a package from a folder and installs the same version again, and shows what the page says of a newer one and a folder that is not there, changes groups and an existing shared rule, removes an offline server and lets a rejected server ask again. Its Agent retries every half second to keep the walk short. With `--docs` it also replaces the screenshots of those steps.
 
 In the walk `checks`, the server studio runs the `kiroshi agent` program in a process of its own beside a synthetic T3 Code server, with its own home folder and programs. The command of the step runs there for real, and npm fetches the program from the walk's own registry.
+
+In the walk `servers`, an owner updates five servers in Dev Containers. The first does not start and goes back, goes first again and waits for a plugin's work, and the owner stops the rest and begins again. The Agents are real, and the update command and the launcher of the Feature are made up. With `--docs` it replaces `controller-server-updates.png` and `.gif`.
 
 To look at the pages yourself, run `node scripts/controller-page-check/world.mjs` and open the address it prints. You are signed in as an owner without a form.

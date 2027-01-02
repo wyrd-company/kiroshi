@@ -3,7 +3,8 @@
 //
 //   node scripts/controller-page-check/world.mjs
 import { exec, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,7 @@ export const PEOPLE = {
   dev: { sub: "dev", name: "Dev Rao", email: "dev@example.com" },
 };
 const environment = (name) => `env-${name.replace(" ", "-")}`;
-const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203", "test rig": "http://127.0.0.1:46204", "render farm": "http://127.0.0.1:46205", "old mill": "http://127.0.0.1:46206" };
+const SERVERS = { studio: "http://127.0.0.1:46201", "build box": "http://127.0.0.1:46202", "lab-pc": "http://127.0.0.1:46203", "test rig": "http://127.0.0.1:46204", "render farm": "http://127.0.0.1:46205", "old mill": "http://127.0.0.1:46206", atelier: "http://127.0.0.1:46207", bakery: "http://127.0.0.1:46208" };
 const KIROSHI = fileURLToPath(new URL("../../packages/service/bin/kiroshi-service.mjs", import.meta.url));
 
 /** The program that Commit Identity needs on each server, and the check that looks for it there. */
@@ -147,9 +148,10 @@ function writePackage(scratch, { name, id, title, version, where = "controller",
 
 /**
  * Starts it. `servers` are the ones that joined and are paired. Everybody has signed in before, and each of
- * `owners` is a service owner. With `openBao`, the Controller keeps credentials in a made-up one.
+ * `owners` is a service owner. With `openBao`, the Controller keeps credentials in a made-up one. `version`
+ * is the release that the Controller says it runs.
  */
-export async function startWorld({ servers = ["studio"], owners = ["ana"], openBao = false, buildDir } = {}) {
+export async function startWorld({ servers = ["studio"], owners = ["ana"], openBao = false, buildDir, version } = {}) {
   const cleanups = [];
   const t = { after: (cleanup) => cleanups.push(cleanup), mock: { method: (object, name, replacement) => (object[name] = replacement) } };
   const stop = async () => {
@@ -182,7 +184,7 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       vault = { "vault-address": bao.address, "vault-mount": "kv", "vault-auth-mode": "token", "vault-auth-token-file": tokenFile };
     }
     const start = async (from = {}) => {
-      const controller = await startController({ scratch, provider, owners: owners.map((who) => PEOPLE[who].sub), extraOptions: vault, connector: fake.connector, buildDir, clock: () => Date.now() + ahead, ...from });
+      const controller = await startController({ scratch, provider, owners: owners.map((who) => PEOPLE[who].sub), extraOptions: vault, connector: fake.connector, buildDir, ...(version && { agentOptions: { version } }), clock: () => Date.now() + ahead, ...from });
       t.after(() => controller.stop());
       return controller;
     };
@@ -208,6 +210,59 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       await pair(name, "ana");
       await waitFor(() => agent.status().server.state === "confirmed", { label: `${name} is ready` });
       return agent;
+    }
+
+    /**
+     * A server joins that runs its Agent in a Dev Container, on the release `from`. Its update command and
+     * the launcher are made up, and the Agent itself is real. What comes back decides how its updates go.
+     */
+    async function addDevContainer(name, from, { paired = true } = {}) {
+      const dir = join(scratch, `container-${name.replace(" ", "-")}`);
+      const root = join(dir, "kiroshi");
+      mkdirSync(root, { recursive: true });
+      const updater = join(dir, "kiroshi-update");
+      writeFileSync(updater, `#!/bin/sh\nwhile [ -e ${dir}/downloads ]; do sleep 0.1; done\nprintf '{"attemptId":"%s","targetVersion":"%s","originVersion":"${from}"}' "$2" "$4" > ${root}/staged.json\n`, { mode: 0o755 });
+      const held = join(dir, "downloads");
+      let outcome = "succeeded";
+      let busy = null;
+      let agent;
+      const record = (file, value) => writeFileSync(join(root, `${file}.json`), JSON.stringify(value));
+      const stateDir = join(dir, "state");
+      const options = { installation: { root, updater }, updateOptions: { idleCheckMs: 50, busy: () => busy }, retryBaseMs: 50, retryMaxMs: 250, backoffBaseMs: 50, backoffMaxMs: 250, onRestart: () => void restart() };
+      const begin = (version, more) => startAgent(resolveAgentConfiguration({ state: stateDir, "agent-controller": controller.origin, "agent-server": SERVERS[name] }, {}), { connector: fake.connector, ...options, version, ...more });
+      async function restart() {
+        const { attemptId, targetVersion } = JSON.parse(readFileSync(join(root, "pending.json"), "utf8"));
+        await agent.stop();
+        if (outcome === "succeeded") {
+          agent = await begin(targetVersion, { trialAttemptId: attemptId });
+          await new Promise((done) => setTimeout(done, 1_500));
+          record("outcome", { attemptId, targetVersion, result: "succeeded", runningVersion: targetVersion });
+          const socket = createConnection(join(root, "agent.sock"), () => socket.end(`${JSON.stringify({ type: "trial_committed", attemptId })}\n`));
+        } else {
+          record("outcome", { attemptId, targetVersion, result: "rolled_back", reason: outcome, runningVersion: from });
+          agent = await begin(from);
+        }
+      }
+      ({ agent } = await enrollAndApproveAgent({ scratch, controller, ownerSession: sessions.ana, serverUrl: SERVERS[name], connector: fake.connector, name, agentStateDir: stateDir, agentRuntimeOptions: { ...options, version: from } }));
+      t.after(() => agent.stop());
+      if (paired) {
+        await pair(name, "ana");
+        await waitFor(() => agent.status().server.state === "confirmed", { label: `${name} is ready` });
+      }
+      return {
+        /** The next update ends like this: `succeeded`, or the reason why the release did not start. */
+        ends: (how) => (outcome = how),
+        /** Downloading goes on until the answer is called. */
+        holdDownload() {
+          writeFileSync(held, "");
+          return () => rmSync(held, { force: true });
+        },
+        holdWork() {
+          busy = "A plugin works on a call.";
+          return () => (busy = null);
+        },
+        stop: () => agent.stop(),
+      };
     }
 
     /**
@@ -245,6 +300,7 @@ export async function startWorld({ servers = ["studio"], owners = ["ana"], openB
       /** Lets the Controller ask npm and GitHub again. */
       later: () => (ahead += 60 * 60 * 1000),
       addServer,
+      addDevContainer,
       addMachine,
       pair,
       stop,
