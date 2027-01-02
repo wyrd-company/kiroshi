@@ -445,15 +445,21 @@ export function checkTranscript(frames: readonly Frame[], options: TranscriptOpt
         return;
       case "agent_update_status": {
         // The new release says on its own connection that it stays. Every other phase answers a request on this one.
+        const attempt = updates.get(message.attemptId);
         if (message.phase === "succeeded") {
           if (!protocolDefinesAgentUpdate(protocol)) violate(index, "version-defines", `agent_update_status, which protocol ${protocol} does not define`);
+          else if (attempt !== undefined) violate(index, "agent-update", `${message.attemptId} succeeded on the connection that requested it`);
           return;
         }
-        const attempt = updates.get(message.attemptId);
         const isOver = message.phase === "deferred" || message.phase === "cancelled" || message.phase === "failed";
         if (attempt === undefined) violate(index, "agent-update", `agent_update_status for ${message.attemptId}, which was not requested`);
         else if (attempt === "over" && !isOver) violate(index, "agent-update", `${message.attemptId} is ${message.phase} after it ended`);
-        else if (isOver) updates.set(message.attemptId, "over");
+        else if (attempt === "requested" && message.phase !== "failed") {
+          // An Agent works on one attempt at a time, in the order they were requested, and refuses another as failed.
+          const [active] = [...updates].find(([, state]) => state === "requested") ?? [];
+          if (active !== message.attemptId) violate(index, "agent-update", `${message.attemptId} is ${message.phase} while ${active} goes on`);
+        }
+        if (attempt !== undefined && isOver) updates.set(message.attemptId, "over");
         return;
       }
       case "check_result":

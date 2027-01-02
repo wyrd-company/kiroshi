@@ -72,7 +72,7 @@ const reconciled: readonly Frame[] = [
 /** The same Agent, run from a Dev Container Feature that the Controller can update it with. */
 const updatable: readonly Frame[] = reconciled.map((frame) => (frame.from === "agent" && frame.message.type === "report" ? a({ ...frame.message, updateSupport: "devcontainer-feature" }) : frame));
 const update = (attemptId: string): Frame => c({ type: "agent_update", attemptId, targetVersion: "0.8.1", deadlineAt: "2026-12-16T12:07:15Z" });
-const status = (attemptId: string, phase: "staging" | "waiting_idle" | "restarting" | "cancelled"): Frame => a({ type: "agent_update_status", attemptId, phase });
+const status = (attemptId: string, phase: "staging" | "waiting_idle" | "restarting" | "cancelled" | "failed" | "succeeded"): Frame => a({ type: "agent_update_status", attemptId, phase });
 
 const dispatch = (invocationId: string, plugin = { pluginId: "example.probe", version: "1.0.0" }, environmentId = "env-a", revision = 8, agentId = "agent-a", caller: Dispatch["caller"] = { owner: "thread", origin: "person", userId: "ana" }): Frame =>
   c({
@@ -793,6 +793,17 @@ export const transcripts: readonly TranscriptCase[] = [
     violates: [],
   },
   { name: "a cancelled attempt never restarts the Agent", frames: [...updatable, update("attempt-1"), c({ type: "agent_update_cancel", attemptId: "attempt-1" }), status("attempt-1", "cancelled"), status("attempt-1", "restarting")], violates: ["agent-update"] },
+  { name: "a cancelled attempt does not succeed", frames: [...updatable, update("attempt-1"), c({ type: "agent_update_cancel", attemptId: "attempt-1" }), status("attempt-1", "cancelled"), status("attempt-1", "succeeded")], violates: ["agent-update"] },
+  { name: "a failed attempt does not succeed", frames: [...updatable, update("attempt-1"), status("attempt-1", "failed"), status("attempt-1", "succeeded")], violates: ["agent-update"] },
+  { name: "an attempt does not succeed on the connection of the release that began it", frames: [...updatable, update("attempt-1"), status("attempt-1", "restarting"), status("attempt-1", "succeeded")], violates: ["agent-update"] },
+  { name: "an Agent does not work on a second attempt beside the first", frames: [...updatable, update("attempt-1"), status("attempt-1", "staging"), update("attempt-2"), status("attempt-2", "staging"), status("attempt-2", "restarting")], violates: ["agent-update", "agent-update"] },
+  { name: "an Agent does not pass over an attempt it has not answered", frames: [...updatable, update("attempt-1"), update("attempt-2"), status("attempt-2", "staging")], violates: ["agent-update"] },
+  {
+    name: "an Agent takes the next attempt once the one before has ended",
+    frames: [...updatable, update("attempt-1"), status("attempt-1", "staging"), update("attempt-2"), status("attempt-1", "failed"), status("attempt-2", "staging"), status("attempt-2", "restarting")],
+    complete: true,
+    violates: [],
+  },
   { name: "an Agent that cannot restore its release is not updated", frames: [...reconciled, update("attempt-1")], violates: ["agent-update"] },
   { name: "a status and a cancel need an attempt", frames: [...updatable, status("attempt-1", "staging"), c({ type: "agent_update_cancel", attemptId: "attempt-1" })], violates: ["agent-update", "agent-update"] },
   { name: "a revoked Agent is not updated", frames: [...updatable, c({ type: "revoke" }), update("attempt-1")], violates: ["revoked"] },

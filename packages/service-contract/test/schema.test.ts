@@ -287,6 +287,16 @@ describe("the schemas", () => {
     }
   });
 
+  it("refuses the refusal reasons of 1.7 in every earlier version", () => {
+    const refused = (reason: string) => ({ code: "refused", message: "Refused.", reason, names: [] });
+    for (const version of ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]) {
+      for (const reason of ["update_in_progress", "no_servers_to_update", "no_update_in_progress"]) {
+        for (const [definition, value] of [["RefusedError", refused(reason)], ["ErrorResponse", { error: refused(reason) }]] as const) assert.equal(isApiValue(definition, value, version), version === "1.7", `${reason} as ${definition} in ${version}`);
+      }
+      assert.equal(isApiValue("ErrorResponse", { error: refused("policy_in_use") }, version), true, `policy_in_use in ${version}`);
+    }
+  });
+
   it("takes only a plain version and an attempt ID that no command reads as an option", () => {
     const update = { type: "agent_update", attemptId: "attempt-1", targetVersion: "0.8.1", deadlineAt: "2027-01-02T09:00:00Z" };
     assert.equal(isAgentValue("ControllerMessage", update), true);

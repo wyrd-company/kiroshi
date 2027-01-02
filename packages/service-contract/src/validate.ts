@@ -76,6 +76,9 @@ const T3_CODE_IDS = new Set(["ThreadId", "EnvironmentId", "AuthSessionId", "JobT
 /** Definitions that arrived with 1.7. An earlier version has no such value. */
 const SINCE_17 = new Set(["SubscribeServers", "ServersEvent", "ServerRollout", "ServerRolloutCancel", "PluginUpdateSource", "PluginUpdateStatus", "PluginUpdateCheckResult", "AgentUpdate", "AgentUpdateCancel", "AgentUpdateStatus"]);
 
+/** Refusal reasons that arrived with 1.7. They answer only requests that 1.7 adds, so no earlier version has one in their place. */
+const REFUSALS_SINCE_17 = new Set<unknown>(["update_in_progress", "no_servers_to_update", "no_update_in_progress"]);
+
 /** Members that a later version than 1.0 added to a definition, and that version. An earlier one refuses them. */
 const MEMBER_VERSIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   ThreadPerform: { only: "1.6" },
@@ -151,6 +154,7 @@ function valid(schema: unknown, value: unknown, base: string, version: string): 
   if (rules.$ref !== undefined) {
     const target = resolve(rules.$ref as string, base, version);
     if (target.base === AGENT_ID && rules.$ref === "#/$defs/HostOperationName" && (value === "setup.changed" || value === "account.read") && !acceptsVersion(version, "1.6")) return false;
+    if (target.base === API_ID && rules.$ref === "#/$defs/RefusalReason" && REFUSALS_SINCE_17.has(value) && !acceptsVersion(version, "1.7")) return false;
     if (!valid(target.schema, value, target.base, version)) return false;
   }
   if (rules.type !== undefined) {
