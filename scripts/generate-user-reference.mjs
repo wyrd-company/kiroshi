@@ -21,7 +21,7 @@ const SPEC_DIR = join(REPO_ROOT, "docs", "specifications");
 
 const SCHEMA_DESCRIPTIONS = {
   "configuration.schema.v1.json": "Runtime YAML configuration files, derived environment variables and CLI flags, shared secret sources (`file`, `vault`, `command`, `value`), OpenBao/Vault defaults and authentication, supervisor timings",
-  "frontend-extensions.schema.v1.json": "Frontend plugin declarations, Desktop extension points through 1.4, settings section scopes, lifecycle payloads, and thread field values",
+  "frontend-extensions.schema.v1.json": "Frontend plugin declarations, Desktop extension points through 1.5, settings section scopes, lifecycle payloads, and thread field values",
   "layered-configuration.schema.v1.json": "Plugin settings schemas, team base layers, personal layers, plugin enablement entries, effective configuration provenance, and conflict diagnostics",
   "plugin-packages.schema.v1.json": "Package `kiroshi` manifests, settings schemas, backend runtime declarations, operation schemas, and background job definitions",
   "service-contract.api.schema.v1.json": "Versioned API requests and responses (`Kiroshi-Api-Version: 1.6`), sign-in, published plugins, `CallResult`, `ApiError`, `/ws` events, sessions, policies, assignments, and job records",

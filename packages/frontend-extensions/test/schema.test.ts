@@ -13,10 +13,12 @@ import {
   checkIntegration,
   hostThreadField,
   hostView,
+  SUPPORTED_CONTRACT_VERSIONS,
   VIEW_POINTS,
   VIEW_POINTS_THROUGH_13,
 } from "../src/index.ts";
 import type { ContributionState, FieldValue, MessageCheckContext, ThreadRef } from "../src/index.ts";
+import hoverAndLinks from "../fixtures/hover-and-links.ts";
 import places from "../fixtures/places.ts";
 import companion from "../fixtures/synthetic-companion.ts";
 import specExample from "../fixtures/spec-example.ts";
@@ -72,6 +74,49 @@ describe("contract schema", () => {
     const thread = { environmentId: "local", threadId: "one" };
     for (const role of ["user", "assistant"]) assert.ok(validator("MessageActionScope")({ thread, message: { messageId: "m", role, text: "Hello" } }));
     assert.ok(validator("GroupMenuScope")({ groupId: "g", threads: [thread] }));
+  });
+
+  it("agrees with the registry on 1.5 places, and refuses them in every earlier version", () => {
+    const accepts = validator("PluginDeclaration");
+    for (const contribution of hoverAndLinks.contributions) {
+      for (const contractVersion of SUPPORTED_CONTRACT_VERSIONS) {
+        const definition = { ...hoverAndLinks, contractVersion, contributions: [contribution] };
+        const registry = createRegistry([{ source: "places", definition }]);
+        const expected = contractVersion === "1.5";
+        assert.equal(accepts(declarationOf(definition)), expected, `${contribution.point} in ${contractVersion}`);
+        assert.equal(registry.find(contribution.point, hoverAndLinks.pluginId, contribution.id) !== undefined, expected, `${contribution.point} in ${contractVersion}`);
+        if (!expected) assert.deepEqual(registry.diagnostics.map(({ code }) => code), ["unknown-extension-point"]);
+      }
+    }
+    for (const contribution of places.contributions) {
+      const definition = { ...places, contractVersion: "1.5", contributions: [contribution] };
+      assert.equal(accepts(declarationOf(definition)), true, contribution.point);
+      assert.equal(createRegistry([{ source: "places", definition }]).plugins.length, 1, contribution.point);
+    }
+  });
+
+  it("gives a link menu a web link or a file inside the workspace, in or outside a conversation", () => {
+    const accepts = validator("LinkMenuScope");
+    const conversation = { thread: { environmentId: "local", threadId: "one" }, project: { environmentId: "local", projectId: "p" }, isServerThread: true };
+    const outside = { thread: null, project: null, isServerThread: false };
+    const web = { kind: "web", url: "https://example.com/a", text: "A" };
+    const file = (path: string, more: object = {}) => ({ kind: "file", path, text: path, ...more });
+    for (const link of [web, { ...web, url: "http://localhost:3000", text: "" }, file("README.md"), file(".github/workflows/check.yml"), file("src/..a/b...ts", { line: 3, column: 1 })]) {
+      assert.ok(accepts({ link, ...conversation }), JSON.stringify(link));
+      assert.ok(accepts({ link, ...outside }), JSON.stringify(link));
+    }
+    for (const path of ["", "/etc/passwd", "../other", "src/../../other", "src/..", "./src", "src//a", "src/", "C:/src", "C:\\src", "src\\a", "~/notes"]) {
+      assert.equal(accepts({ link: file(path), ...conversation }), false, path);
+    }
+    for (const link of [{ ...web, url: "javascript:alert(1)" }, { ...web, url: "file:///etc/passwd" }, { ...web, kind: "file" }, { ...file("a.ts"), kind: "web" }, file("a.ts", { line: 0 }), { ...web, path: "a.ts" }]) {
+      assert.equal(accepts({ link, ...conversation }), false, JSON.stringify(link));
+    }
+    for (const mixed of [{ ...outside, project: conversation.project }, { ...outside, isServerThread: true }]) assert.equal(accepts({ link: web, ...mixed }), false, JSON.stringify(mixed));
+    const menu = createRegistry([{ source: "places", definition: hoverAndLinks }]).contributions("link-menu")[0]!;
+    const host = { openThread() {}, openPage() {}, reportError() {} };
+    const { signal } = new AbortController();
+    assert.equal(menu.items({ scope: { link: web as never, ...conversation }, host, signal }).length, 1);
+    assert.deepEqual(menu.items({ scope: { link: web as never, ...outside }, host, signal }), []);
   });
 
   it("registers new places alongside existing views without invoking callbacks", () => {
@@ -291,6 +336,7 @@ describe("values the package produces", () => {
       "composer-above": threadInput,
       "thread-header": threadInput,
       "cite-button": threadInput,
+      "thread-hover-widget": threadInput,
       "sidebar-widget": { activeThread: { ...threadA, extra: "dropped" }, activeProject: null },
       "sidebar-page": { location: { path: "/a/b/", search: JSON.parse('{"__proto__":"x","q":"1"}') } },
       "thread-details-widget": { thread: threadA, project: { environmentId: "env-a", projectId: "p" }, isServerThread: false },
@@ -320,6 +366,7 @@ describe("values the package produces", () => {
       "composer-above": "ThreadScope",
       "thread-header": "ThreadScope",
       "cite-button": "ThreadScope",
+      "thread-hover-widget": "ThreadScope",
       "sidebar-widget": "SidebarWidgetScope",
       "sidebar-page": "SidebarPageScope",
       "thread-details-widget": "ThreadDetailsWidgetScope",

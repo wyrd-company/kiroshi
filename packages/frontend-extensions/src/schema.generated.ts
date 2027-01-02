@@ -6,10 +6,12 @@ export type ContractVersion = string;
 
 export type ExtensionPointId = ExtensionPointThrough13 | InlinePoint | MenuPoint;
 
-export const INLINE_POINTS = ["message-action", "composer-below", "thread-header", "composer-above", "cite-button"] as const;
+/** Views since contract version 1.4. `thread-hover-widget` arrived with 1.5. */
+export const INLINE_POINTS = ["message-action", "composer-below", "thread-header", "composer-above", "cite-button", "thread-hover-widget"] as const;
 export type InlinePoint = (typeof INLINE_POINTS)[number];
 
-export const MENU_POINTS = ["thread-menu", "group-menu"] as const;
+/** Menus since contract version 1.4. `link-menu` arrived with 1.5. */
+export const MENU_POINTS = ["thread-menu", "group-menu", "link-menu"] as const;
 export type MenuPoint = (typeof MENU_POINTS)[number];
 
 /** Where a contribution appears. `settings-section` arrived with contract version 1.1, `composer-button` with 1.2 and `message-check` with 1.3. */
@@ -85,6 +87,31 @@ export interface MessageActionScope {
 export interface GroupMenuScope {
   readonly groupId: T3CodeId;
   readonly threads: readonly ThreadRef[];
+}
+
+/** Since 1.5. The link a `link-menu` opened on. `web` covers HTTP and HTTPS links, with the links of pull requests and issues. `file` covers links to files inside the thread's workspace. */
+export type MenuLink = {
+  readonly kind: "web";
+  readonly url: string;
+  /** The link's visible text. */
+  readonly text: string;
+} | {
+  readonly kind: "file";
+  /** Relative to the workspace, with `/` between its parts and no `.` or `..` part, as `host.openFile` takes it. */
+  readonly path: string;
+  readonly line?: number;
+  readonly column?: number;
+  /** The link's visible text. */
+  readonly text: string;
+};
+
+/** Since 1.5. Outside a conversation, as on a sidebar page, `thread` and `project` are `null` and `isServerThread` is false. */
+export interface LinkMenuScope {
+  readonly link: MenuLink;
+  readonly thread: ThreadRef | null;
+  readonly project: ProjectRef | null;
+  /** False for a draft that has no server thread yet. */
+  readonly isServerThread: boolean;
 }
 
 export interface ThreadScope {
@@ -219,7 +246,7 @@ export type SettingKey = string;
 
 /** A mounted view with no extra declaration members. */
 export interface ViewContributionDeclaration {
-  readonly point: "sidebar-widget" | "thread-details-widget" | "message-action" | "thread-header" | "composer-above";
+  readonly point: "sidebar-widget" | "thread-details-widget" | "message-action" | "thread-header" | "composer-above" | "thread-hover-widget";
   readonly id: ContributionId;
   readonly startsHidden?: boolean;
   readonly title: Title;

@@ -167,6 +167,7 @@ export type VersionCheck =
 const POINT_VERSIONS: Partial<Record<ExtensionPointId, ContractVersion>> = {
   "settings-section": "1.1", "composer-button": "1.2", "message-check": "1.3",
   ...Object.fromEntries([...INLINE_POINTS, ...MENU_POINTS].map((point) => [point, "1.4"])),
+  "thread-hover-widget": "1.5", "link-menu": "1.5",
 };
 
 /** The members that say how a page or a field is shown, and the version that added and requires them. */
@@ -551,7 +552,8 @@ function declarationMembers(point: ExtensionPointId): readonly string[] {
     case "composer-below": return [...COMPOSER_BELOW_MEMBERS, "mount"];
     case "right-panel-tab": return [...RIGHT_PANEL_TAB_MEMBERS, "mount"];
     case "thread-menu":
-    case "group-menu": return [...MENU_MEMBERS, "items"];
+    case "group-menu":
+    case "link-menu": return [...MENU_MEMBERS, "items"];
     default: return [...VIEW_CONTRIBUTION_MEMBERS, "mount"];
   }
 }
@@ -658,7 +660,7 @@ function register({ source, packageIcon, signInSignal }: DefinitionEntry, plugin
     if (point === "message-check") {
       return Object.freeze({ ...base, mount: value.mount, check: value.check, progress: value.progress, tone: value.tone ?? "neutral" }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
-    if (point === "thread-menu" || point === "group-menu") {
+    if ((MENU_POINTS as readonly string[]).includes(point)) {
       return Object.freeze({ ...base, items: value.items }) as unknown as RegisteredContribution<ExtensionPointId>;
     }
     if (point !== "thread-field") {
